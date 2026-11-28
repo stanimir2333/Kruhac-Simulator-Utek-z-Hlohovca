@@ -11,6 +11,7 @@ import * as THREE from 'three';
 // pôsobil "kartónovo". Zaoblene hraná hmota drží EXAKTNE rovnaké rozmery aj
 // pozicie (kolidéry a usadenie dielov sa nemenia), len hrany dostane 6–12 cm polomer.
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 
 // B31: RoundedBoxGeometry = BoxGeometry s hoblinami na hranách (bevel).
@@ -60,20 +61,61 @@ const steeringGeo = new THREE.TorusGeometry(0.16, 0.018, 8, 18);
 // Kolesá: viac segmentov valca (32/24 namiesto 24/20) — okraj pneu aj ráfika
 // pri pohľade zblízka nepôsobi ako oholený mnohouholník. Totočenie (syncMesh:
 // spin) sa segmentmi nijako nemení.
-const wheelGeo = new THREE.CylinderGeometry(0.33, 0.33, 0.26, 32);
-const rimGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.24, 24);
+// GTA IV pneu: valcový behúň + dva torusy na bokoch (zaoblená bočnica — pneu
+// nie je ostrý valec, ale plná bučka). Všetko zlíšené do JEDNEJ geometrie:
+// koleso ostáva 1 meshe/1 draw call a točí sa tou istou maticou.
+const wheelParts = [new THREE.CylinderGeometry(0.33, 0.33, 0.26, 32)];
+for (const sy of [-0.085, 0.085]) {
+  const tw = new THREE.TorusGeometry(0.305, 0.045, 8, 28);
+  tw.rotateX(Math.PI / 2);   // okruh okolo osi kolesa (Y)
+  tw.translate(0, sy, 0);
+  wheelParts.push(tw);
+}
+const wheelGeo = mergeGeometries(wheelParts);
+for (const gp of wheelParts) gp.dispose();
+// Ráfik = zliatok: valec + 5 lúčov + stredový poklop v JEDNEJ geometrii
+// (lúče sa točia spolu s kolesom — rovnaká matica, nula ďalších draw callov).
+const rimParts = [new THREE.CylinderGeometry(0.19, 0.19, 0.24, 24)];
+for (let s5 = 0; s5 < 5; s5++) {
+  const sp = new THREE.BoxGeometry(0.20, 0.20, 0.035); // (radiálne, axiálne, tenké)
+  sp.translate(0.09, 0, 0);                            // lúč vyrastá z huba
+  sp.rotateY(s5 * Math.PI * 2 / 5);                    // ventilátor okolo osi Y
+  rimParts.push(sp);
+}
+rimParts.push(new THREE.CylinderGeometry(0.055, 0.055, 0.27, 10));
+const rimGeo = mergeGeometries(rimParts);
+for (const gp of rimParts) gp.dispose();
 const exhaustGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.16, 16);
 const antennaGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.34, 8);
 // Svetlá: jemne zaoblená šošovka — tvrdý kváder lámal odraz okolia po jednej
 // hrane na každej ploche; emissive jas (bloom) zostáva rovnaký.
 const headGeo = rbox(0.34, 0.2, 0.12, 0.03, 2);
 const tailGeo = rbox(0.3, 0.16, 0.12, 0.03, 2);
+// 3D kryty svetiel (GTA IV): tmavá bezla za šošovkou + sériové svetlá v jednom
+// bloku — smerovka (amber) a spätné svetlo (biele). Materiály sú SHARED.
+const headBezelGeo = rbox(0.40, 0.26, 0.07, 0.02, 1);
+const tailBezelGeo = rbox(0.38, 0.24, 0.07, 0.02, 1);
+const turnGeo = new THREE.BoxGeometry(0.13, 0.075, 0.06);
+const revGeo = new THREE.BoxGeometry(0.12, 0.065, 0.06);
+// Tlmič brzdy (kliešta): statická súčiastka — netočí sa s kolesom.
+const caliperGeo = rbox(0.09, 0.17, 0.10, 0.02, 1);
+// Lip spojlera na hrane kufru (Octavia RS).
+const spoilerGeo = rbox(1.44, 0.05, 0.17, 0.02, 1);
 // Emisívne svetlá: HDR jas (intensity > 1) → chytí ich prahový bloom. Predok = +z.
 // Materiály sú SHARED cez obidve autá (dispose ich neprepaľuje — pozri disposeCarMesh).
 const headMat = new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xffe3b0, emissiveIntensity: 4.0 });
 headMat.userData.shared = true;
 const tailMat = new THREE.MeshStandardMaterial({ color: 0x220000, emissive: 0xff2418, emissiveIntensity: 2.5 });
 tailMat.userData.shared = true;
+// Sériové svetlá + kryty — SHARED (dispose ich neprepaľuje).
+const turnMat = new THREE.MeshStandardMaterial({ color: 0x3a2008, emissive: 0xff9a1e, emissiveIntensity: 1.3, roughness: 0.3, metalness: 0.1 });
+turnMat.userData.shared = true;
+const revMat = new THREE.MeshStandardMaterial({ color: 0xc9c9c2, emissive: 0xffffff, emissiveIntensity: 0.22, roughness: 0.3, metalness: 0.05 });
+revMat.userData.shared = true;
+const bezelMat = new THREE.MeshStandardMaterial({ color: 0x0d0f11, roughness: 0.55, metalness: 0.35 });
+bezelMat.userData.shared = true;
+const caliperMat = new THREE.MeshStandardMaterial({ color: 0x8a1f1f, roughness: 0.5, metalness: 0.35 });
+caliperMat.userData.shared = true;
 
 // ---------- RX-7 FD: šírka 1,85 m, dĺžka 4,30 m, výška 1,23 m ----------
 // Nosné hmoty taktiež s hoblovanou hranou (rovnaký vzor ako Octavia vyššie).
@@ -102,12 +144,18 @@ const rxMirrorHGeo = new THREE.BoxGeometry(0.065, 0.10, 0.13);
 function lights(parent, y, frontZ) {
   for (const sx of [-1, 1]) {
     // Svetlo je chrbtom v karosérii (2,05 < 2,08) a čelom 3 cm pred nárazníkom (2,18).
+    // 3D kryt: tmavá bezla za šošovkou + smerovka/spätné svetlo v bloku vedla.
+    box(parent, headBezelGeo, bezelMat, sx * 0.71, y, frontZ - 0.045);
     const h = new THREE.Mesh(headGeo, headMat);
     h.position.set(sx * 0.71, y, frontZ);
     parent.add(h);
+    box(parent, turnGeo, turnMat, sx * 0.44, y - 0.02, frontZ);
+    box(parent, tailBezelGeo, bezelMat, sx * 0.71, y + 0.02, -frontZ + 0.045);
     const t = new THREE.Mesh(tailGeo, tailMat);
     t.position.set(sx * 0.71, y + 0.02, -frontZ);
     parent.add(t);
+    box(parent, turnGeo, turnMat, sx * 0.44, y, -frontZ);
+    box(parent, revGeo, revMat, sx * 0.30, y - 0.01, -frontZ);
   }
 }
 
@@ -175,6 +223,11 @@ function wheels(parent, zf = 1.35, zr = -1.35, rimColor = 0xc9cdcb) {
     rim.rotation.z = Math.PI / 2;
     rim.position.set(sx * 0.825, 0.33, z);
     parent.add(rim);
+    // Tlmič brzdy je STATICKÝ (netočí sa) — do listu ho nechám, syncMesh
+    // rotuje len členy listu (pneu + ráfik). Sedí za lúčmi, vidno ho cez rebrá.
+    const cal = new THREE.Mesh(caliperGeo, caliperMat);
+    cal.position.set(sx * 0.80, 0.33, z + (sz > 0 ? 0.13 : -0.13));
+    parent.add(cal);
     list.push(w);
     list.push(rim);
   }
@@ -237,6 +290,8 @@ function octaviaDetails(parent, bodyMat) {
   // v karosérii a čelom 0,5 cm pred nárazníkom; svetlá 3 cm. ŠPZ na nárazníku.
   box(parent, bumperGeo, bumper, 0, 0.51, 2.08);
   box(parent, bumperGeo, bumper, 0, 0.51, -2.08);
+  // Lip spojlera na hrane kufru (trčí 3 cm za zadkom, päta 1 cm v kufru).
+  box(parent, spoilerGeo, dark, 0, 1.00, -1.86, true);
   box(parent, grilleGeo, dark, -0.28, 0.71, 2.105);
   box(parent, grilleGeo, dark, 0.28, 0.71, 2.105);
   const grilleTrim = std(0x596168, 0.42, 0.48);

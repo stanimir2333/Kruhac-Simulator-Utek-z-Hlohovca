@@ -24,7 +24,7 @@ import { buildVegInstanced, buildLampsTrees, snapVegetationToTerrain } from './w
 import { buildShrubs } from './world/shrubs.js';
 import { buildTireMarks } from './world/decals.js';
 import { applySurfaces, updateSurfaceWet, updatePuddleTime } from './world/surface.js';
-import { buildProps } from './world/props.js';
+import { buildProps, updateLampGlow } from './world/props.js';
 import { initLeaves, updateLeaves } from './world/leaves.js';
 import { buildSkyDome, cullChunks } from './world/sky.js';
 import { initDayNight, updateDayNight } from './world/daynight.js';
@@ -657,6 +657,7 @@ S.TEX_ANISO = Math.max(1, Math.min(S.LOW_END ? 2 : 16, renderer.capabilities.get
     }
     syncMesh(playerMesh, car.x, car.y, car.z, car.h, car.speed, dt);
     drawCars(); // všetky AI autá naraz (instancie + brzdové svetlá)
+    updateLampGlow(); // jantárové škvrny pod lampami — len v noci (fx/night.js)
 
     // voda: vlny + fade odrazu + throttlovaný plánový odraz (pred renderom)
     updateWater(dt, settings.dist);

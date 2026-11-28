@@ -386,6 +386,80 @@ function pushRoofAerial(dst, cx, cz, topY, rv, rng){
     rv[0]*0.55, rv[1]*0.55, rv[2]*0.55);
 }
 
+// STREŠNÁ STROJOVŤA VÝŤAHU (paneláky): betónový box na plochej streche + tmavé
+// dvere na stene + korunná doska. GTA IV má strojovňu na každom paneláku —
+// bez nej je silueta výškovky holá doska. Ide do koša trimu (žiadny nový DC).
+function pushRoofBulkhead(dst, k, topY, wv){
+  const ca = Math.cos(k.a), sa = Math.sin(k.a);
+  const off = Math.min(k.w, k.d) * 0.15;   // malý deterministický posun od stredu
+  const bx = k.x + ca*off, bz = k.z + sa*off;
+  // teleso strojovne 2,4 × 2,3 × 2,0 m (dlžka pozdĺž osi budovy)
+  bldBox(dst, bx, topY - 0.02, bz, 2.4, 2.3, 2.0, -k.a, wv[0]*0.92, wv[1]*0.92, wv[2]*0.92);
+  // dvere na dlhšej stene strojovne (tmavá doska, 4 cm pred lícom)
+  bldBox(dst, bx + ca*1.22, topY + 0.95, bz + sa*1.22, 0.06, 1.7, 1.0, -k.a,
+    0.16, 0.15, 0.14);
+  // korunná doska (vyčnieva 10 cm do strán)
+  bldBox(dst, bx, topY + 2.28, bz, 2.6, 0.12, 2.2, -k.a, wv[0]*0.85, wv[1]*0.85, wv[2]*0.85);
+}
+
+// NAKLADACIE BRÁNY (priemysel): 2–4 tmavé zátvorové panely na najdlhšej
+// fasáde pri zemi + priečne rebro + betónový prah/rampa. Ide do koša trimu.
+function pushDockDoors(dst, k, baseY){
+  const fp = k.fp;
+  const np = (fp.length - 5) / 2;
+  if (np < 3) return;
+  let area = 0, bi = 0, bl = 0;
+  for (let p = 0; p < np; p++) {
+    const q = (p + 1) % np;
+    const ax = fp[5+p*2], az = fp[5+p*2+1];
+    const bx = fp[5+q*2], bz = fp[5+q*2+1];
+    area += ax*bz - bx*az;
+    const L = Math.hypot(bx-ax, bz-az);
+    if (L > bl) { bl = L; bi = p; }
+  }
+  if (bl < 6) return;
+  const q = (bi + 1) % np;
+  const ax = fp[5+bi*2], az = fp[5+bi*2+1];
+  const bx = fp[5+q*2], bz = fp[5+q*2+1];
+  const L = Math.hypot(bx-ax, bz-az) || 1;
+  const ux = (bx-ax)/L, uz = (bz-az)/L;
+  const sgn = area >= 0 ? 1 : -1;
+  const nx = sgn*uz, nz = -sgn*ux;
+  const rot = Math.atan2(-uz, ux);
+  const nD = Math.max(2, Math.min(4, Math.floor(bl / 9)));
+  for (let d = 0; d < nD; d++) {
+    const t = (d + 0.5) / nD;
+    const px = ax + (bx-ax)*t, pz = az + (bz-az)*t;
+    // brána: tmavý panel 3,2 × 3,0 m, 4 cm pred lícom steny
+    bldBox(dst, px + nx*0.04, baseY, pz + nz*0.04, 3.2, 3.0, 0.10, rot,
+      0.30, 0.30, 0.31);
+    // priečne rebro brány
+    bldBox(dst, px + nx*0.055, baseY + 1.5, pz + nz*0.055, 3.24, 0.08, 0.06, rot,
+      0.42, 0.42, 0.44);
+    // betónový prah / nájazdová rampa pred bránou
+    bldBox(dst, px + nx*0.85, baseY - 0.06, pz + nz*0.85, 3.4, 0.18, 1.5, rot,
+      0.62, 0.61, 0.58);
+  }
+}
+
+// HVAC JEDNOTKY (priemysel/obchody): kovové boxy s tmavým ventilátorovým
+// roštom na plochej streche — priemyslová silueta z dialky. PIP test (bod musí
+// ležať vnútri obrysu) ako pri ventiloch.
+function pushHVAC(dst, cx, cz, pts, topY, wpad, dpad, area2, rng){
+  if (area2 < 120) return;
+  const want = area2 > 1600 ? 3 : (area2 > 700 ? 2 : 1);
+  for (let q = 0; q < want; q++) {
+    const px = cx + (rng()*2 - 1)*wpad*0.28, pz = cz + (rng()*2 - 1)*dpad*0.28;
+    if (!pointInRing(px, pz, pts, 0)) continue;
+    const rot = rng()*3.1416;
+    bldBox(dst, px, topY - 0.02, pz, 1.6, 1.0, 1.0, rot, 0.55, 0.57, 0.60);
+    // ventilátorový rošt (tmavá horná doska)
+    bldBox(dst, px, topY + 0.98, pz, 1.3, 0.08, 0.8, rot, 0.22, 0.23, 0.25);
+    // potrubie dovnútra strechy
+    bldBox(dst, px, topY - 0.9, pz, 0.5, 0.9, 0.5, rot, 0.45, 0.46, 0.48);
+  }
+}
+
 // BALKÓNY na panelákoch: doska + zábradlie na najdlhšej fasáde, každé
 // podlažie. Smer von určuje orientácia obrysu (signed area v rovine XZ).
 // Doska má farbu omietky, zábradlie kovový odtieň — obe idú do koša trimu
@@ -427,9 +501,18 @@ function pushBalconies(dstTrim, k, baseY, wv, floors, mc){
       const bv = k.zone === 1 ? BALC_PANEL : wv;
       bldBox(dstTrim, px + nx*0.62, y, pz + nz*0.62, 3.40, 0.18, 1.25, rot,
         bv[0]*0.94, bv[1]*0.94, bv[2]*0.94);
-      // zábradlie (tmavý kovový pás 1,05 m na vonkajšom okraji dosky)
-      bldBox(dstTrim, px + nx*1.16, y + 0.18, pz + nz*1.16, 3.30, 1.05, 0.06, rot,
+      // ZÁBRADLIE ako 3D konštrukcia (GTA IV): masívny spodný panel 0,45 m,
+      // tri tenké stĺpiky a horná rúčka — jedno solídne "písmo" namiesto
+      // jedného plochého pásu. Stále v koši trimu: nula ďalších draw callov.
+      bldBox(dstTrim, px + nx*1.16, y + 0.405, pz + nz*1.16, 3.30, 0.45, 0.07, rot,
         mc[0], mc[1], mc[2]);
+      for (let po = -1; po <= 1; po++) {
+        const ox = ux*po*1.55, oz = uz*po*1.55;
+        bldBox(dstTrim, px + ox + nx*1.16, y + 0.915, pz + oz + nz*1.16,
+          0.05, 0.60, 0.05, rot, mc[0], mc[1], mc[2]);
+      }
+      bldBox(dstTrim, px + nx*1.16, y + 1.20, pz + nz*1.16, 3.30, 0.06, 0.07, rot,
+        Math.min(1, mc[0]*1.25), Math.min(1, mc[1]*1.25), Math.min(1, mc[2]*1.25));
     }
   }
 }
@@ -937,6 +1020,15 @@ export function buildBuildings(){
       if(k.zone === 1 && k.h > 12){
         const floors = Math.max(1, Math.min(14, Math.floor((k.h - 1.6)/3.05)));
         pushBalconies(ch.wTrim, k, k.baseY, wv, floors, MCOL);
+      }
+      // STROJOVŤA VÝŤAHU: na každom paneláku s plochou strechou (silueta výškovky).
+      if(k.zone === 1){
+        pushRoofBulkhead(ch.wTrim, k, topY, wv);
+      }
+      // PRIEMYSEL: nakladacie brány na najdlhšej fasáde + HVAC jednotky na streche.
+      if(k.zone === 2){
+        pushDockDoors(ch.wTrim, k, k.baseY);
+        pushHVAC(ch.wTrim, k.x, k.z, pts, topY, wPad, dPad, area2, rng);
       }
       // OKNÁ ako 3D geometria (výrez + rám + parapet + nadpražie + jamby).
       // Len pre obytné/historické/obchodné budovy (nie priemyselné haly).

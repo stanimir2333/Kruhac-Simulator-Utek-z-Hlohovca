@@ -8,6 +8,8 @@ import { gridQuery, GQ_MAX } from './ground.js';
 // zvárania by každý duplicitný vrchol dostal iné posunutie a koruna by sa roztrhla).
 // crownC/coniferV sa skladajú z viac geometrií — mergeGeometries ich spája.
 import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+// Škvrny pod lampami (zdieľaný InstancedMesh v props.js — nula draw callov navyše).
+import { addLampPool } from './props.js';
 // ---------- VEGETÁCIA: OSM scatter + THREE.InstancedMesh (LEN v init) ----------
 // Body stromov nie sú v tomto module, ale v `S.osm.trees` (public/data/
 // osmExtra.json) — generuje ich `python3 tools/gen_osm_extra.py` z nového OSM
@@ -508,6 +510,7 @@ export function buildLampsTrees(){
     const lgy = getTerrainHeight(S._v1.x, S._v1.z);
     poles.push([S._v1.x, 3.5+lgy, S._v1.z, 0.3, 7, 0.3, 0]);
     heads.push([S._v1.x, 7+lgy, S._v1.z, 1.4, 0.3, 0.5, 0]);
+    addLampPool(S._v1.x, S._v1.z, lgy + 0.22);  // jantárová škvrna na vozovke
     k++;
   }
   for(let i=0;i<50;i++){

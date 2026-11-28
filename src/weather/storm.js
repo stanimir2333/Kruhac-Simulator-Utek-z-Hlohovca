@@ -6,7 +6,10 @@
 // - blesk NIKDY nehýbe smerovým svetlom ani neprepína tiene (to by v otvorenom
 //   svete prekreslilo celú shadow mapu). Len sa na pár snímok zdvihne intenzita
 //   AmbientLight + HemisphereLight (čistá zmena uniformy) + biely DOM prekryv.
-// - dážď = JEDEN THREE.Points (1 draw call), škatuľa 70×45×70 m pripnutá na auto.
+// - dážď = JEDEN THREE.LineSegments (1 draw call), škatuľa 70×45×70 m pripnutá na auto.
+//   Kvapky nie sú biele štvorčeky (Points), ale TENKÉ ŠMUHY naklonené podľa
+//   vektoru pádu (gravitácia + bočný vietor) — každá kvapka je dvojica vrcholov
+//   (hlava, chvost) v jednom bufferi, chvost je fixný offset zavislý na rýchlosti.
 // - blesk = JEDEN THREE.LineSegments, žije 50–100 ms a sám sa dispose-ne.
 // - hrom = 2 oscilátory + 1 burst šumu, len v momente úderu (nie trvalé nody).
 //
@@ -16,7 +19,7 @@
 import * as THREE from 'three';
 import { S } from '../world/shared.js';
 import { setSkyVariant } from '../world/sky.js';
-import { setSurfaceWetTarget } from '../world/surface.js';
+import { setSurfaceWetTarget, surfaceWetLevel } from '../world/surface.js';
 import { setSkyGloom } from '../world/daynight.js';
 
 // ---------- KONFIG ----------
@@ -63,6 +66,10 @@ export function createStormManager() {
 
   // Dážď (predalokované, v slučke žiadne `new`).
   let rainPts = null, rainPos = null, rainSpd = null, rainMat = null, rainN = 0;
+  let rainVerts = null, rainTail = null;   // buffer šmúh (2 vrcholy/kvapka) + statický chvost
+
+  // Postrek za kolesami (predalokované — mokrý asfalt + rýchlosť).
+  let sprayPts = null, sprayPos = null, sprayVel = null, sprayLife = null, sprayMat = null, sprayN = 0;
 
   // Blesky (vzácne — alokácia pri údere je v poriadku, do 100 ms sa dispose-nú).
   const bolts = [];
@@ -95,27 +102,41 @@ export function createStormManager() {
   function rnd(a, b) { return a + Math.random() * (b - a); }
 
   // ---------- DÁŽĎ ----------
+  // Šmuhy: hlava = aktuálna pozícia kvapky, chvost = hlava − v·|v|⁻¹·dĺžka.
+  // Offset chvosta je statický (rastie s pádovou rýchlosťou danej kvapky), takže
+  // v slučke sa len prepisuje 6 floatov na kvapku — nula alokácii.
   function buildRain() {
     rainN = S.LOW_END ? 900 : 1800;
     rainPos = new Float32Array(rainN * 3);
     rainSpd = new Float32Array(rainN);
+    rainVerts = new Float32Array(rainN * 6);
+    rainTail = new Float32Array(rainN * 3);
+    const wx = RAIN_WIND, wy = -RAIN_FALL;
+    const wLen = Math.sqrt(wx * wx + wy * wy) || 1;
     for (let i = 0; i < rainN; i++) {
       rainPos[i * 3] = rnd(-RAIN_W / 2, RAIN_W / 2);
       rainPos[i * 3 + 1] = rnd(-RAIN_H / 2, RAIN_H / 2);
       rainPos[i * 3 + 2] = rnd(-RAIN_D / 2, RAIN_D / 2);
       rainSpd[i] = rnd(0.75, 1.25);
+      // dĺžka šmuhy 35–75 cm — rýchlejšia kvapka = dlhšia šmuha
+      const L = rnd(0.35, 0.75);
+      const ivx = wx / wLen, ivy = wy / wLen;
+      rainTail[i * 3] = -ivx * L;
+      rainTail[i * 3 + 1] = -ivy * L;
+      rainTail[i * 3 + 2] = 0;
     }
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(rainPos, 3).setUsage(THREE.DynamicDrawUsage));
-    rainMat = new THREE.PointsMaterial({
-      color: 0xa8c4d8, size: 0.22, transparent: true, opacity: 0,
-      depthWrite: false, sizeAttenuation: true,
+    g.setAttribute('position', new THREE.BufferAttribute(rainVerts, 3).setUsage(THREE.DynamicDrawUsage));
+    rainMat = new THREE.LineBasicMaterial({
+      color: 0xa8c4d8, transparent: true, opacity: 0,
+      depthWrite: false,
     });
-    rainPts = new THREE.Points(g, rainMat);
+    rainPts = new THREE.LineSegments(g, rainMat);
     rainPts.frustumCulled = false;
     rainPts.visible = false;
     rainPts.renderOrder = 5;
     scene.add(rainPts);
+    if (!sprayPts) buildSpray();
   }
 
   function updateRain(dt) {
@@ -139,8 +160,74 @@ export function createStormManager() {
       }
       if (p[j] > hw) p[j] -= RAIN_W;
     }
+    // hlava + chvost každé kvapky do spoločného šmuhového buffera
+    const v = rainVerts, t = rainTail;
+    for (let i = 0; i < rainN; i++) {
+      const j = i * 3, k = i * 6;
+      v[k] = p[j]; v[k + 1] = p[j + 1]; v[k + 2] = p[j + 2];
+      v[k + 3] = p[j] + t[j]; v[k + 4] = p[j + 1] + t[j + 1]; v[k + 5] = p[j + 2] + t[j + 2];
+    }
     rainPts.geometry.attributes.position.needsUpdate = true;
-    rainMat.opacity = 0.55 * rainFade;
+    rainMat.opacity = 0.5 * rainFade;
+  }
+
+  // ---------- POSTREK ZA KOLESAMI (mokrý asfalt × rýchlosť) ----------
+  // Malý oblak jemných kvapôčok za zadnými kolesami — GTA IV má totožný efekt
+  // pri jazde v daždi. Jeden THREE.Points (1 draw call), spawn za behu.
+  function buildSpray() {
+    sprayN = S.LOW_END ? 60 : 140;
+    sprayPos = new Float32Array(sprayN * 3);
+    sprayVel = new Float32Array(sprayN * 3);
+    sprayLife = new Float32Array(sprayN);
+    for (let i = 0; i < sprayN; i++) { sprayLife[i] = -1; sprayPos[i * 3 + 1] = -1000; }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(sprayPos, 3).setUsage(THREE.DynamicDrawUsage));
+    sprayMat = new THREE.PointsMaterial({
+      color: 0xd6e4ee, size: 0.26, transparent: true, opacity: 0,
+      depthWrite: false, sizeAttenuation: true,
+    });
+    sprayPts = new THREE.Points(g, sprayMat);
+    sprayPts.frustumCulled = false;
+    sprayPts.visible = false;
+    sprayPts.renderOrder = 6;
+    scene.add(sprayPts);
+  }
+
+  function updateSpray(dt) {
+    if (!sprayPts) return;
+    const wet = surfaceWetLevel();
+    const sp = Math.abs((carRef && carRef.speed) || 0);
+    // amplitúda: potrebná voda (dosti sucho → žiadny postrek) + rýchlosť > 2.5 m/s
+    const amp = wet * Math.min(1, Math.max(0, (sp - 2.5) / 6));
+    sprayPts.visible = amp > 0.02;
+    if (!sprayPts.visible) { sprayMat.opacity = 0; return; }
+    sprayMat.opacity = 0.38 * amp;
+    const c = carRef;
+    const fx = Math.sin(c.h || 0), fz = Math.cos(c.h || 0);
+    const rate = 90 * amp * dt; // pravdepodobnosť spawnu na jednu časticu/snímku
+    for (let i = 0; i < sprayN; i++) {
+      const j = i * 3;
+      if (sprayLife[i] > 0) {
+        sprayLife[i] -= dt;
+        sprayPos[j] += sprayVel[j] * dt;
+        sprayPos[j + 1] += sprayVel[j + 1] * dt;
+        sprayPos[j + 2] += sprayVel[j + 2] * dt;
+        sprayVel[j + 1] -= 2.4 * dt;           // gravitácia kvapky
+        if (sprayLife[i] <= 0) sprayPos[j + 1] = -1000; // skryté pod terénom
+      } else if (Math.random() < rate) {
+        // spawn pri zadnom kolese (bočný offset = kolmica na kurz auta)
+        const side = (i % 2 === 0) ? -1 : 1;
+        sprayPos[j] = c.x + side * 0.82 * fz - 1.35 * fx + (Math.random() - 0.5) * 0.45;
+        sprayPos[j + 1] = (c.y || 0) + 0.12 + Math.random() * 0.22;
+        sprayPos[j + 2] = c.z - side * 0.82 * fx - 1.35 * fz + (Math.random() - 0.5) * 0.45;
+        const bwd = 1.4 + Math.random() * 2.0;  // dozadu za auto
+        sprayVel[j] = -fx * bwd + (Math.random() - 0.5) * 1.3;
+        sprayVel[j + 1] = 0.8 + Math.random() * 1.5;
+        sprayVel[j + 2] = -fz * bwd + (Math.random() - 0.5) * 1.3;
+        sprayLife[i] = 0.3 + Math.random() * 0.5;
+      }
+    }
+    sprayPts.geometry.attributes.position.needsUpdate = true;
   }
 
   // ---------- BLESKY ----------
@@ -406,6 +493,7 @@ export function createStormManager() {
       flash = Math.max(0, flash - FLASH_DECAY * dt);
       setSkyGloom(gloom, flash);
       updateRain(dt);
+      updateSpray(dt);
       updateBolts(dt);
       if (flashEl) flashEl.style.opacity = String(flash * 0.55);
       return;
@@ -424,6 +512,7 @@ export function createStormManager() {
     // len vypočíta svoje prítmie a obálku záblesku.
     setSkyGloom(gloom, flash);
     updateRain(dt);
+    updateSpray(dt);
     updateBolts(dt);
     if (flashEl) flashEl.style.opacity = String(flash * 0.55);
   }
@@ -443,6 +532,13 @@ export function createStormManager() {
       rainPts.geometry.dispose();
       rainMat?.dispose();
       rainPts = null; rainPos = null; rainSpd = null; rainMat = null;
+      rainVerts = null; rainTail = null;
+    }
+    if (sprayPts) {
+      scene?.remove(sprayPts);
+      sprayPts.geometry.dispose();
+      sprayMat?.dispose();
+      sprayPts = null; sprayPos = null; sprayVel = null; sprayLife = null; sprayMat = null;
     }
     for (const b of bolts) {
       scene?.remove(b.mesh);

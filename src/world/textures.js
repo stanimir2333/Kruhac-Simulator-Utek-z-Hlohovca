@@ -1288,7 +1288,8 @@ export function buildShared(){
   S.MAT.leaf    = new THREE.MeshStandardMaterial({ color: 0x3d5231, roughness: 0.9, metalness: 0.0 });
   S.MAT.leafDark = new THREE.MeshStandardMaterial({ color: 0x2d5022, roughness: 0.95, metalness: 0.0 });
   S.MAT.pole    = new THREE.MeshStandardMaterial({ color: 0x2c2c30, roughness: 0.6, metalness: 0.5 });
-  S.MAT.lampOn  = new THREE.MeshBasicMaterial({ color: 0xffe0a8 });
+  // Sódiová výbojka: teplé jantárové svetlo (GTA IV) namiesto bielej žiarivky.
+  S.MAT.lampOn  = new THREE.MeshBasicMaterial({ color: 0xffaa44 });
   S.MAT.head    = new THREE.MeshBasicMaterial({ color: 0xfff2c0 });
   S.MAT.brakeOn = new THREE.MeshBasicMaterial({ color: 0xff1a1a });
   S.MAT.brakeOff= new THREE.MeshBasicMaterial({ color: 0x550a0a });

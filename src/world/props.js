@@ -16,6 +16,7 @@ import { S } from './shared.js';
 import { getTerrainHeight } from './height.js';
 import { roadDist2, routePose } from './roads.js';
 import { vegInBld, vegWet } from './nature.js';
+import { NIGHT } from '../fx/night.js';
 
 const CHUNK = 500;            // m — veľkosť chunku s propmi
 const ROAD_CLEAR = 4.2;       // m od osi inej cesty: na asfalt sa nič nesmie
@@ -37,7 +38,9 @@ const C_BLUE = 0x2f5fa8;      // modrá (štítky značiek)
 const C_GREEN = 0x3f6b30;     // živý plot
 const C_FLOWER = 0xc46a8a;    // kvety
 const C_LEAF2 = 0x4a7a34;     // listie v kvetináči
-const C_LAMP = 0xffe0a8;      // žiarivka
+// Sódiová výbojka (GTA IV Liberty City): teplé jantárové #ffaa44 — žiarivka
+// bola príliš biela a svietidla tak pôsobili ako fluorescenčné trubice.
+const C_LAMP = 0xffaa44;      // sodíková výbojka
 const C_GLASS = 0x9fb4c0;     // sklo zastávky
 const C_AMBER = 0xffa22b;     // semafor: jantárová
 const C_GREEN_L = 0x42d85a;   // semafor: zelená
@@ -207,7 +210,16 @@ function placeProp(x, z, rot){
   return { ch:ch, y:y, rot:rot };
 }
 
-// Pouličná lampa: základ, stĺp, rameno nad vozovkou, hlava so žiarivkou.
+// Pouličná lampa: základ, stĺp, rameno nad vozovkou, hlava so sódiovou výbojkou
+// (šošovka + kapucňa nad ňou — svetlo ide DOLU na cestu, nie do všetkých strán).
+// Poloha hlavy sa zapisuje do lampPools — nočné svetelné škvrny pod lampou.
+const lampPools = [];   // { x, z, y } — jeden InstancedMesh v flushChunks
+
+// Lampy tras 513 (nature.js buildLampsTrees) si pridávajú škvrny cez tento API —
+// obe skupiny sa zlúčia do JEDNEHO InstancedMeshu v flushChunks.
+export function addLampPool(x, z, y){
+  lampPools.push({ x: x, z: z, y: y });
+}
 function addLamp(x, z, rot){
   const p = placeProp(x, z, rot);
   const M = p.ch.b.metal, G = p.ch.b.glow;
@@ -216,8 +228,11 @@ function addLamp(x, z, rot){
   const a = lx2(x, z, 0, -0.60, rot);
   box(M, a[0], p.y + 6.02, a[1], 0.10, 0.10, 1.40, rot, C_METAL_D);
   const b = lx2(x, z, 0, -1.55, rot);
-  box(M, b[0], p.y + 5.92, b[1], 0.32, 0.16, 0.80, rot, C_METAL_D);
-  box(G, b[0], p.y + 5.82, b[1], 0.26, 0.05, 0.72, rot, C_LAMP);
+  box(M, b[0], p.y + 5.92, b[1], 0.34, 0.14, 0.84, rot, C_METAL_D);
+  // kapucňa: užšia doska pod korpusom — smeruje svetlo na vozovku
+  box(M, b[0], p.y + 5.86, b[1], 0.30, 0.05, 0.78, rot, C_METAL_D);
+  box(G, b[0], p.y + 5.81, b[1], 0.26, 0.05, 0.72, rot, C_LAMP);
+  addLampPool(b[0], b[1], getTerrainHeight(b[0], b[1]) + 0.22);
 }
 
 // Lavička: drevené sedlo + operadlo, kovové nohy a podpera.
@@ -681,8 +696,60 @@ function placeRouteProps(){
   }
 }
 
+// ---------- NOČNÉ SVETELNÉ ŠKVRNY POD LAMPAMI ----------
+// Per-lamp PointLight je zbytočný (260 lámp = 260 svetiel) — namiesto toho jeden
+// InstancedMesh s radiálnym gradientom pod každou lampou, additívne zmiešavanie,
+// opacity riadená faktorom noci (fx/night.js). Vo dne sa nevykresľuje vôbec
+// (opacity 0), takže zamračený daždivý deň ostáva netknutý.
+let poolIM = null, poolMat = null;
+function buildLampPools(){
+  if (!lampPools.length) return;
+  const cnv = document.createElement('canvas');
+  cnv.width = 128; cnv.height = 128;
+  const ctx = cnv.getContext('2d');
+  if (ctx) {
+    const g2 = ctx.createRadialGradient(64, 64, 4, 64, 64, 64);
+    g2.addColorStop(0, 'rgba(255,170,68,0.85)');
+    g2.addColorStop(0.45, 'rgba(255,150,50,0.28)');
+    g2.addColorStop(1, 'rgba(255,140,40,0)');
+    ctx.fillStyle = g2;
+    ctx.fillRect(0, 0, 128, 128);
+  }
+  const tex = new THREE.CanvasTexture(cnv);
+  const pg = new THREE.PlaneGeometry(9, 9);
+  pg.rotateX(-Math.PI / 2);
+  S.DYN_GEO.push(pg);
+  poolMat = new THREE.MeshBasicMaterial({
+    map: tex, transparent: true, opacity: 0, depthWrite: false,
+    blending: THREE.AdditiveBlending, fog: false,
+  });
+  poolMat.userData.shared = true;
+  poolIM = new THREE.InstancedMesh(pg, poolMat, lampPools.length);
+  poolIM.frustumCulled = false;
+  poolIM.renderOrder = 3;
+  const Q = new THREE.Quaternion(), P = new THREE.Vector3(), Sc = new THREE.Vector3(1, 1, 1), M4 = new THREE.Matrix4();
+  for (let i = 0; i < lampPools.length; i++) {
+    P.set(lampPools[i].x, lampPools[i].y, lampPools[i].z);
+    M4.compose(P, Q, Sc);
+    poolIM.setMatrixAt(i, M4);
+  }
+  poolIM.instanceMatrix.needsUpdate = true;
+  S.scene.add(poolIM);
+}
+
+// Volá sa z main.js ticku — jantárové škvrny len v noci (a pri súmraku dohasínajú).
+export function updateLampGlow(){
+  if (!poolMat) return;
+  const n = NIGHT.value;
+  poolMat.opacity = n * 0.5;
+  if (poolIM) poolIM.visible = n > 0.02;
+}
+
 // ---------- ZLOŽENIE CHUNKOV ----------
 function flushChunks(){
+  const poolCnt = lampPools.length;
+  buildLampPools();
+  lampPools.length = 0; // (rebuild nie je potrebný — buildProps je idempotentný)
   let meshes = 0, tris = 0;
   chunks.forEach(function(c){
     const cx = (c.minx + c.maxx)/2, cz = (c.minz + c.maxz)/2;
@@ -712,7 +779,7 @@ function flushChunks(){
     if(ms.length) S.CHUNKS.push({ x:c.x, z:c.z, r:c.r, ms:ms, vis:true });
   });
   console.log('[propy] ' + meshes + ' meshov, ' + Math.round(tris) + ' trojuholníkov: ' +
-    'lampy ' + cnt.lamp + ', lavičky ' + cnt.bench + ', koše ' + cnt.bin +
+    'lampy ' + cnt.lamp + ' (škvrny ' + poolCnt + '), lavičky ' + cnt.bench + ', koše ' + cnt.bin +
     ', stíly ' + cnt.bollard + ', značky ' + cnt.sign + ', hydranty ' + cnt.hydrant +
     ', schránky ' + cnt.mailbox + ', semafory ' + cnt.traffic + ', zastávky ' + cnt.shelter + ', ploty ' + cnt.hedge +
     ', kvetináče ' + cnt.planter + ', kanály ' + cnt.manhole + ', značniky ' + cnt.delin +

@@ -24,6 +24,7 @@
 //   DYN_GEO→S.DYN_GEO, DYN_IM→S.DYN_IM, routeLen/roundS/bridgeS0/bridgeS1/townRoads→S.*.
 //   (tools/need.txt v repe NEEXISTUJE — overené; sednuté sú všetky mená, ktoré má shared.js.)
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PERF } from '../core/config.js';
 import { S } from '../world/shared.js';
 import { routePose } from '../world/roads.js';
@@ -164,9 +165,23 @@ export function buildCarMeshes() {
   // B32: disk ráfika — tenký svetlý valec o niečo širší ako pneu (0,27 vs 0,25),
   // takže na oboch stranách trčí 1 cm a koleso nie je čierny valec. Zdieľa
   // tú istú maticu ako pneu (rovnaký slot wi), preto nepribúda transformy.
+  // GTA IV zliatok: valec + 5 lúčov + stredový poklop ZLIADo v JEDNU geometriu
+  // (rovnaká matica ako pneu — nula ďalších transformov a draw callov).
   const rg = new THREE.CylinderGeometry(0.20, 0.20, 0.27, 20);
-  rg.rotateZ(Math.PI / 2);
-  S.DYN_GEO.push(rg);
+  rg.rotateZ(Math.PI / 2); // náprava pozdĺž X
+  const rimParts = [rg];
+  for (let s5 = 0; s5 < 5; s5++) {
+    const sp = new THREE.BoxGeometry(0.24, 0.19, 0.035);
+    sp.translate(0, 0.09, 0);            // lúč vyrastá z huba k ráfiku
+    sp.rotateX(s5 * Math.PI * 2 / 5);    // ventilátor okolo nápravy
+    rimParts.push(sp);
+  }
+  const hub = new THREE.CylinderGeometry(0.055, 0.055, 0.30, 10);
+  hub.rotateZ(Math.PI / 2);
+  rimParts.push(hub);
+  const rgM = mergeGeometries(rimParts);
+  for (let s5 = 0; s5 < rimParts.length; s5++) rimParts[s5].dispose();
+  S.DYN_GEO.push(rgM);
   // AI autá dostanú fyzikálny lak s clearcoatom (ako hráčovo auto) — odlesky
   // karosérie sú ostrejší, rozdiel medzi farbou a lakovanou vrstvou je vidieť.
   // vertexColors: diel s tone 1 = plný lak, tone 0,1 = tmavý plast (násobok
@@ -195,7 +210,7 @@ export function buildCarMeshes() {
     IM.car.push(im);
   }
   IM.wheel = new THREE.InstancedMesh(wg, S.MAT.dark, MAXC * 4);
-  IM.rim = new THREE.InstancedMesh(rg, rimMat, MAXC * 4);
+  IM.rim = new THREE.InstancedMesh(rgM, rimMat, MAXC * 4);
   IM.head = new THREE.InstancedMesh(S.GEO.light, S.MAT.head, MAXC * 2);
   IM.brake = new THREE.InstancedMesh(S.GEO.light, new THREE.MeshBasicMaterial({ color: 0xffffff }), MAXC * 2);
   IM.blob = new THREE.InstancedMesh(S.GEO.blob, S.MAT.blob, MAXC);
