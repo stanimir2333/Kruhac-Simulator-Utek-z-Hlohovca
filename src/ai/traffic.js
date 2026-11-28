@@ -2,7 +2,10 @@
 // ZDROJ: index.monolith.legacy.html, riadky RELATÍVNE od `<script type="module">`.
 // Verbatim (telá bezo zmien, len S.* sed + mená zo shared.js):
 //   updateSuspension, snapSuspension (js 3547–3581; updateBodySpring NEPORTOVANÁ — je hráčova),
-//   makeCar, buildCarMeshes, drawCars (js 6686–6791; drawCars: kabína 1,15→1,2 — menej utopená),
+//   makeCar, buildCarMeshes, drawCars (js 6686–6791; drawCars: kabína 1,15→1,2 — menej utopená;
+//   B32 2026-11: buildCarMeshes+drawCars PREPÍSANÉ — 4 typy karosérií z carmodels.js
+//   (IM.car[vt] s groupami lak+sklo, ráfiky, per-typ rázvor/svetlá/blob). Logika
+//   dirty-cache a nulových matíc pre hidden zostáva verbatim.),
 //   buildTraffic — len pool-inicializácia (js 6872–6896; buildPlayer NEPORTOVANÝ),
 //   ambientPlace PLNÁ signatúra (c, ri, t, dt, snap, nosus) (js 6981–7008),
 //   safePlace + AI_* consty (js 10669–10695),
@@ -24,6 +27,10 @@ import * as THREE from 'three';
 import { PERF } from '../core/config.js';
 import { S } from '../world/shared.js';
 import { routePose } from '../world/roads.js';
+// B32: civilisti už nie sú jeden common rounded-box — 4 typy siluiet (sedan/
+// hatch/dodávka/SUV) z carmodels.js, každá ako ONE merged geometry s vertex color
+// (lak + tmavé detaily) a sklenenou groupou. Draw calls: 4 IM × 2 groupy = 8.
+import { CAR_TYPES, buildTypeGeometry, nextVt, makeCarGlassMaterial } from './carmodels.js';
 // wheelGroundY: updateSuspension ho volá priamo (legacy globál; dnes žije v height.js).
 import { driveY, LANE_OFF, getTerrainHeight, wheelGroundY } from '../world/height.js';
 
@@ -126,9 +133,12 @@ export function snapSuspension(o) {
 }
 
 // ---------- AUTÁ: dáta (verbatim legacy js 6686–6690) ----------
+// B32: vt = typ karosérie (deterministický zo sekvencie vytvárania — pool
+// poradie je pri každom boote rovnaké, takže slot v IM.car[vt] je stabilný).
+let carSeq = 0;
 export function makeCar(grp) {
   return {
-    x: 0, z: 0, h: 0, y: 0, pitch: 0, roll: 0, w0: 0, w1: 0, w2: 0, w3: 0, speed: 0, spin: 0, braking: true, grp: grp,
+    x: 0, z: 0, h: 0, y: 0, pitch: 0, roll: 0, w0: 0, w1: 0, w2: 0, w3: 0, speed: 0, spin: 0, braking: true, grp: grp, vt: nextVt(carSeq++),
     s: 0, dir: 1, seg: 0, vmax: 0, lane: 0, hOff: 0, t: 0,
     d2: 0, lod: 0, lodT: 0, blockT: 0, hidden: false, hornT: 0, hornCd: 0,
     // Cache naposledy ZAPÍSANEJ inštančnej matice. drawCars porovnáva aktuálny
@@ -151,29 +161,58 @@ export function buildCarMeshes() {
   const wg = S.GEO.wheel.clone();
   wg.rotateZ(Math.PI / 2); // náprava pozdĺž X (rotácia kolies okolo nej)
   S.DYN_GEO.push(wg);
+  // B32: disk ráfika — tenký svetlý valec o niečo širší ako pneu (0,27 vs 0,25),
+  // takže na oboch stranách trčí 1 cm a koleso nie je čierny valec. Zdieľa
+  // tú istú maticu ako pneu (rovnaký slot wi), preto nepribúda transformy.
+  const rg = new THREE.CylinderGeometry(0.20, 0.20, 0.27, 20);
+  rg.rotateZ(Math.PI / 2);
+  S.DYN_GEO.push(rg);
   // AI autá dostanú fyzikálny lak s clearcoatom (ako hráčovo auto) — odlesky
   // karosérie sú ostrejší, rozdiel medzi farbou a lakovanou vrstvou je vidieť.
-  // Náklad: per-fragment clearcoat, ale len ~44 inštancií → zanedbateľné.
+  // vertexColors: diel s tone 1 = plný lak, tone 0,1 = tmavý plast (násobok
+  // inštančnej farby — tlmené detaily držia odtlačok karosérie, ako skutočné nárazníky).
   const aiPaint = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff, roughness: 0.38, metalness: 0.35,
+    color: 0xffffff, roughness: 0.38, metalness: 0.35, vertexColors: true,
     clearcoat: 0.6, clearcoatRoughness: 0.28, envMapIntensity: 0.75,
   });
   aiPaint.userData.shared = true;
-  IM.body = new THREE.InstancedMesh(S.GEO.body, aiPaint, MAXC);
-  IM.cabin = new THREE.InstancedMesh(S.GEO.cabin, S.MAT.glass, MAXC);
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0xc9cdcb, roughness: 0.35, metalness: 0.85 });
+  rimMat.userData.shared = true;
+  // 4 typy → 4 InstancedMesh (každý s 2 groupami: lak + sklo). Kapacita MAXC
+  // na typ (najhorší prípad), reálne rozdelenie drží VT_SEQ (~40/30/18/12 %).
+  const carGlass = makeCarGlassMaterial();
+  carGlass.userData.shared = true;
+  IM.car = [];
+  for (let t = 0; t < CAR_TYPES.length; t++) {
+    const geo = buildTypeGeometry(t);
+    S.DYN_GEO.push(geo);
+    const im = new THREE.InstancedMesh(geo, [aiPaint, carGlass], MAXC);
+    im.frustumCulled = false;
+    im.castShadow = true; im.receiveShadow = true;
+    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    S.scene.add(im);
+    S.DYN_IM.push(im);
+    IM.car.push(im);
+  }
   IM.wheel = new THREE.InstancedMesh(wg, S.MAT.dark, MAXC * 4);
+  IM.rim = new THREE.InstancedMesh(rg, rimMat, MAXC * 4);
   IM.head = new THREE.InstancedMesh(S.GEO.light, S.MAT.head, MAXC * 2);
   IM.brake = new THREE.InstancedMesh(S.GEO.light, new THREE.MeshBasicMaterial({ color: 0xffffff }), MAXC * 2);
   IM.blob = new THREE.InstancedMesh(S.GEO.blob, S.MAT.blob, MAXC);
   for (const k in IM) {
+    if (k === 'car') continue;
     IM[k].frustumCulled = false; // instancie: jeden draw call cez celú mapu
-    if (k === 'body' || k === 'cabin') { IM[k].castShadow = true; IM[k].receiveShadow = true; }
     IM[k].instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     S.scene.add(IM[k]);
     S.DYN_IM.push(IM[k]);
   }
-  for (let i = 0; i < ALL_CARS.length; i++) { IM.body.setColorAt(i, CAR_COLORS[ALL_CARS[i].grp]); }
-  IM.body.instanceColor.needsUpdate = true;
+  // farby: slot = bežíce číslo v rámci typu (rovnaké poradie ako drawCars)
+  const bt0 = [0, 0, 0, 0];
+  for (let i = 0; i < ALL_CARS.length; i++) {
+    const c = ALL_CARS[i];
+    IM.car[c.vt].setColorAt(bt0[c.vt]++, CAR_COLORS[c.grp]);
+  }
+  for (let t = 0; t < IM.car.length; t++) IM.car[t].instanceColor.needsUpdate = true;
   for (let i = 0; i < MAXC * 2; i++) { IM.brake.setColorAt(i, BRAKE_OFF); }
   IM.brake.instanceColor.needsUpdate = true;
   // Prvý drawCars musí zapísať VŠETKY sloty (cache je prázdny) — inak by
@@ -190,17 +229,24 @@ export function buildCarMeshes() {
 // matíc + 120 farieb, z väčšej časti zbytočne.
 export function drawCars() {
   if (!IM) return; // pred buildCarMeshes nie je čo kresliť
-  let bi = 0, wi = 0, hi = 0;
+  // B32: slot počítadlá — bt[vt] per typ karosérie (zodpovedá poradiu pri
+  // setColorAt v buildCarMeshes), wi/hi/gi globálne (kolesá/ráfiky, svetlá,
+  // blob). Invariant z AGENTS.md platí naďalej: pri dirty-skip sa MUSIA
+  // posunúť všetky počítadlá, inak sa every instance za zmrazeným autom
+  // posunie o jeden slot.
+  const bt = [0, 0, 0, 0];
+  let wi = 0, hi = 0, gi = 0;
   let mDirty = false, cDirty = false;
   for (let k = 0; k < ALL_CARS.length; k++) {
     const c = ALL_CARS[k];
+    const T = CAR_TYPES[c.vt];
     // --- dirty test: zhoda s naposledy zapísanou maticou ---
     if (c.drawOn && c.dx === c.x && c.dy === c.y && c.dz === c.z && c.dh === c.h
         && c.dpitch === c.pitch && c.droll === c.roll && c.dspin === c.spin
         && c.dw0 === c.w0 && c.dw1 === c.w1 && c.dw2 === c.w2 && c.dw3 === c.w3
         && c.dbrake === c.braking && c.dhidden === c.hidden) {
-      // rovnaká matica = rovnaké sloty (telo/kabína/blob + 4 kolesá + 2 svetlá)
-      bi++; wi += 4; hi += 2;
+      // rovnaká matica = rovnaké sloty (karoséria/blob + 4 kolesá + 2 svetlá)
+      bt[c.vt]++; wi += 4; hi += 2; gi++;
       continue;
     }
     if (c.hidden) { // LOD freeze >350 m: nulová matica (indexy inštancií ostávajú stabilné)
@@ -208,42 +254,41 @@ export function drawCars() {
       dummy.position.set(c.x, c.y, c.z);
       dummy.rotation.set(0, 0, 0);
       dummy.updateMatrix();
-      IM.body.setMatrixAt(bi, dummy.matrix);
-      IM.cabin.setMatrixAt(bi, dummy.matrix);
-      for (let w = 0; w < 4; w++) { IM.wheel.setMatrixAt(wi++, dummy.matrix); }
+      IM.car[c.vt].setMatrixAt(bt[c.vt]++, dummy.matrix);
+      for (let w = 0; w < 4; w++) { IM.wheel.setMatrixAt(wi, dummy.matrix); IM.rim.setMatrixAt(wi++, dummy.matrix); }
       IM.head.setMatrixAt(hi, dummy.matrix);
       IM.brake.setMatrixAt(hi, dummy.matrix); hi++;
       IM.head.setMatrixAt(hi, dummy.matrix);
       IM.brake.setMatrixAt(hi, dummy.matrix); hi++;
-      IM.blob.setMatrixAt(bi, dummy.matrix);
-      bi++;
+      IM.blob.setMatrixAt(gi++, dummy.matrix);
     } else {
       const fx = Math.sin(c.h), fz = Math.cos(c.h);
+      // karoséria + sklo v JEDNEJ matici (sklo je groupa 1 tej istej geometrie,
+      // jeho offset je pečený v súradniciach dielov — žiadny druhý zápis)
       dummy.scale.set(1, 1, 1);
       dummy.position.set(c.x, 0.62 + c.y, c.z);
       dummy.rotation.set(c.pitch, c.h, c.roll);
       dummy.updateMatrix();
-      IM.body.setMatrixAt(bi, dummy.matrix);
-      dummy.position.set(c.x + (-0.3) * fx, 1.2 + c.y, c.z + (-0.3) * fz); // kabína sedí 2 cm
-      // v karosérii (čelo tela 0,945, spodok kabíny 0,925) — pôvodne 1,15 = 7 cm utopená
-      dummy.rotation.set(c.pitch, c.h, c.roll);
-      dummy.updateMatrix();
-      IM.cabin.setMatrixAt(bi, dummy.matrix);
+      IM.car[c.vt].setMatrixAt(bt[c.vt]++, dummy.matrix);
       for (let w = 0; w < 4; w++) {
-        const ox = WPOS[w][0], oz = WPOS[w][1];
+        const ox = T.wp[w][0], oz = T.wp[w][1]; // rázvor podľa typu
         const wy = w === 0 ? c.w0 : (w === 1 ? c.w1 : (w === 2 ? c.w2 : c.w3));
         dummy.position.set(c.x + ox * fz + oz * fx, wy + 0.33, c.z + (-ox * fx + oz * fz));
         dummy.rotation.set(c.spin, c.h, 0);
         dummy.updateMatrix();
-        IM.wheel.setMatrixAt(wi++, dummy.matrix);
+        IM.wheel.setMatrixAt(wi, dummy.matrix);
+        IM.rim.setMatrixAt(wi++, dummy.matrix);
       }
+      // svetlá: per-typ pozícia (dodávka má reflektory vyššie a ďalej, hatch
+      // kratší previs) — inak by kváder plával v vzduchu pri krátkych typoch
+      const hx = T.head[0], hy = T.head[1], hz = T.head[2];
+      const bx = T.brake[0], by = T.brake[1], bz = T.brake[2];
       for (let s2 = -1; s2 <= 1; s2 += 2) {
-        dummy.position.set(c.x + (s2 * 0.55) * fz + 2.12 * fx, 0.66 + c.y, c.z + (-(s2 * 0.55) * fx + 2.12 * fz));
+        dummy.position.set(c.x + (s2 * hx) * fz + hz * fx, hy + c.y, c.z + (-(s2 * hx) * fx + hz * fz));
         dummy.rotation.set(c.pitch, c.h, c.roll);
         dummy.updateMatrix();
         IM.head.setMatrixAt(hi, dummy.matrix);
-        dummy.position.set(c.x + (s2 * 0.55) * fz + (-2.12) * fx, 0.72 + c.y, c.z + (-(s2 * 0.55) * fx + (-2.12) * fz));
-        dummy.rotation.set(c.pitch, c.h, c.roll);
+        dummy.position.set(c.x + (s2 * bx) * fz + bz * fx, by + c.y, c.z + (-(s2 * bx) * fx + bz * fz));
         dummy.updateMatrix();
         IM.brake.setMatrixAt(hi, dummy.matrix);
         if (c.dbrake !== c.braking) IM.brake.setColorAt(hi, c.braking ? BRAKE_ON : BRAKE_OFF);
@@ -251,10 +296,9 @@ export function drawCars() {
       }
       dummy.position.set(c.x, 0.16 + c.y, c.z);
       dummy.rotation.set(0, c.h, 0);
-      dummy.scale.set(1.05, 1, 2.25);
+      dummy.scale.set(T.blob[0], 1, T.blob[1]);
       dummy.updateMatrix();
-      IM.blob.setMatrixAt(bi, dummy.matrix);
-      bi++;
+      IM.blob.setMatrixAt(gi++, dummy.matrix);
     }
     // --- zapíš cache ---
     c.drawOn = true;
@@ -265,12 +309,13 @@ export function drawCars() {
     c.dbrake = c.braking; c.dhidden = c.hidden;
     mDirty = true;
   }
-  IM.body.count = bi; IM.cabin.count = bi; IM.blob.count = bi;
-  IM.wheel.count = wi; IM.head.count = hi; IM.brake.count = hi;
+  for (let t = 0; t < IM.car.length; t++) IM.car[t].count = bt[t];
+  IM.blob.count = gi;
+  IM.wheel.count = wi; IM.rim.count = wi; IM.head.count = hi; IM.brake.count = hi;
   if (mDirty) {
-    IM.body.instanceMatrix.needsUpdate = true;
-    IM.cabin.instanceMatrix.needsUpdate = true;
+    for (let t = 0; t < IM.car.length; t++) IM.car[t].instanceMatrix.needsUpdate = true;
     IM.wheel.instanceMatrix.needsUpdate = true;
+    IM.rim.instanceMatrix.needsUpdate = true;
     IM.head.instanceMatrix.needsUpdate = true;
     IM.brake.instanceMatrix.needsUpdate = true;
     IM.blob.instanceMatrix.needsUpdate = true;
