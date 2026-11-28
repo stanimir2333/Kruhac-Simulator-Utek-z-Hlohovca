@@ -1179,7 +1179,8 @@ export function buildShared(){
       .replace("#include <common>",
         "#include <common>\nuniform sampler2D tDirt;\nuniform vec4 tDirtX;\nvarying float vBlend;")
       .replace("#include <map_fragment>",
-        // Difúzia aj normálová mapa tlmia detail pri rovnakej minifikácii.
+        // Difúzia, normálová mapa aj per-vertex atribúty (farba, zmes hliny)
+        // tlmia detail pri rovnakej minifikácii.
         "  float wpix = length(dFdx(vViewPosition)) + length(dFdy(vViewPosition));\n" +
         "  float gDetailFade = 1.0 - smoothstep(0.30, 1.20, wpix);\n" +
         // mat2 je v GLSL stĺpcovo: toto je rotácia o ~34° (det = 1, teda bez zmeny mierky)
@@ -1188,11 +1189,20 @@ export function buildShared(){
         "  vec3 gDirt = texture2D(tDirt, guvD).rgb;\n" +
         // hrana prelínania sa necha riadiť z vlastnej mapy trávnika (zelený
         // kanál), inak by bola každá fliaha geometrický ostrý obdĺžnik 20 m
-        "  float gblend = clamp(vBlend + (sampledDiffuseColor.g - 0.5)*0.85, 0.0, 1.0);\n" +
+        "  float gblend = clamp(vBlend + (sampledDiffuseColor.g - 0.5)*0.85, 0.0, 1.0) * gDetailFade;\n" +
         "  vec3 gtex = mix(sampledDiffuseColor.rgb, gDirt, gblend);\n" +
+        // vColor a vBlend sú per-vertex šum s vlnovou dĺžkou 50–77 m (2,8–4,4
+        // bunky mriežky, pod Nyquistom) — pri pohľade nízko po zemi ich riadky
+        // zaliasujú do pravidelných vodorovných pruhov ("scan lines"). Idú
+        // preto do toho istého fade ako textúra: zmes sa v diaľke chátra na
+        // holý trávnik a farba na priemer, čo je hladšie ako každý striedavý riadok.
+        "  gtex *= vColor;\n" +
         "  gtex = mix(vec3(" + GROUND_AVERAGE.x.toFixed(4) + ", " + GROUND_AVERAGE.y.toFixed(4) +
         ", " + GROUND_AVERAGE.z.toFixed(4) + "), gtex, gDetailFade);\n" +
         "  diffuseColor.rgb = gtex;")
+      // vColor sa aplikuje ručne vyššie (fade na priemer predpokladá vColor≈1
+      // v strednej hodnote), takže štandardný color_fragment by násobenie zdvojil.
+      .replace("#include <color_fragment>", "")
       .replace("#include <normal_fragment_maps>",
         // Pri diaľke miešaj normálovú mapu späť na geometrickú normálu terénu.
         "  vec3 gGeomNormal = normal;\n" +
