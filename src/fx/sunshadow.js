@@ -20,10 +20,9 @@ const SHADOW_TALL = 45;   // najvyššie tieniace teleso nad terénom (veža kos
 const SHADOW_SUN_LEN = Math.sqrt(
   S.SUN_OFF.x * S.SUN_OFF.x + S.SUN_OFF.y * S.SUN_OFF.y + S.SUN_OFF.z * S.SUN_OFF.z);
 const SHADOW_BIAS_FLOOR = -0.0002;   // zdvojnásobená bezpečnostná rezerva
-// Krok posunu frustumu: aspoň 4 texely (pri 4K/220 m ≈ 43 cm), aby sa obnova
-// naozaj dala preskočiť. Pod texel to nemá zmysel — mapa by sa prekresľovala
-// kvôli neviditeľnému posunu.
-const SNAP_TEXELS = 4;
+// Tieňový frustum sa posúva po jednom texeli, aby hrany tieňov pri jazde
+// neskákali po 4 texeloch (pri 4K/220 m to bolo približne 43 cm).
+const SNAP_TEXELS = 1;
 // Strop medzi dvoma obnovami: autá a chodci sa hýbu aj keď stojíme.
 // 45 ms = 22 Hz — otrasenie tieňa idúceho auta je pod hranicou viditeľnosti,
 // ale pri státí to je 3x menej tieňových priechodov než dnes.

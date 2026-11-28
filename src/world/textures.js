@@ -1179,19 +1179,25 @@ export function buildShared(){
       .replace("#include <common>",
         "#include <common>\nuniform sampler2D tDirt;\nuniform vec4 tDirtX;\nvarying float vBlend;")
       .replace("#include <map_fragment>",
+        // Difúzia aj normálová mapa tlmia detail pri rovnakej minifikácii.
+        "  float wpix = length(dFdx(vViewPosition)) + length(dFdy(vViewPosition));\n" +
+        "  float gDetailFade = 1.0 - smoothstep(0.30, 1.20, wpix);\n" +
         // mat2 je v GLSL stĺpcovo: toto je rotácia o ~34° (det = 1, teda bez zmeny mierky)
         "  vec2 guvD = mat2(0.8253, -0.5646, 0.5646, 0.8253) * vMapUv * tDirtX.xy + tDirtX.zw;\n" +
         "#include <map_fragment>\n" +
         "  vec3 gDirt = texture2D(tDirt, guvD).rgb;\n" +
-        "  float wpix = length(dFdx(vViewPosition)) + length(dFdy(vViewPosition));\n" +
-        "  float gfade = 1.0 - smoothstep(0.30, 1.20, wpix);\n" +
         // hrana prelínania sa necha riadiť z vlastnej mapy trávnika (zelený
         // kanál), inak by bola každá fliaha geometrický ostrý obdĺžnik 20 m
         "  float gblend = clamp(vBlend + (sampledDiffuseColor.g - 0.5)*0.85, 0.0, 1.0);\n" +
         "  vec3 gtex = mix(sampledDiffuseColor.rgb, gDirt, gblend);\n" +
         "  gtex = mix(vec3(" + GROUND_AVERAGE.x.toFixed(4) + ", " + GROUND_AVERAGE.y.toFixed(4) +
-        ", " + GROUND_AVERAGE.z.toFixed(4) + "), gtex, gfade);\n" +
-        "  diffuseColor.rgb = gtex;");
+        ", " + GROUND_AVERAGE.z.toFixed(4) + "), gtex, gDetailFade);\n" +
+        "  diffuseColor.rgb = gtex;")
+      .replace("#include <normal_fragment_maps>",
+        // Pri diaľke miešaj normálovú mapu späť na geometrickú normálu terénu.
+        "  vec3 gGeomNormal = normal;\n" +
+        "#include <normal_fragment_maps>\n" +
+        "  normal = normalize(mix(gGeomNormal, normal, gDetailFade));");
   };
   S.MAT.ground.customProgramCacheKey = function(){ return "ground-grass-dirt-fade"; };
   // ---- Čisté PBR fasády podľa kategórie budov (multi-material setup) ----

@@ -528,7 +528,7 @@ export function buildGreens(){
     if(tl[ti][2].indexOf("Námestie") === 0){ sqX = tl[ti][0]; sqZ = tl[ti][1]; break; }
   }
   const wl = S.osm.water;
-  const CELL = 16;      // hrana podmriežky: jemnejšie = plynulejší svah
+  const CELL = 8;       // jemnejšie než bunka terénu: overlay nepretína jej trojuholníky
   const LIFT = 0.12;    // nad terénom, aby neblikalo (zvýšené proti z-fighting)
   for(let i=0;i<gs.length;i++){
     const g = gs[i], ring = g[5], flag = g[6]|0;
