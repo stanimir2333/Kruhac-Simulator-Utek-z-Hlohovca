@@ -544,7 +544,52 @@ def gen_gravel(W=512):
 # =============================================================================
 # ŠKRIDLOVÁ STRECHA
 # =============================================================================
+def gen_wall(W=1024):
+    # Referencia: Hlohovec 4/2025 (Street View) — teplá krémovo-ochrová
+    # omietka meštianskych domov. Textúra je BEZ okien (tie sú samostatná
+    # 3D geometria, buildings.js) a má byť svetlá a relativne neutrálna,
+    # lebo vertex-tint (ZWALL v buildings.js) dodáva odtieň kategórie.
+    # štruktúra: jemné zrno + veľké tlmené škvrny + zvislé dažďové stopy.
+    ys = np.arange(W)[:, None]
+    xs = np.arange(W)[None, :]
+    grain = fbm(W, W, 96, 3, 811)
+    stain = fbm(W, W, 5, 3, 823)
+    stain2 = fbm(W, W, 13, 2, 839)
+    patch = sstep(0.58, 0.78, stain)          # veľké znečistené plochy
+    patch2 = sstep(0.66, 0.86, stain2)        # menšie, jemnejšie
+    l = 196.0 + (grain - 0.5) * 14.0
+    l -= patch * 26.0
+    l -= patch2 * 14.0
+    # zvislé dažďové stopy: úzke zoslabnuté pásy siahajúce dolu od náhodných
+    # bodov (pod parapetmi/rímsami); vonkajší súčin = pás x úbytok do hĺbky
+    x = np.arange(W)
+    streak = np.zeros((W, W), dtype=np.float64)
+    for i in range(26):
+        x0 = _hash(i, 1, 853) * W
+        ln = (0.08 + _hash(i, 2, 853) * 0.22) * W
+        w = max(1.0, W * (0.002 + _hash(i, 3, 853) * 0.004))
+        gau = np.exp(-((x - x0) ** 2) / (2 * w * w))
+        y0 = _hash(i, 4, 853) * W * 0.5
+        prof = np.exp(-np.clip(ys[:, 0] - y0, 0, None) / ln)
+        prof = np.minimum(1.0, prof)
+        streak += np.outer(prof, gau) * (0.05 + _hash(i, 5, 853) * 0.09)
+    l -= streak * 60.0
+    # teplý nádych omietky: R > G > B (krém, nie čistá šedá)
+    r = l * 1.035
+    g = l * 0.985
+    b = l * 0.885
+    img = match_luma(np.stack([r, g, b], axis=-1), 173.0)  # rovnaká luma ako pôvodná fotka
+    # normála: zrno + plytké škvrny (reliéf omietky, bez okien)
+    hf = (grain - 0.5) * 0.35 + (0.5 - patch) * 0.5 - streak * 1.2
+    rough = 0.90 - (grain - 0.5) * 0.06 - patch * 0.04
+    return img, normals_from_height(hf, 1.6), gray_map(np.clip(rough, 0.7, 0.97))
+
+
 def gen_roof_tile(W=1024):
+    # Referencia: Hlohovec 4/2025 — tmavé červenohnedé škridlice s čitateľnými
+    # radmi. Textúra je zámerne SVETLÁ a relatívne neutrálna (svetlohnedo-sivá):
+    # farbu dodáva vertex-tint ZROOF (tmavo-červenohnedá pre zónu A), takže
+    # svetlá textúra × tmavý tint = správna finálna hodnota a tón nezmizne.
     ROWS, COLS = 8, 8
     rh, cw = W // ROWS, W // COLS
     ys = np.arange(W)[:, None]
@@ -556,23 +601,27 @@ def gen_roof_tile(W=1024):
     xp = (fx % cw) / cw
     yp = (ys % rh) / rh
     tone = _hash(col % COLS, row % ROWS, 701)
+    tone2 = _hash(col % COLS, row % ROWS, 761)
     grain = fbm(W, W, 128, 3, 709)
     moss = sstep(0.76, 0.93, fbm(W, W, 6, 3, 719))
     soot = sstep(0.80, 0.95, fbm(W, W, 11, 3, 727))
     # profil S-škridlice: valec + prepad na okraji
     arc = np.sqrt(np.clip(1.0 - ((xp * 2 - 1) * 0.72) ** 2, 0, 1))
     step = sstep(0.0, 0.30, yp) * (1.0 - sstep(0.78, 1.0, yp))
+    # ostrejšie okraje škridlice: tmavá priehlbina pri hornej/spodnej hrane
+    edge = sstep(0.0, 0.10, yp) * (1.0 - sstep(0.88, 1.0, yp))
     hf = arc * 0.60 + step * 0.30 + grain * 0.10
-    l = 82.0 + arc * 58.0 + step * 30.0 + (grain - 0.5) * 22.0
-    l *= 0.82 + tone * 0.34
-    r = l * 1.02
-    g = l * 0.55
-    b = l * 0.40
-    r = np.where(moss > 0.25, r * 0.80 + 18, r)
-    g = np.where(moss > 0.25, g * 1.05 + 30, g)
-    b = np.where(moss > 0.25, b * 0.72 + 10, b)
-    r -= soot * 22.0; g -= soot * 20.0; b -= soot * 16.0
-    img = match_luma(np.stack([r, g, b], axis=-1), 118.0)
+    l = 118.0 + arc * 76.0 + step * 34.0 + (grain - 0.5) * 24.0
+    l *= 0.74 + tone * 0.30 + (tone2 - 0.5) * 0.18   # širšia variácia tónu kusov
+    l *= 0.70 + edge * 0.34                          # hranové zatienenie radu
+    r = l * 1.10
+    g = l * 0.94
+    b = l * 0.82
+    r = np.where(moss > 0.25, r * 0.82 + 16, r)
+    g = np.where(moss > 0.25, g * 1.02 + 26, g)
+    b = np.where(moss > 0.25, b * 0.74 + 10, b)
+    r -= soot * 24.0; g -= soot * 21.0; b -= soot * 17.0
+    img = match_luma(np.stack([r, g, b], axis=-1), 148.0)
     rough = 0.92 - (1.0 - arc) * 0.06 + moss * 0.05
     return img, normals_from_height(hf, 3.0), gray_map(np.clip(rough, 0.6, 0.99))
 
@@ -753,6 +802,13 @@ def main():
     dif, nrm = gen_wood(512)
     save_png(dif, "buildings/wood.png")
     save_nrm(nrm, "buildings/wood_normal.jpg")
+
+    print("== omietka (fasáda) ==")
+    # Pozor: wall_normal/roughness sa v hre NEPOUŽÍVAJÚ — sprievodné mapy
+    # (winRough/winNormal) derivuje za behu facadeAux() z jasu difúzie.
+    dif, nrm, rgh = gen_wall(1024)
+    save_jpg(dif, "buildings/wall.jpg", quality=94)
+    print("  luma:", round(luma(os.path.join(A, "buildings/wall.jpg")), 1), "(cieľ 173)")
 
     print("== štrk ==")
     dif, nrm, rgh = gen_gravel(512)
