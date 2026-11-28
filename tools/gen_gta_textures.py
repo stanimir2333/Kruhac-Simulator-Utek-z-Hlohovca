@@ -574,10 +574,11 @@ def gen_wall(W=1024):
         prof = np.minimum(1.0, prof)
         streak += np.outer(prof, gau) * (0.05 + _hash(i, 5, 853) * 0.09)
     l -= streak * 60.0
-    # teplý nádych omietky: R > G > B (krém, nie čistá šedá)
-    r = l * 1.035
-    g = l * 0.985
-    b = l * 0.885
+    # jemne teplý nádych omietky: R > G > B, ale stlmene — farbu dodáva
+    # vertex-tint (ZWALL), príliš teplá textúra by bola všetko rovnako žltá
+    r = l * 1.02
+    g = l * 0.995
+    b = l * 0.93
     img = match_luma(np.stack([r, g, b], axis=-1), 173.0)  # rovnaká luma ako pôvodná fotka
     # normála: zrno + plytké škvrny (reliéf omietky, bez okien)
     hf = (grain - 0.5) * 0.35 + (0.5 - patch) * 0.5 - streak * 1.2

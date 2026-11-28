@@ -176,15 +176,21 @@ export function bldZone(tag, area){
   return 0;
 }
 export const ZWALL = [
-  // A domy (Street View 4/2025): ochrová, krémová, broskyňová, béžová
-  [0xefe2c4, 0xf0dcae, 0xf1c9a2, 0xe8d6ba],
-  // B paneláky: bielo-krémové pásy + broskyňovo-oranžové panely (reálna paleta)
-  [0xf5f0e6, 0xf7ddbd, 0xf0d2ac, 0xd8d3c8],
+  // A domy (Street View 4/2025): steny sú STLMENÉ a rozmanité — biela,
+  // zarosená ochrová (#B19E82 na Pribinovej 10), broskyňová a sivastá.
+  // Pastelové odtieže vyzerali umelo rovnako; tieto sadia na fotky.
+  [0xf0ece2, 0xc9b894, 0xd4b08a, 0xbfb2a2],
+  // B paneláky: saturovaná broskyňovo-oranžová (#E4AC8E na Podzámskej 25),
+  // svetlejšia broskyňová, krémový spodok a svetlosivá
+  [0xeab194, 0xdfb8a2, 0xeadfc8, 0xd8d3c8],
   [0xa0a8b0, 0xbcc3cb], // C priemysel: strieborný plech + betónové panely
-  [0xd9cebe, 0xcfc4ae], // D historické: kameň / historická omietka
+  [0xeae4d4, 0xd9cebe], // D historické: biela fasáda + kameň (námestie má bielo-červené)
   [0xd8dce0, 0xcfd4d8], // C obchody: svetlosivý plech
   [0xb9bec5]
 ];
+// Balkónové dosky panelákov: Street View — pásy a dosky sú SVETLÉ (biely
+// betón) aj na broskyňovo-oranžovej stene, nie prefarbené tintou fasády.
+const BALC_PANEL = [0.898, 0.878, 0.847]; // ~0xe6e0d8
 export const ZROOF = [
   [0x8a4a2e, 0x7c3f24, 0x96553a], // A tmavá červenkasto-hnedá škridla (nie oranžová terakota)
   [0x5a5d64, 0x484b50, 0x6b6e75], // B plochá štrková/asfaltová
@@ -416,9 +422,11 @@ function pushBalconies(dstTrim, k, baseY, wv, floors, mc){
     for(let c=0;c<count;c++){
       const t = (c + 0.5)/count;
       const px = ax + ex*t, pz = az + ez*t;
-      // doska (3,4 m šírka, 1,25 m hĺbka, vyčnieva 0,62 m zo steny)
+      // doska (3,4 m šírka, 1,25 m hĺbka, vyčnieva 0,62 m zo steny);
+      // paneláky majú SVETLÉ dosky (biely betón), domy držia tint fasády
+      const bv = k.zone === 1 ? BALC_PANEL : wv;
       bldBox(dstTrim, px + nx*0.62, y, pz + nz*0.62, 3.40, 0.18, 1.25, rot,
-        wv[0]*0.94, wv[1]*0.94, wv[2]*0.94);
+        bv[0]*0.94, bv[1]*0.94, bv[2]*0.94);
       // zábradlie (tmavý kovový pás 1,05 m na vonkajšom okraji dosky)
       bldBox(dstTrim, px + nx*1.16, y + 0.18, pz + nz*1.16, 3.30, 1.05, 0.06, rot,
         mc[0], mc[1], mc[2]);
