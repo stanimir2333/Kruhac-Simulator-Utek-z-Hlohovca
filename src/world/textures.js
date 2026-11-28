@@ -725,19 +725,32 @@ export function winLayout(SZ){
            fr:2*k, balY:4*k, balH:6*k, rail:8*k, sill:5*k, foot:10*k };
 }
 // Omietka + okenná mriežka 3x2 + balkónové pásy + detaily okien (mulliony,
-// šambrána, parapet, deštrukt). Takmer biela omietka je neutrálny základ, ktorý
-// vertex-tint (vertexColors) prefarbí do odtieňov kategórií A-D. Rozloženie
-// okien (aj celé W) zostáva PRESNE pôvodné, takže UV mriežka a tiling 8 m sú
-// nedotknuté. facadeAux roughness/normal sa odvodzujú z jasu, takže detail
-// okien prechádza do sprievodných máp bez zmien.
+// šambrána, parapet, deštrukt). Teplá krémovo-ochrová omietka (Street View
+// Hlohovec 4/2025: ochra/krém/broskyňa) je neutrálny základ, ktorý vertex-tint
+// (vertexColors) prefarbí do odtieňov kategórií A-D. Rozloženie okien (aj celé
+// W) zostáva PRESNE pôvodné, takže UV mriežka a tiling 8 m sú nedotknuté.
+// facadeAux roughness/normal sa odvodzujú z jasu, takže detail okien prechádza
+// do sprievodných máp bez zmien.
 
 export function paintFacade(g,s,W){
-  g.fillStyle = "#ece8e0"; g.fillRect(0,0,s,s);
+  g.fillStyle = "#e9dfc6"; g.fillRect(0,0,s,s);
+  // veľkoplošné fľaky znečistenia: dažďové/slnkové pásy na omietke (faint)
+  g.globalAlpha = 0.05;
+  for(let i=0;i<Math.round(5*s/128);i++){
+    const pw = s*(0.18 + (speckleHash(i*53+11)%35)/100);
+    const ph = s*(0.12 + (speckleHash(i*53+12)%25)/100);
+    g.fillStyle = speckleHash(i*53+13)%2 ? "#7a6a4e" : "#b09a74";
+    g.beginPath();
+    g.ellipse(speckleHash(i*53+14)%s, speckleHash(i*53+15)%s, pw/2, ph/2,
+      (speckleHash(i*53+16)%314)/100, 0, 6.2832);
+    g.fill();
+  }
+  g.globalAlpha = 1;
   // jemné omietkové fľaky: rozlične veľké škvrny zašpinenia (deštrukt)
   g.globalAlpha = 0.06;
   for(let i=0;i<Math.round(14*s/128);i++){
     const pick = speckleHash(i*13)%97;
-    g.fillStyle = pick < 33 ? "#8d867c" : (pick < 66 ? "#f5f2ea" : "#aaa397");
+    g.fillStyle = pick < 33 ? "#9a8a72" : (pick < 66 ? "#f5efdc" : "#a89a84");
     g.beginPath(); g.arc(speckleHash(i*13+1)%s, speckleHash(i*13+2)%s,
       W.fr + speckleHash(i*13+3)%(Math.round(20*s/64)), 0, 6.2832);
     g.fill();

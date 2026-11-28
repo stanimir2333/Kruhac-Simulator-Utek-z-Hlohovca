@@ -300,25 +300,37 @@ def gen_asphalt(W=1024):
 # TRÁVA
 # =============================================================================
 def gen_grass(W=1024):
+    # Referencia: Hlohovec apríl 2025 (Google) — mestské trávniky a zámocký
+    # park sú suché letné pásmo: zelená základňa s výraznými spálenými
+    # flakmi (tan/hnedá, ~30 % pokrytia), miestami holá pôda, málo kvetov.
     rng = np.random.default_rng(7)
     clump = fbm(W, W, 5, 4, 5)
     mid = fbm(W, W, 24, 4, 61)
     fine = fbm(W, W, 96, 3, 71)
-    dry = sstep(0.56, 0.86, fbm(W, W, 7, 3, 97))
+    # suché flaky: veľké plochy + drobné fľaky vnútri (dve vrstvy šumu)
+    dry = sstep(0.40, 0.70, fbm(W, W, 7, 3, 97))
+    dry2 = sstep(0.55, 0.82, fbm(W, W, 26, 3, 211))
+    drym = np.clip(dry * 0.80 + dry2 * 0.50, 0, 1)  # pokrytie ~32 %
     bare = sstep(0.72, 0.93, fbm(W, W, 13, 3, 131))
     shade = sstep(0.42, 0.80, fbm(W, W, 3, 3, 149))
 
     t = np.clip(clump * 1.15 + mid * 0.55 + fine * 0.28 - 0.48, 0, 1)
-    r = 48.0 + t * 34.0 + dry * 30.0 + bare * 24.0
-    g = 62.0 + t * 36.0 + dry * 16.0 + bare * 14.0
-    b = 34.0 + t * 24.0 + dry * 7.0 + bare * 5.0
+    # zelená základňa
+    r = 48.0 + t * 34.0 + bare * 24.0
+    g = 62.0 + t * 36.0 + bare * 14.0
+    b = 34.0 + t * 24.0 + bare * 5.0
+    # suché flaky: blend k tan/hnedej namiesto len prifarbovania
+    tan = 178.0 + (t - 0.5) * 30.0 + (fine - 0.5) * 22.0
+    r = r * (1.0 - drym) + tan * drym
+    g = g * (1.0 - drym) + (tan * 0.84) * drym
+    b = b * (1.0 - drym) + (tan * 0.58) * drym
     r -= shade * 9.0
     g -= shade * 7.0
     b -= shade * 4.0
     img = np.stack([r, g, b], axis=-1)
     img += (rng.random((W, W, 3)) - 0.5) * 8.0
 
-    hf = clump * 0.45 + mid * 0.35 + fine * 0.20 - bare * 0.30
+    hf = clump * 0.45 + mid * 0.35 + fine * 0.20 - bare * 0.30 - drym * 0.10
 
     # steblá: tisíce krátkych zvislých ťahov, hustota podľa clump
     n_blades = int(W * W * 0.045)
@@ -331,23 +343,28 @@ def gen_grass(W=1024):
         x = int(xs[k]); y = int(ys[k]); L = int(ln[k])
         if bare[y, x] > 0.62 and bright[k] < 0.7:
             continue
-        # steblo je svetlejšie pri špičke, tmavšie pri päte
+        # steblo je svetlejšie pri špičke, tmavšie pri päte;
+        # v suchých flakoch rastie suché (tan) steblá, nie zelené
+        dryb = drym[y, x]
+        vr = (18.0 + bright[k] * 20.0) + dryb * 42.0
+        vg = (26.0 + bright[k] * 24.0) + dryb * 16.0
+        vb = (10.0 + bright[k] * 10.0) + dryb * 2.0
         for j in range(L):
             xx = int(np.clip(x + (lean[k] if j > L * 0.55 else 0), 0, W - 1))
             yy = int(np.clip(y - j, 0, W - 1))
             v = 0.55 + 0.45 * (j / max(1, L - 1))
-            img[yy, xx, 0] += (18.0 + bright[k] * 20.0) * v
-            img[yy, xx, 1] += (26.0 + bright[k] * 24.0) * v
-            img[yy, xx, 2] += (10.0 + bright[k] * 10.0) * v
+            img[yy, xx, 0] += vr * v
+            img[yy, xx, 1] += vg * v
+            img[yy, xx, 2] += vb * v
             hf[yy, xx] += 0.09
 
-    # drobné kvety a suché stonky
-    n_flowers = 260
+    # kvety a suché stonky — v suchom lese Hlohovca ich je málo
+    n_flowers = 110
     fx = rng.integers(2, W - 2, n_flowers)
     fy = rng.integers(2, W - 2, n_flowers)
     for k in range(n_flowers):
         x = int(fx[k]); y = int(fy[k])
-        if bare[y, x] > 0.45:
+        if bare[y, x] > 0.45 or drym[y, x] > 0.45:
             continue
         c = rng.integers(0, 3)
         col = ((238, 232, 208), (222, 196, 64), (188, 176, 206))[c]
@@ -357,7 +374,7 @@ def gen_grass(W=1024):
         hf[max(0, y - 1):y + 1, max(0, x - 1):x + 1] += 0.12
 
     img = match_luma(img, 81.0)
-    rough = 0.93 + (fine - 0.5) * 0.05 - dry * 0.03
+    rough = 0.93 + (fine - 0.5) * 0.05 - drym * 0.05
     return img, normals_from_height(hf, 2.6), gray_map(np.clip(rough, 0.8, 0.99))
 
 
@@ -365,13 +382,18 @@ def gen_grass(W=1024):
 # HLINA / POĽNÁ CESTA
 # =============================================================================
 def gen_dirt(W=1024):
+    # Referencia: štrkové dvory a poľné cesty okolo Hlohovca — svetlá
+    # kamienková hlina, viac štrku a hrubších kameňov ako predtým.
     macro = fbm(W, W, 6, 4, 313)
     fine = fbm(W, W, 96, 3, 331)
     f1, f2, cid = worley(W, W, 128, 347)
-    peb = sstep(0.30, 0.72, 1.0 - f1)
+    peb = sstep(0.24, 0.66, 1.0 - f1)          # drobný kamienok — viac
+    f1b, f2b, cidb = worley(W, W, 40, 353)     # hrubší štrk navyše
+    peb2 = sstep(0.30, 0.68, 1.0 - f1b)
     crack = 1.0 - sstep(0.02, 0.12, ridged(W, W, 28, 3, 359))
     wet = sstep(0.68, 0.90, fbm(W, W, 4, 3, 371))
     tone = _hash(cid % 128, cid // 128, 373)
+    tone2 = _hash(cidb % 40, cidb // 40, 367)
 
     # dve koľaje (pozdĺž Y), mierne vtlacené a vyleštené
     xs = np.arange(W, dtype=np.float64) / W
@@ -380,15 +402,16 @@ def gen_dirt(W=1024):
         rut += np.exp(-((xs - c) / 0.055) ** 2)
     rut = np.clip(rut, 0, 1)[None, :]
 
-    hf = macro * 0.30 + fine * 0.22 + peb * 0.48 - crack * 0.42 - rut * 0.18
-    l = 78.0 + macro * 20.0 + (fine - 0.5) * 13.0 + peb * (8.0 + tone * 18.0)
-    l -= crack * 22.0 + wet * 17.0 + rut * 9.0
-    r = l * 1.04 + peb * 4.0
-    g = l * 0.88 + peb * 3.0
+    hf = macro * 0.28 + fine * 0.18 + peb * 0.42 + peb2 * 0.28 - crack * 0.42 - rut * 0.18
+    l = 80.0 + macro * 18.0 + (fine - 0.5) * 11.0 \
+        + peb * (8.0 + tone * 16.0) + peb2 * (10.0 + tone2 * 20.0)
+    l -= crack * 20.0 + wet * 15.0 + rut * 9.0
+    r = l * 1.04 + peb * 4.0 + peb2 * 5.0
+    g = l * 0.88 + peb * 3.0 + peb2 * 4.0
     b = l * 0.68
     img = np.stack([r, g, b], axis=-1)
     img = match_luma(img, 77.7)
-    rough = 0.97 - peb * 0.10 + crack * 0.02 - wet * 0.22 - rut * 0.10
+    rough = 0.97 - peb * 0.10 - peb2 * 0.08 + crack * 0.02 - wet * 0.22 - rut * 0.10
     return img, normals_from_height(hf, 2.0), gray_map(np.clip(rough, 0.55, 0.99))
 
 
@@ -558,6 +581,8 @@ def gen_roof_tile(W=1024):
 # DLÁŽDENIE CHODNÍKOV
 # =============================================================================
 def gen_pave(W=1024):
+    # Referencia: hlohovské chodníky — malé betónové kocky sivo-sivé,
+    # občas červenohnedá kocka (~10 %), spáry výrazné a tmavé.
     N = 8
     pw = W // N
     ys = np.arange(W)[:, None]
@@ -569,18 +594,26 @@ def gen_pave(W=1024):
     xp = (fx % pw) / pw
     yp = (ys % pw) / pw
     ej = np.minimum(np.minimum(xp, 1 - xp), np.minimum(yp, 1 - yp))
-    joint = 1.0 - sstep(0.025, 0.075, ej)
-    bevel = sstep(0.06, 0.18, ej)
+    joint = 1.0 - sstep(0.030, 0.085, ej)
+    bevel = sstep(0.07, 0.20, ej)
     tone = _hash(col % N, row % N, 811)
+    # ~10 % kociek červenohnedých (hash per dlaždica, deterministické)
+    redsel = _hash(col % N, row % N, 831) < 0.10
     grain = fbm(W, W, 160, 3, 821)
     damp = sstep(0.62, 0.90, fbm(W, W, 4, 3, 853))
     moss = sstep(0.80, 0.95, fbm(W, W, 12, 3, 857))
     chip = (value_noise(W, W, 256, 859) > 0.88) & (ej < 0.16)
-    hf = bevel * 0.30 - joint * 0.85 + grain * 0.10
+    hf = bevel * 0.30 - joint * 0.95 + grain * 0.10 + redsel * 0.03
     l = 158.0 + tone * 34.0 + (grain - 0.5) * 14.0 + bevel * 10.0
-    l -= joint * 82.0 + damp * 42.0
+    l -= joint * 86.0 + damp * 42.0
     l = np.where(chip, l * 0.78, l)
     r = l * 1.00; g = l * 0.985; b = l * 0.955
+    # červenohnedá kocka: prefarbenie pomerom bez prednásobenia svetlosti —
+    # luma kocky vyjde ~ −12 %, ale žiadny kanál nepretína na 255, takže
+    # match_luma neskôr nerozhodí farbu (clipping by zrušil červený nádych)
+    r = np.where(redsel, l * 1.10, r)
+    g = np.where(redsel, l * 0.74, g)
+    b = np.where(redsel, l * 0.55, b)
     r = np.where(moss > 0.3, r * 0.80 + 18, r)
     g = np.where(moss > 0.3, g * 0.92 + 30, g)
     b = np.where(moss > 0.3, b * 0.72 + 10, b)

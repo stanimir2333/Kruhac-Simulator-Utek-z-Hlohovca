@@ -207,8 +207,17 @@ export function ensureVegShapes(){
   cc.setAttribute('uv', new THREE.BufferAttribute(cuv, 2));
   S.GEO.crownC = cc;
   S.DYN_GEO.push(S.GEO.trunkV, S.GEO.crownV, S.GEO.crownC, S.GEO.coniferV, S.GEO.bushV);
+  // Brezy sa nezapisujú do chunkov — jeden celosvetový InstancedMesh (kmeň
+  // + koruna) = len 2 draw call navyše, žiadna duplikácia geometrie.
+  if(!S.GEO.trunkBirchV){
+    S.GEO.trunkBirchV = S.GEO.trunkV;
+    S.DYN_GEO.push(S.GEO.trunkBirchV);
+  }
   // kmeny stromov vo svete sú 3953 inštancií GEO.trunkV (CylinderGeometry, UV 0..1)
   S.MAT.vegTrunk = new THREE.MeshStandardMaterial({ map: S.TEX.wood, normalMap: S.TEX.woodN, normalScale: new THREE.Vector2(0.7, 0.7), color: 0xc8b49c, roughness: 0.92, metalness: 0.02 });
+  // Breza: svetlý kmeň (ten istý kôrový map, biely tint) — Street View:
+  // pri panelových kolóniách rastú brezy, hnedý kmeň by ich zabíjal.
+  S.MAT.vegTrunkBirch = new THREE.MeshStandardMaterial({ map: S.TEX.wood, normalMap: S.TEX.woodN, normalScale: new THREE.Vector2(0.7, 0.7), color: 0xe8e2d6, roughness: 0.88, metalness: 0.02 });
   S.MAT.vegCrown = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0.0, envMapIntensity: 0.35 });
   S.MAT.vegConifer = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.87, metalness: 0.0, envMapIntensity: 0.30 });
   S.MAT.vegBush = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.90, metalness: 0.0, envMapIntensity: 0.35 });
@@ -234,13 +243,15 @@ export function buildVegInstanced(){
     return ch;
   }
   let skipRoad = 0, skipBld = 0, skipWet = 0, skipLow = 0, kept = 0;
+  const birches = [];          // celosvetový zoznam brez (kmeň + koruna)
   function tryTree(x, z, v, avenue){
     const rd = roadDist2(x, z);
     if(avenue){ if(rd < 26 || rd > 140){ skipRoad++; return; } } // alej drží 5.1–11.8 m od vozovky
     // zmapovaný strom je na svoje miesto OSM precízne (často 4 m od chodníka),
     // takže mu minimum 5,5 m od vozovky nerobíme — inak by zmizol v meste
     else if(rd < 30 && v !== 3){ skipRoad++; return; } // min. 5.5 m od ciest (aj poľných)
-    if(vegWet(x, z, 9)){ skipWet++; return; }
+    // Street View: korunky siahajú až nad breh Váhu — pas 9 → 7 m
+    if(vegWet(x, z, 7)){ skipWet++; return; }
     if(vegInBld(x, z)){ skipBld++; return; }
     for(let r=0;r<rounds.length;r++){
       const dx = x-rounds[r][0], dz = z-rounds[r][1], lim = rounds[r][2]+3;
@@ -253,8 +264,17 @@ export function buildVegInstanced(){
     // zmapovaný strom (natural=tree) je väčší a širší než náhodný rozptyl
     const sc = v === 3 ? 1.35+rnd()*0.55 : 0.8+rnd()*0.5;
     const it = { x:x, y:y-0.25, z:z, s:sc, sy:0.85+rnd()*0.4, rot:rnd()*6.2832, ci:(rnd()*4)|0 };
+    // Breza: ~10 % ne-alejových listnáčov (Street View: pri panelákmach).
+    // Kmeň aj koruna idú do vlastného celosvetového meshu (biele kmeny,
+    // svetlá koruna) — žiadny nový draw call na chunk, iba 2 na celý svet.
+    const birch = (v === 0 && !avenue && rnd() < 0.10);
+    if(birch) birches.push(it);
     if(v === 2){ ch.c.push(it); }
-    else { ch.tr.push(it); if(v === 1) ch.b.push(it); else ch.a.push(it); }
+    else {
+      if(!birch) ch.tr.push(it);
+      if(v === 1) ch.b.push(it);
+      else if(!birch) ch.a.push(it);   // breza má vlastný svetový mesh
+    }
     // LISTNATÉ STROMY (v 0 = listnáč/alej, v 3 = zmapovaný strom) idú do zoznamu
     // pre padajúce listy (src/world/leaves.js). Ide o TEN ISTÝ objekt, ktorý
     // nesie inštanciu — snapVegetationToTerrain() mu prepíše y, takže list
@@ -262,6 +282,7 @@ export function buildVegInstanced(){
     if(v === 0 || v === 3) S.VEG_TREES.push(it);
     ch.cx += x; ch.cz += z; ch.n++;
     kept++;
+    return true;
   }
   const step = S.LOW_END ? 2 : 1; // mobil/raspberry: polovičná hustota
   const TD = S.osm.trees || { A:[], B:[], C:[], AVE:[], T:[] };
@@ -272,6 +293,29 @@ export function buildVegInstanced(){
   for(let i=0;i<VC.length;i+=step) tryTree(VC[i][0], VC[i][1], 2, false);
   for(let i=0;i<VV.length;i+=step) tryTree(VV[i][0], VV[i][1], 0, true);
   for(let i=0;i<VT.length;i++) tryTree(VT[i][0], VT[i][1], 3, false); // zmapované
+  // ---------- STROMY POŽDĽA ŽELEZNIČNEJ TRATE ----------
+  // Satelit: pozdĺž trate rastie kompaktný pás korún, v mape zatiaľ prázdny.
+  // Rozptyl po oboch stranách koľajiska, 7–10 m od osi, s rovnakými
+  // odmietacími testami (cesta, budova, voda) ako OSM stromy. Strop 700 kusov
+  // — trate sú dlhé, ale bez kejoty na počte draw callov (idú do chunkov).
+  const railCap = 700;
+  let railKept = 0;
+  const rl = S.osm.rails || [];
+  for(let ri=0;ri<rl.length && railKept < railCap;ri++){
+    const P = rl[ri];
+    for(let k=0;k<P.length-2;k+=2){
+      const ax = P[k], az = P[k+1], bx = P[k+2], bz = P[k+3];
+      const ex = bx-ax, ez = bz-az, L = Math.hypot(ex, ez);
+      if(L < 0.3) continue;
+      const ux = ex/L, uz = ez/L, nx = -uz, nz = ux;
+      const st = 16 + rnd()*6;             // krok medzi stromami pozdža trate
+      for(let s = rnd()*st; s < L && railKept < railCap; s += st){
+        const side = rnd() < 0.5 ? 1 : -1;
+        const off = (7 + rnd()*3) * side;
+        if(tryTree(ax + ex*(s/L) + nx*off, az + ez*(s/L) + nz*off, 0, false)) railKept++;
+      }
+    }
+  }
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(),
         P = new THREE.Vector3(), SV = new THREE.Vector3(),
         E = new THREE.Euler(), CC = new THREE.Color();
@@ -310,11 +354,46 @@ export function buildVegInstanced(){
     }
     if(ch.tr.length) makeIM(S.GEO.trunkV, S.MAT.vegTrunk, ch.tr, null, false);
     if(ch.a.length) makeIM(S.GEO.crownV, S.MAT.vegCrown, ch.a, S.VEG_GREENS, false);
+    // brezy sú v celosvetovom meshe nižšie (biely kmeň + svetlá koruna),
+    // do chunkových zoznamov zámerne nepatria
     if(ch.b.length) makeIM(S.GEO.coniferV, S.MAT.vegConifer, ch.b, S.VEG_GREENS, false);
     if(ch.c.length) makeIM(S.GEO.bushV, S.MAT.vegBush, ch.c, S.VEG_OLIVE, true);
     S.CHUNKS.push({ x:cx, z:cz, r:r, ms:parts, vis:true }); // distance culling (2 Hz) ako budovy
   });
-  console.log("vegetácia: " + kept + " inštancií v " + cells.size + " chunkoch (cesty:" + skipRoad + " budovy:" + skipBld + " voda:" + skipWet + " koryto:" + skipLow + ")");
+  // ---------- BREZY: jeden celosvetový InstancedMesh (kmeň + koruna) ----------
+  if(birches.length){
+    const MM = new THREE.Matrix4(), QQ2 = new THREE.Quaternion(),
+          PP2 = new THREE.Vector3(), SV2 = new THREE.Vector3(),
+          EE2 = new THREE.Euler(), CC2 = new THREE.Color();
+    const trunkIM = new THREE.InstancedMesh(S.GEO.trunkBirchV, S.MAT.vegTrunkBirch, birches.length);
+    const crownIM = new THREE.InstancedMesh(S.GEO.crownV, S.MAT.vegCrown, birches.length);
+    for(let i=0;i<birches.length;i++){
+      const t = birches[i];
+      EE2.set(0, t.rot, 0); QQ2.setFromEuler(EE2);
+      PP2.set(t.x, t.y, t.z); SV2.set(t.s, t.s*t.sy, t.s);
+      MM.compose(PP2, QQ2, SV2);
+      trunkIM.setMatrixAt(i, MM);
+      // crownV geometria nesie výšku koruny v sebe (laloky na y≈3,5) —
+      // koruna používa ROVNAKÚ maticu ako kmeň, žiadne dodatočné posunutie.
+      crownIM.setMatrixAt(i, MM);
+      CC2.setHex(S.VEG_BIRCH[t.ci % S.VEG_BIRCH.length]);
+      crownIM.setColorAt(i, CC2);
+    }
+    trunkIM.instanceMatrix.needsUpdate = true;
+    crownIM.instanceMatrix.needsUpdate = true;
+    if(crownIM.instanceColor) crownIM.instanceColor.needsUpdate = true;
+    trunkIM.castShadow = true; trunkIM.receiveShadow = true;
+    crownIM.castShadow = true; crownIM.receiveShadow = true;
+    trunkIM.userData.veg = { list: birches, bush: false, birch: true };
+    crownIM.userData.veg = { list: birches, bush: false, birch: true };
+    if(trunkIM.computeBoundingSphere) trunkIM.computeBoundingSphere();
+    if(crownIM.computeBoundingSphere) crownIM.computeBoundingSphere();
+    trunkIM.updateMatrix(); trunkIM.matrixAutoUpdate = false;
+    crownIM.updateMatrix(); crownIM.matrixAutoUpdate = false;
+    S.scene.add(trunkIM); S.DYN_IM.push(trunkIM);
+    S.scene.add(crownIM); S.DYN_IM.push(crownIM);
+  }
+  console.log("vegetácia: " + kept + " inštancií v " + cells.size + " chunkoch (cesty:" + skipRoad + " budovy:" + skipBld + " voda:" + skipWet + " koryto:" + skipLow + ", brezy:" + birches.length + ")");
   buildGrassTufts(rnd);
 }
 
@@ -453,7 +532,7 @@ export function buildLampsTrees(){
     leaves.push([S._v1.x, 2.4+sz*0.55+tgy, S._v1.z, sz*1.05, sz*0.8, sz*1.05, rnd()*6.2832]);
   }
   const hillLeaves = [];
-  for(let hi=0;hi<130;hi++){
+  for(let hi=0;hi<200;hi++){
     const ha = rnd()*6.2832, hr = 60+Math.sqrt(rnd())*340;
     const hx = S.CASTLE_X+Math.cos(ha)*hr, hz = S.CASTLE_Z+Math.sin(ha)*hr;
     const hg = getTerrainHeight(hx, hz);

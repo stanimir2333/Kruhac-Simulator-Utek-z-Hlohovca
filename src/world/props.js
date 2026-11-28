@@ -26,6 +26,9 @@ const SIDEWALK_Y = 0.16;      // chodník leží o 16 cm nad terénom
 const C_METAL_D = 0x3c4147;   // tmavá oceľ (stĺpy, rámce)
 const C_METAL_L = 0x8b9198;   // svetlá oceľ (koše, zábradlá)
 const C_WOOD = 0x8a5f34;      // drevo (lavičky, ploty)
+// Street View námestie: lavičkové dosky sú tmavo červenohnedé (mahagón),
+// nie svetlý dub — len lavičky, ploty ostávajú na C_WOOD.
+const C_BENCH = 0x6e3a26;     // dosky lavičky
 const C_WOOD_P = 0x6b533a;    // drevo stĺpov
 const C_CONCRETE = 0xa8a49b;  // betón
 const C_WHITE = 0xe9e7dd;     // biela (značky, značniky)
@@ -221,12 +224,12 @@ function addLamp(x, z, rot){
 function addBench(x, z, rot){
   const p = placeProp(x, z, rot);
   const W = p.ch.b.wood, M = p.ch.b.metal;
-  box(W, x, p.y + 0.45, z, 1.70, 0.07, 0.46, rot, C_WOOD, 1.6);
+  box(W, x, p.y + 0.45, z, 1.70, 0.07, 0.46, rot, C_BENCH, 1.6);
   const bk = lx2(x, z, 0, -0.21, rot);
-  box(W, bk[0], p.y + 0.67, bk[1], 1.70, 0.42, 0.07, rot, C_WOOD, 1.6);
+  box(W, bk[0], p.y + 0.67, bk[1], 1.70, 0.42, 0.07, rot, C_BENCH, 1.6);
   const ar1 = lx2(x, z, 0.80, 0, rot), ar2 = lx2(x, z, -0.80, 0, rot);
-  box(W, ar1[0], p.y + 0.62, ar1[1], 0.08, 0.06, 0.46, rot, C_WOOD);
-  box(W, ar2[0], p.y + 0.62, ar2[1], 0.08, 0.06, 0.46, rot, C_WOOD);
+  box(W, ar1[0], p.y + 0.62, ar1[1], 0.08, 0.06, 0.46, rot, C_BENCH);
+  box(W, ar2[0], p.y + 0.62, ar2[1], 0.08, 0.06, 0.46, rot, C_BENCH);
   const l1 = lx2(x, z, 0.70, 0.17, rot), l2 = lx2(x, z, -0.70, 0.17, rot);
   const l3 = lx2(x, z, 0.70, -0.17, rot), l4 = lx2(x, z, -0.70, -0.17, rot);
   box(M, l1[0], p.y + 0.22, l1[1], 0.07, 0.44, 0.07, rot, C_METAL_D);
@@ -384,8 +387,8 @@ function addPowerPole(x, z, ry){
 // ---------- ROZMIEŠŤOVANIE ----------
 const cnt = { lamp:0, bench:0, bin:0, bollard:0, hydrant:0, mailbox:0, sign:0,
               traffic:0, shelter:0, hedge:0, planter:0, manhole:0, delin:0, shrine:0, pole:0 };
-const CAP = { lamp:260, bench:170, bin:110, bollard:520, hydrant:40, mailbox:36,
-              sign:300, traffic:90, shelter:14, hedge:150, planter:110, manhole:190, delin:300,
+const CAP = { lamp:260, bench:190, bin:120, bollard:555, hydrant:40, mailbox:36,
+              sign:300, traffic:90, shelter:14, hedge:150, planter:125, manhole:190, delin:300,
               shrine:10, pole:170 };
 const SCALE = S.LOW_END ? 0.45 : 1;   // slabý stroj: menej propov
 for(const k in CAP) CAP[k] = Math.max(4, Math.round(CAP[k] * SCALE));
@@ -528,6 +531,49 @@ function placeTownProps(rnd){
   // ---- KAPLNKY: len pár kusov popri hlavnej trase ----
   placeShrines(rnd);
   placeTrafficSignals();
+}
+
+// ---------- NÁMESTIE SV. MICHALA ----------
+// Street View: námestie má hustú mobilár — lavičky otáčené k stredu,
+// koše, kvetináče a stĺpiky ohraničujúce chodník. Dodatočný rozptyl okolo
+// stredu námestia, všetko cez rovnaké okSpot/okRoadSpot testy.
+const SQ_X = -1165, SQ_Z = -644, SQ_R = 150;   // herné súradnice námestia
+function placeSquareProps(rnd){
+  const ang = function(){ return rnd()*Math.PI*2; };
+  // Lavičky: ~14 kusov v kruhu 60–140 m od stredu, operadlo von (k stredu sed)
+  for(let i=0;i<24 && cap('bench');i++){
+    const a = ang(), rr = 60 + rnd()*80;
+    const x = SQ_X + Math.cos(a)*rr, z = SQ_Z + Math.sin(a)*rr;
+    if(!okSpot(x, z)) continue;
+    // sediať smerom do stredu: os -z lavičky (operadlo) musí ukazovať VON
+    const dx = x - SQ_X, dz = z - SQ_Z;
+    addBench(x, z, Math.atan2(-dx, -dz));
+    cnt.bench++;
+  }
+  // Koše: ~10 kusov blízko lavičkovej ringy
+  for(let i=0;i<18 && cap('bin');i++){
+    const a = ang(), rr = 65 + rnd()*85;
+    const x = SQ_X + Math.cos(a)*rr, z = SQ_Z + Math.sin(a)*rr;
+    if(!okSpot(x, z)) continue;
+    addBin(x, z, 0);
+    cnt.bin++;
+  }
+  // Kvetináče: ~12 kusov pri vstupoch do námestia (100–145 m)
+  for(let i=0;i<20 && cap('planter');i++){
+    const a = ang(), rr = 100 + rnd()*45;
+    const x = SQ_X + Math.cos(a)*rr, z = SQ_Z + Math.sin(a)*rr;
+    if(!okSpot(x, z)) continue;
+    addPlanter(x, z, Math.atan2(SQ_X - x, SQ_Z - z));
+    cnt.planter++;
+  }
+  // Stĺpiky: hustejší ring po obvode (SQ_R-5 m) v krokoch ~11 m
+  for(let a = 0; a < Math.PI*2; a += 11/(SQ_R - 5)){
+    if(!cap('bollard')) break;
+    const x = SQ_X + Math.cos(a)*(SQ_R - 5), z = SQ_Z + Math.sin(a)*(SQ_R - 5);
+    if(!okSpot(x, z)) continue;
+    addBollard(x, z);
+    cnt.bollard++;
+  }
 }
 
 // OSM cesty sa delia presne v uzloch. Zoskupenie ich koncov do 6 m buniek tak
@@ -681,6 +727,7 @@ export function buildProps(){
   let seed = 771103;
   const rnd = function(){ seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
   placeTownProps(rnd);
+  placeSquareProps(rnd);
   placeRouteProps();
   flushChunks();
 }

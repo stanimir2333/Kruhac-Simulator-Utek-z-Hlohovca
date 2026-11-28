@@ -176,15 +176,17 @@ export function bldZone(tag, area){
   return 0;
 }
 export const ZWALL = [
-  [0xf2ebe1, 0xf5e3bc, 0xf0c8a0, 0xe6d7c3], // A domy: krémová, žltkastá, svetlooranžová, béžová
-  [0xf2f2ee, 0xf5e3bc, 0xd4e0e8, 0xd8d3c8], // B paneláky: svetlosivá, bielo-žltá, bledomodrá, sivobéžová
+  // A domy (Street View 4/2025): ochrová, krémová, broskyňová, béžová
+  [0xefe2c4, 0xf0dcae, 0xf1c9a2, 0xe8d6ba],
+  // B paneláky: bielo-krémové pásy + broskyňovo-oranžové panely (reálna paleta)
+  [0xf5f0e6, 0xf7ddbd, 0xf0d2ac, 0xd8d3c8],
   [0xa0a8b0, 0xbcc3cb], // C priemysel: strieborný plech + betónové panely
   [0xd9cebe, 0xcfc4ae], // D historické: kameň / historická omietka
   [0xd8dce0, 0xcfd4d8], // C obchody: svetlosivý plech
   [0xb9bec5]
 ];
 export const ZROOF = [
-  [0xc85a32, 0xb84725, 0xd96b43], // A šikmá terakotová škridla
+  [0x8a4a2e, 0x7c3f24, 0x96553a], // A tmavá červenkasto-hnedá škridla (nie oranžová terakota)
   [0x5a5d64, 0x484b50, 0x6b6e75], // B plochá štrková/asfaltová
   [0xd3d8de, 0xa8b2bc], // C plochá svetlosivá
   [0x6e4a33, 0x54402e], // D tmavá historická
@@ -352,6 +354,10 @@ function pushPlinthRing(dst, pts, yb, hh, off, cr, cg, cb){
       [0, 1, 0], cr*0.86, cg*0.86, cb*0.86, [ux0, dyt], [ux1, dyt], [ux1, dyt], [ux0, dyt]);
   }
 }
+
+// Farba tehlového soklíka (zóna 0/3): tmavo-červenohnedá tehla ako na
+// Street View Hlohovec 4/2025 — meštianske domy majú tehlový pás v prízemí.
+const PLINTH_BRICK = hx3(0x8a4a34);
 
 // ZVODY: zrážkové rúry v rohoch budovy (od rímsy až do základu). Kovový
 // odtieň, tenký box 13 cm — z ulice to vyzerá ako odtok z fasády.
@@ -797,9 +803,13 @@ export function buildBuildings(){
        bname.indexOf("divadlo") >= 0 || bname.indexOf("zamok") >= 0 || bname.indexOf("zám") >= 0 ||
        bname.indexOf("castle") >= 0)){ zone = 3; } // historické dominanty (zámok, divadlo, múzeum)
     let hh = b[2];
-    if(zone === 0) hh = Math.max(3.5, Math.min(8.5, hh));
-    else if(zone === 1) hh = Math.max(12, Math.min(30, hh));
-    else if(zone === 2) hh = Math.max(5, Math.min(12, hh));
+    // b[2] je výška v metroch z gen_osm_extra (height= > levels*3.2 > tabuľka);
+    // chýbať nemôže, ale poistka je tu. NIKDY nezmenšujeme výšku z dát — len
+    // dotiahneme minimum (zóna 1: ~11 m, poschodia po 3,0 m; zóna 0: ~5,5 m).
+    if(!(hh > 0)) hh = zone === 1 ? 12 : 5.5;
+    if(zone === 1 && hh < 11) hh = Math.max(11, Math.ceil(hh/3)*3); // podlažia po 3 m
+    else if(zone === 0 && hh < 5.5) hh = 5.5;
+    else if(zone === 2 && hh < 5) hh = 5;
     kept.push({ x:ccx, z:ccz, w:w, d:d, a:ang, h:hh, fp:b, zone:zone });
     if(b[3]) named.push([hh, ccx, ccz, b[3]]);
   }
@@ -904,7 +914,10 @@ export function buildBuildings(){
       // SOKLÍK: pás pri päte — budova nesedí ako holý kváder na zemi.
       // Len domy, paneláky a historické budovy (priemysel a haly ho nemajú).
       if(k.zone === 0 || k.zone === 1 || k.zone === 3){
-        pushPlinthRing(ch.wTrim, pts, k.baseY, 0.45, 0.07, wv[0]*0.86, wv[1]*0.86, wv[2]*0.86);
+        // Zóna 1 (paneláky) drží betónový odtieň fasády; domy a historické
+        // budovy (zóna 0/3) dostávajú tmavý tehlový sokl, nie biely.
+        const pv = k.zone === 1 ? [wv[0]*0.86, wv[1]*0.86, wv[2]*0.86] : PLINTH_BRICK;
+        pushPlinthRing(ch.wTrim, pts, k.baseY, 0.45, 0.07, pv[0], pv[1], pv[2]);
       }
       // ZVODY: rúra v rohu (kovový odtieň, ale v tom istom koši — žiadny
       // ďalší draw call; z 13 m diaľky sa textúra trimu nerozliší).

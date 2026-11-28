@@ -65,8 +65,11 @@ export const S = {
   BX: { x:null, z:null, hw:null, hl:null, rot:null, by:null, bh:null, n:0 }, // <- legacy @5877
   BF: { p:null, o:null, n:null }, // <- legacy @5878
   CHUNKS: [], // <- legacy @5952
-  VEG_GREENS: [0x5da24a, 0x4a8f3f, 0x3f7a3f, 0x2d5022], // <- legacy @6438
-  VEG_OLIVE: [0x6b7a3a, 0x5a6b35, 0x7a8a45], // <- legacy @6439
+  // Street View Hlohovec 4/2025: korunky sú tmavšie, smerom k olivovej —
+  // jasne svetlozelená „hračkova" zelená v mape neexistuje.
+  VEG_GREENS: [0x4e8a41, 0x3f7a3a, 0x356a38, 0x2a4e24], // <- legacy @6438
+  VEG_OLIVE: [0x61703a, 0x526034, 0x6f7f42], // <- legacy @6439
+  VEG_BIRCH: [0x7fa848, 0x6f9a40, 0x8ab253], // breza: svetlejšia žltozelená korunka
   VEGW: { map:null }, // <- legacy @6440
   // POLOHY LISTNATÝCH STROMOV (src/world/nature.js) — zoznam objektov {x,y,z,s,sy}.
   // Z neho čerpá padajúce listy (src/world/leaves.js): nájsť strom v okolí
