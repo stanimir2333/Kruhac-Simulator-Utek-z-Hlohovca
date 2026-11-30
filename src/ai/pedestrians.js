@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { S } from '../world/shared.js';
 import { getTerrainHeight } from '../world/height.js';
 import { gridQuery, GQ_MAX } from '../world/ground.js';
@@ -32,6 +33,9 @@ const NECK_Y = 1.525;      // pivot hlavy (hore pozerá krkom)
 const UPPER_ARM = 0.30;
 const FORE_ARM = 0.285;
 const HALF_PI = Math.PI / 2;
+// Hranice LOD animácie (druhá mocnina vzdialenosti od hráča).
+const LOD_NEAR2 = 55 * 55;
+const LOD_MID2 = 130 * 130;
 
 // ---------- DIELY ----------
 // Trup: lathe s elipsovitým prierezom (hrudník širší než pás, mierne zúžený
@@ -56,11 +60,23 @@ const neckGeo = new THREE.CylinderGeometry(0.056, 0.064, 0.145, 10);
 const headGeo = new THREE.SphereGeometry(0.098, 16, 14);
 headGeo.scale(1, 1.12, 1.06);
 const hairGeo = new THREE.SphereGeometry(0.102, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.44);
-const earGeo = new THREE.SphereGeometry(0.021, 8, 6);
-earGeo.scale(0.75, 1, 1.3);
 const eyeGeo = new THREE.SphereGeometry(0.0135, 8, 8);
-const noseGeo = new THREE.ConeGeometry(0.019, 0.052, 8);
-noseGeo.rotateX(HALF_PI * 0.82);
+// Uši a nos s rovnakou farbou aj transformom ako hlava → zliate do jednej
+// geometrie (jedna matica, jeden draw call menej na diel). Offsety sú už
+// prepečené voči stredu hlavy (hlava je v _mH posunutá o +0,05).
+const headParts = [headGeo];
+for (const sgn of [-1, 1]) {
+  const ear = new THREE.SphereGeometry(0.021, 8, 6);
+  ear.scale(0.75, 1, 1.3);
+  ear.translate(sgn * 0.092, -0.017, -0.004);
+  headParts.push(ear);
+}
+const nose = new THREE.ConeGeometry(0.019, 0.052, 8);
+nose.rotateX(HALF_PI * 0.82);
+nose.translate(0, -0.015, 0.096);
+headParts.push(nose);
+const headMergedGeo = mergeGeometries(headParts);
+for (const gp of headParts) gp.dispose();
 const deltGeo = new THREE.SphereGeometry(0.062, 12, 10);
 deltGeo.scale(1, 0.9, 1);
 const upperArmGeo = new THREE.CapsuleGeometry(0.050, 0.20, 4, 10);
@@ -84,10 +100,8 @@ const PARTS = [
   ['pelvis', pelvisGeo, 1],
   ['belt', beltGeo, 1],
   ['neck', neckGeo, 1],
-  ['head', headGeo, 1],
+  ['head', headMergedGeo, 1],
   ['hair', hairGeo, 1],
-  ['nose', noseGeo, 1],
-  ['ears', earGeo, 2],
   ['eyes', eyeGeo, 2],
   ['delt', deltGeo, 2],
   ['armUpper', upperArmGeo, 2],
@@ -153,17 +167,20 @@ export function createPedestrianSystem(opts = {}) {
   const _e = new THREE.Euler();
   const _v = new THREE.Vector3();
   const _vs = new THREE.Vector3();
-  const _one = new THREE.Vector3(1, 1, 1);
   const _body = new THREE.Matrix4();
   const _mA = new THREE.Matrix4();
   const _mB = new THREE.Matrix4();
   const _mC = new THREE.Matrix4();
   const _mH = new THREE.Matrix4();
   const _tmpM = new THREE.Matrix4();
+  let drew = false;   // zapísal sa v tomto snímku aspoň jeden diel?
 
+  // Bez Quaternion.compose: rotácia priamo z Eulera + pozícia. Na kĺbových
+  // maticiach (16 dielov × 46 chodcov × 60 fps) je to citeľne lacnejšie ako
+  // setFromEuler + compose(scale 1).
   function local(out, tx, ty, tz, rx, ry, rz) {
-    _q.setFromEuler(_e.set(rx, ry, rz, 'XYZ'));
-    out.compose(_v.set(tx, ty, tz), _q, _one);
+    out.makeRotationFromEuler(_e.set(rx, ry, rz, 'XYZ'));
+    out.setPosition(tx, ty, tz);
     return out;
   }
   function child(out, parent, tx, ty, tz, rx, ry, rz) {
@@ -230,9 +247,6 @@ export function createPedestrianSystem(opts = {}) {
     _col.setHex(skin);
     meshes.neck.setColorAt(i, _col);
     meshes.head.setColorAt(i, _col);
-    meshes.nose.setColorAt(i, _col);
-    meshes.ears.setColorAt(i * 2, _col);
-    meshes.ears.setColorAt(i * 2 + 1, _col);
     meshes.hand.setColorAt(i * 2, _col);
     meshes.hand.setColorAt(i * 2 + 1, _col);
     _col.setHex(HAIRS[p.hair % HAIRS.length]);
@@ -249,7 +263,8 @@ export function createPedestrianSystem(opts = {}) {
       speed: 0, baseSpeed: 1.05 + rnd() * 0.65,
       gait: rnd() * 6.28, waitT: rnd() * 2.5, clock: rnd() * 20,
       walkBlend: 0,
-      mode: 'walk', fleeT: 0, hp: 100, downT: 0, hidden: true,
+      mode: 'walk', fleeT: 0, hp: 100, downT: 0, hidden: true, hiddenDrawn: false,
+      animTick: (rnd() * 4) | 0,
       fallT: 0, fallDur: 0.5, downYaw: 0, downRoll: 0, downSpin: 0,
       headTurn: 0, armSpread: 1, legSpread: 0.2,
       slide: 0, slideX: 0, slideZ: 1, hopH: 0,
@@ -324,6 +339,7 @@ export function createPedestrianSystem(opts = {}) {
     p.hopH = 0;
     p.walkBlend = 0;
     p.hidden = false;
+    p.hiddenDrawn = false;
     p.off = S.townRoads[chosen].hw + 1.0 + rnd() * 1.2;
     return placePed(p);
   }
@@ -489,12 +505,8 @@ export function createPedestrianSystem(opts = {}) {
     child(_mA, _mH, 0, 0.057, -0.004, 0, 0, 0);
     _mA.scale(_vs.set(p.hairScale, p.hairScale, p.hairScale));
     meshes.hair.setMatrixAt(i, _mA);
-    child(_mA, _mH, 0, 0.035, 0.096, 0, 0, 0);
-    meshes.nose.setMatrixAt(i, _mA);
     for (let k = 0; k < 2; k++) {
       const sgn = k === 0 ? -1 : 1;
-      child(_mA, _mH, sgn * 0.092, 0.033, -0.004, 0, 0, 0);
-      meshes.ears.setMatrixAt(i * 2 + k, _mA);
       child(_mA, _mH, sgn * 0.035, 0.060, 0.086, 0, 0, 0);
       meshes.eyes.setMatrixAt(i * 2 + k, _mA);
     }
@@ -562,12 +574,8 @@ export function createPedestrianSystem(opts = {}) {
     child(_mA, _mH, 0, 0.057, -0.004, 0, 0, 0);
     _mA.scale(_vs.set(p.hairScale, p.hairScale, p.hairScale));
     meshes.hair.setMatrixAt(i, _mA);
-    child(_mA, _mH, 0, 0.035, 0.096, 0, 0, 0);
-    meshes.nose.setMatrixAt(i, _mA);
     for (let k = 0; k < 2; k++) {
       const sgn = k === 0 ? -1 : 1;
-      child(_mA, _mH, sgn * 0.092, 0.033, -0.004, 0, 0, 0);
-      meshes.ears.setMatrixAt(i * 2 + k, _mA);
       child(_mA, _mH, sgn * 0.035, 0.060, 0.086, 0, 0, 0);
       meshes.eyes.setMatrixAt(i * 2 + k, _mA);
     }
@@ -604,23 +612,37 @@ export function createPedestrianSystem(opts = {}) {
   function drawPed(p) {
     if (!meshes) return;
     const i = p.i;
-    if (p.hidden) { setHidden(i); return; }
+    if (p.hidden) { setHidden(p); return; }
     if (p.mode === 'down') drawDown(p, i);
     else drawStanding(p, i);
+    p.hiddenDrawn = false;
   }
 
-  function setHidden(i) {
+  // Skrytý chodec píše nuly len RAZ (pri prechode do hidden). Predtým sa 16
+  // matíc prepisovalo každý snímok pre každého skrytého chodca zbytočne.
+  function setHidden(p) {
+    if (p.hiddenDrawn) return;
+    const i = p.i;
     for (const [key, , mult] of PARTS) hideInstance(meshes[key], i * mult, i * mult + mult);
+    p.hiddenDrawn = true;
+    drew = true;
   }
 
   function update(dt, px, pz, vehicle = null) {
     if (!meshes) return;
+    drew = false;
     for (let i = 0; i < peds.length; i++) {
       const p = peds[i];
       p.clock += dt;
+      p.animTick = (p.animTick + 1) & 3;
       reactToVehicle(p, vehicle);
       const ddx = p.x - px, ddz = p.z - pz;
       const d2 = ddx * ddx + ddz * ddz;
+      // LOD: blízki chodci sa prepočítavajú každý snímok, strední každý 2.,
+      // vzdialení každý 4. Matice sa medzitým nezapisujú — na 60+ m to nie je
+      // vidieť a šetrí to celý blok compose/multiply aj zápisy do inštancií.
+      const stride = d2 < LOD_NEAR2 ? 1 : d2 < LOD_MID2 ? 2 : 4;
+      const draw = stride === 1 || (p.animTick & (stride - 1)) === 0;
       if (p.mode === 'down') {
         p.fallT += dt;
         if (p.slide > 0.02) {
@@ -632,7 +654,7 @@ export function createPedestrianSystem(opts = {}) {
         }
         p.downT -= dt;
         if (p.downT <= 0) spawn(p, px, pz, false);
-        drawPed(p);
+        if (draw || p.hidden) drawPed(p);
         continue;
       }
       if (p.hidden || d2 > RELOCATE_D2) {
@@ -659,9 +681,11 @@ export function createPedestrianSystem(opts = {}) {
         p.gait += p.speed * dt * (p.mode === 'flee' ? 3.1 : 2.7);
         placePed(p);
       }
-      drawPed(p);
+      if (draw) drawPed(p);
     }
-    for (const key in meshes) meshes[key].instanceMatrix.needsUpdate = true;
+    if (drew) {
+      for (const key in meshes) meshes[key].instanceMatrix.needsUpdate = true;
+    }
   }
 
   buildMeshes();
