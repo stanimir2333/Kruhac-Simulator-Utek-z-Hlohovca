@@ -784,7 +784,7 @@ function detailRoundSkip(x, z){
   return false;
 }
 // ---------- POMOCNÉ FUNKCIE PRE CLUTTER ----------
-function addStreetClutter(R, curbs, manholes, bollards) {
+function addStreetClutter(R, manholes, bollards) {
   for (let i = 1; i < R.n; i++) {
     const ax = R.pts[i * 2 - 2], az = R.pts[i * 2 - 1];
     const bx = R.pts[i * 2], bz = R.pts[i * 2 + 1];
@@ -796,10 +796,10 @@ function addStreetClutter(R, curbs, manholes, bollards) {
     const midX = (ax + bx) / 2, midZ = (az + bz) / 2;
     const y = getTerrainHeight(midX, midZ) + 0.16;
 
-    // 1. Obrubníky (Curbs) - po oboch stranách cesty
-    for (let side = -1; side <= 1; side += 2) {
-      curbs.push([midX + nx * side * R.hw, y + 0.1, midZ + nz * side * R.hw, 0.2, 0.2, L, Math.atan2(nx, nz)]);
-    }
+    // 1. Obrubníky tu zámerne NIE sú: box mal dlhú os lokálne Z, ale rotácia
+    // Math.atan2(nx, nz) ho natočila pozdĺž NORMÁLY — každý diel tak ležal
+    // naprieč vozovkou ako biela priečka. Skutočný obrubník kreslí kernáč
+    // (kbPos nižšie) presne po okraji chodníka.
 
     // 3. Kanalizačné poklopy (Manholes) - náhodne na vozovke
     if (Math.random() < 0.05) {
@@ -823,7 +823,7 @@ export function buildRoadDetails(){
   if(!S.townRoads.length || DGRID_ON) return;
   DGRID_ON = true;
   // Kolektory pre clutter
-  const curbs = [], manholes = [], bollards = [];
+  const manholes = [], bollards = [];
 
   // 1) mriežka segmentov: mestské (asfalt + špina), trasa 513 a okruhy kruháčov
   for(let li=0;li<S.townRoads.length;li++){
@@ -832,7 +832,7 @@ export function buildRoadDetails(){
       dGridAdd(R.pts[i*2-2], R.pts[i*2-1], R.pts[i*2], R.pts[i*2+1], R.hw, li);
     }
     // Pridať clutter
-    addStreetClutter(R, curbs, manholes, bollards);
+    addStreetClutter(R, manholes, bollards);
   }
   for(let i=0;i<S.ROUTE_N;i++){
     dGridAdd(S.routeX[i], S.routeZ[i], S.routeX[i+1], S.routeZ[i+1], S.ROAD_HW, -1);
@@ -997,8 +997,7 @@ export function buildRoadDetails(){
     S.scene.add(mkb);
     staticDone(mkb, false, true);
   }
-  // 5) MERGE + mesh pre nový clutter (obrubníky, poklopy, stĺpiky)
-  if (curbs.length) mergedBoxes(curbs, S.MAT.concrete, S.GEO.box);
+  // 5) MERGE + mesh pre nový clutter (poklopy, stĺpiky)
   if (manholes.length) mergedBoxes(manholes, S.MAT.dark, S.GEO.box);
   if (bollards.length) mergedBoxes(bollards, S.MAT.concrete, S.GEO.cyl);
 
