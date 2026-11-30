@@ -787,9 +787,12 @@ export function createPedestrianSystem(opts = {}) {
       if (!near || draw) drawPed(p, near);
     }
     if (drewNear) {
-      for (const [key] of PARTS) {
+      for (const [key, , mult] of PARTS) {
         const m = meshes[key];
-        m.count = nearTop;
+        // mult=2 diely (ruky, nohy, oči) sedia na slotoch s*2 a s*2+1 — count
+        // musí byť nearTop*2, inak sa kreslí len prvá polovica slotov a
+        // polovica blízkych chodcov ostane bez končatín.
+        m.count = nearTop * mult;
         m.instanceMatrix.needsUpdate = true;
       }
     }
