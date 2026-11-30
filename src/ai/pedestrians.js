@@ -36,6 +36,7 @@ const HALF_PI = Math.PI / 2;
 // Hranice LOD animácie (druhá mocnina vzdialenosti od hráča).
 const LOD_NEAR2 = 55 * 55;
 const LOD_MID2 = 130 * 130;
+const LOD_FAR2 = 120 * 120;   // za týmto sa chodec kreslí ako jedna silueta
 
 // ---------- DIELY ----------
 // Trup: lathe s elipsovitým prierezom (hrudník širší než pás, mierne zúžený
@@ -50,48 +51,48 @@ const torsoGeo = new THREE.LatheGeometry([
   new THREE.Vector2(0.184, 0.255),
   new THREE.Vector2(0.146, 0.295),
   new THREE.Vector2(0.095, 0.315),
-], 18);
+], 14);
 torsoGeo.scale(0.84, 1, 0.62);
 const pelvisGeo = new THREE.CylinderGeometry(0.145, 0.152, 0.22, 14);
 pelvisGeo.scale(1, 1, 0.68);
 const beltGeo = new THREE.CylinderGeometry(0.156, 0.156, 0.05, 14);
 beltGeo.scale(1, 1, 0.68);
 const neckGeo = new THREE.CylinderGeometry(0.056, 0.064, 0.145, 10);
-const headGeo = new THREE.SphereGeometry(0.098, 16, 14);
+const headGeo = new THREE.SphereGeometry(0.098, 14, 10);
 headGeo.scale(1, 1.12, 1.06);
-const hairGeo = new THREE.SphereGeometry(0.102, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.44);
-const eyeGeo = new THREE.SphereGeometry(0.0135, 8, 8);
+const hairGeo = new THREE.SphereGeometry(0.102, 12, 7, 0, Math.PI * 2, 0, Math.PI * 0.44);
+const eyeGeo = new THREE.SphereGeometry(0.0135, 6, 5);
 // Uši a nos s rovnakou farbou aj transformom ako hlava → zliate do jednej
 // geometrie (jedna matica, jeden draw call menej na diel). Offsety sú už
 // prepečené voči stredu hlavy (hlava je v _mH posunutá o +0,05).
 const headParts = [headGeo];
 for (const sgn of [-1, 1]) {
-  const ear = new THREE.SphereGeometry(0.021, 8, 6);
+  const ear = new THREE.SphereGeometry(0.021, 6, 4);
   ear.scale(0.75, 1, 1.3);
   ear.translate(sgn * 0.092, -0.017, -0.004);
   headParts.push(ear);
 }
-const nose = new THREE.ConeGeometry(0.019, 0.052, 8);
+const nose = new THREE.ConeGeometry(0.019, 0.052, 6);
 nose.rotateX(HALF_PI * 0.82);
 nose.translate(0, -0.015, 0.096);
 headParts.push(nose);
 const headMergedGeo = mergeGeometries(headParts);
 for (const gp of headParts) gp.dispose();
-const deltGeo = new THREE.SphereGeometry(0.062, 12, 10);
+const deltGeo = new THREE.SphereGeometry(0.062, 9, 7);
 deltGeo.scale(1, 0.9, 1);
-const upperArmGeo = new THREE.CapsuleGeometry(0.050, 0.20, 4, 10);
+const upperArmGeo = new THREE.CapsuleGeometry(0.050, 0.20, 3, 8);
 upperArmGeo.translate(0, -0.15, 0);
 // Predlaktie a holeň začínajú pár cm NAD kĺbom (prekryv do nadradeného dielu),
 // inak pri ohnutom kolene/lakti presvitá klin medzi dvoma kapsulami.
-const foreArmGeo = new THREE.CapsuleGeometry(0.044, 0.21, 4, 10);
+const foreArmGeo = new THREE.CapsuleGeometry(0.044, 0.21, 3, 8);
 foreArmGeo.translate(0, -0.138, 0);
-const handGeo = new THREE.SphereGeometry(0.048, 10, 8);
+const handGeo = new THREE.SphereGeometry(0.048, 7, 6);
 handGeo.scale(0.85, 1.1, 0.7);
-const thighGeo = new THREE.CapsuleGeometry(0.068, 0.28, 4, 10);
+const thighGeo = new THREE.CapsuleGeometry(0.068, 0.28, 3, 8);
 thighGeo.translate(0, -0.208, 0);
-const shinGeo = new THREE.CapsuleGeometry(0.056, 0.28, 4, 10);
+const shinGeo = new THREE.CapsuleGeometry(0.056, 0.28, 3, 8);
 shinGeo.translate(0, -0.175, 0);
-const shoeGeo = new RoundedBoxGeometry(0.105, 0.10, 0.255, 2, 0.035);
+const shoeGeo = new RoundedBoxGeometry(0.105, 0.10, 0.255, 1, 0.035);
 shoeGeo.translate(0, -0.055, 0.05);
 
 // Zoznam dielov: [kľúč, geometria, inštancií na chodca]
@@ -112,6 +113,41 @@ const PARTS = [
   ['shoe', shoeGeo, 2],
 ];
 const SHADOW_PARTS = new Set(['torso', 'head', 'thigh', 'shin', 'armUpper']);
+
+// ---------- LOD: vzdialená silueta ----------
+// Jeden zliaty mesh s hrubými segmentmi (8/6 namiesto 16/18). Za 120 m z neho
+// ostane pár pixelov, takže kĺby a animácia nemajú zmysel — šetrí to 13 draw
+// callov a celý blok skladania matíc na chodca.
+function buildFarBodyGeo() {
+  const parts = [];
+  const _q = new THREE.Quaternion();
+  const _e = new THREE.Euler();
+  const _v = new THREE.Vector3();
+  const _one = new THREE.Vector3(1, 1, 1);
+  const M = (tx, ty, tz, rx = 0, ry = 0, rz = 0) => new THREE.Matrix4()
+    .compose(_v.set(tx, ty, tz), _q.setFromEuler(_e.set(rx, ry, rz, 'XYZ')), _one);
+  const put = (geo, m) => {
+    const g = geo.clone();
+    g.applyMatrix4(m);
+    parts.push(g);
+    geo.dispose();
+  };
+  // trup, panva, hlava
+  put(new THREE.CylinderGeometry(0.168, 0.135, 0.62, 8), M(0, 1.155, 0));
+  put(new THREE.CylinderGeometry(0.148, 0.152, 0.24, 8), M(0, 0.895, 0));
+  put(new THREE.SphereGeometry(0.10, 8, 6), M(0, NECK_Y + 0.05, 0));
+  for (const sgn of [-1, 1]) {
+    const sh = M(sgn * SHOULDER_X, SHOULDER_Y, 0, 0, 0, sgn * 0.09);
+    put(new THREE.CapsuleGeometry(0.055, 0.52, 2, 6), sh.clone().multiply(M(0, -0.27, 0)));
+    const hip = M(sgn * HIP_X, HIP_Y, 0, 0, 0, sgn * 0.02);
+    put(new THREE.CapsuleGeometry(0.072, 0.76, 2, 6), hip.clone().multiply(M(0, -0.40, 0)));
+    put(new THREE.BoxGeometry(0.10, 0.09, 0.25), hip.clone().multiply(M(0, -0.80, 0.05)));
+  }
+  const geo = mergeGeometries(parts);
+  for (const g of parts) g.dispose();
+  return geo;
+}
+const farBodyGeo = buildFarBodyGeo();
 
 let seed = 73129;
 function rnd() {
@@ -173,7 +209,8 @@ export function createPedestrianSystem(opts = {}) {
   const _mC = new THREE.Matrix4();
   const _mH = new THREE.Matrix4();
   const _tmpM = new THREE.Matrix4();
-  let drew = false;   // zapísal sa v tomto snímku aspoň jeden diel?
+  let drewNear = false;   // zapísal sa v tomto snímku detail aspoň raz?
+  let drewFar = false;    // …alebo silueta?
 
   // Bez Quaternion.compose: rotácia priamo z Eulera + pozícia. Na kĺbových
   // maticiach (16 dielov × 46 chodcov × 60 fps) je to citeľne lacnejšie ako
@@ -209,7 +246,65 @@ export function createPedestrianSystem(opts = {}) {
       // Prázdna inštancia musí mať aj farbu, inak instanceColor neexistuje.
       for (let i = 0; i < m.count; i++) m.setColorAt(i, _col.setHex(0xffffff));
       m.instanceMatrix.needsUpdate = true;
+      m.count = 0;   // naplní až LOD slot priradenie
     }
+    // Vzdialená silueta: 1 draw call namiesto 14 dielov.
+    const far = new THREE.InstancedMesh(farBodyGeo, mat, count);
+    far.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    far.frustumCulled = false;
+    far.count = 0;
+    scene.add(far);
+    meshes.far = far;
+    for (let i = 0; i < count; i++) far.setColorAt(i, _col.setHex(0xffffff));
+    hideInstance(far, 0, count);
+    far.instanceMatrix.needsUpdate = true;
+  }
+
+  // ---------- LOD SLOTY ----------
+  // Detailné mesh-e aj silueta majú vlastný kompaktný rozsah inštancií
+  // (`mesh.count`), takže vzdialení chodci v detailných mesh-och vôbec nie sú —
+  // inak by sa kreslili prázdne sloty a LOD by neušetril ani draw calls, ani
+  // vrcholy. Slot sa prideľuje len pri prechode medzi pásmami.
+  const nearSlotOf = new Int32Array(count).fill(-1);
+  const nearFree = [];
+  let nearTop = 0;
+  const farSlotOf = new Int32Array(count).fill(-1);
+  const farFree = [];
+  let farTop = 0;
+  let colorsDirty = false;
+
+  function acquireNear(pi) {
+    const s = nearFree.length ? nearFree.pop() : nearTop++;
+    nearSlotOf[pi] = s;
+    setColors(s, peds[pi]);
+    colorsDirty = true;
+    return s;
+  }
+
+  function releaseNear(pi) {
+    const s = nearSlotOf[pi];
+    if (s < 0) return;
+    nearSlotOf[pi] = -1;
+    for (const [key, , mult] of PARTS) hideInstance(meshes[key], s * mult, s * mult + mult);
+    nearFree.push(s);
+    drewNear = true;
+  }
+
+  function acquireFar(pi) {
+    const s = farFree.length ? farFree.pop() : farTop++;
+    farSlotOf[pi] = s;
+    meshes.far.setColorAt(s, _col.setHex(SHIRTS[peds[pi].shirt % SHIRTS.length]));
+    meshes.far.instanceColor.needsUpdate = true;
+    return s;
+  }
+
+  function releaseFar(pi) {
+    const s = farSlotOf[pi];
+    if (s < 0) return;
+    farSlotOf[pi] = -1;
+    hideInstance(meshes.far, s, s + 1);
+    farFree.push(s);
+    drewFar = true;
   }
 
   function hideInstance(m, from, to) {
@@ -263,7 +358,7 @@ export function createPedestrianSystem(opts = {}) {
       speed: 0, baseSpeed: 1.05 + rnd() * 0.65,
       gait: rnd() * 6.28, waitT: rnd() * 2.5, clock: rnd() * 20,
       walkBlend: 0,
-      mode: 'walk', fleeT: 0, hp: 100, downT: 0, hidden: true, hiddenDrawn: false,
+      mode: 'walk', fleeT: 0, hp: 100, downT: 0, hidden: true,
       animTick: (rnd() * 4) | 0,
       fallT: 0, fallDur: 0.5, downYaw: 0, downRoll: 0, downSpin: 0,
       headTurn: 0, armSpread: 1, legSpread: 0.2,
@@ -339,7 +434,6 @@ export function createPedestrianSystem(opts = {}) {
     p.hopH = 0;
     p.walkBlend = 0;
     p.hidden = false;
-    p.hiddenDrawn = false;
     p.off = S.townRoads[chosen].hw + 1.0 + rnd() * 1.2;
     return placePed(p);
   }
@@ -609,28 +703,34 @@ export function createPedestrianSystem(opts = {}) {
     }
   }
 
-  function drawPed(p) {
-    if (!meshes) return;
-    const i = p.i;
-    if (p.hidden) { setHidden(p); return; }
-    if (p.mode === 'down') drawDown(p, i);
-    else drawStanding(p, i);
-    p.hiddenDrawn = false;
+  // Vzdialená silueta: len poloha + natočenie (žiadne kĺby, žiadna animácia).
+  function drawFar(p, s) {
+    bodyMatrix(p.x, p.y, p.z, 0, p.h, 0, p.sx, p.sy, p.sx);
+    meshes.far.setMatrixAt(s, _body);
   }
 
-  // Skrytý chodec píše nuly len RAZ (pri prechode do hidden). Predtým sa 16
-  // matíc prepisovalo každý snímok pre každého skrytého chodca zbytočne.
-  function setHidden(p) {
-    if (p.hiddenDrawn) return;
-    const i = p.i;
-    for (const [key, , mult] of PARTS) hideInstance(meshes[key], i * mult, i * mult + mult);
-    p.hiddenDrawn = true;
-    drew = true;
+  function drawPed(p, near) {
+    if (!meshes) return;
+    if (p.hidden) { releaseNear(p.i); releaseFar(p.i); return; }
+    if (near) {
+      releaseFar(p.i);
+      if (nearSlotOf[p.i] < 0) acquireNear(p.i);
+      const s = nearSlotOf[p.i];
+      if (p.mode === 'down') drawDown(p, s);
+      else drawStanding(p, s);
+      drewNear = true;
+    } else {
+      releaseNear(p.i);
+      if (farSlotOf[p.i] < 0) acquireFar(p.i);
+      drawFar(p, farSlotOf[p.i]);
+      drewFar = true;
+    }
   }
 
   function update(dt, px, pz, vehicle = null) {
     if (!meshes) return;
-    drew = false;
+    drewNear = false;
+    drewFar = false;
     for (let i = 0; i < peds.length; i++) {
       const p = peds[i];
       p.clock += dt;
@@ -641,6 +741,9 @@ export function createPedestrianSystem(opts = {}) {
       // LOD: blízki chodci sa prepočítavajú každý snímok, strední každý 2.,
       // vzdialení každý 4. Matice sa medzitým nezapisujú — na 60+ m to nie je
       // vidieť a šetrí to celý blok compose/multiply aj zápisy do inštancií.
+      // Za LOD_FAR2 sa už nekreslí rig vôbec, len zliata nízko-segmentová
+      // silueta (1 draw call) — a tá sa aktualizuje každý snímok, je lacná.
+      const near = p.mode === 'down' || d2 < LOD_FAR2;
       const stride = d2 < LOD_NEAR2 ? 1 : d2 < LOD_MID2 ? 2 : 4;
       const draw = stride === 1 || (p.animTick & (stride - 1)) === 0;
       if (p.mode === 'down') {
@@ -654,12 +757,12 @@ export function createPedestrianSystem(opts = {}) {
         }
         p.downT -= dt;
         if (p.downT <= 0) spawn(p, px, pz, false);
-        if (draw || p.hidden) drawPed(p);
+        if (draw || p.hidden) drawPed(p, true);
         continue;
       }
       if (p.hidden || d2 > RELOCATE_D2) {
         spawn(p, px, pz, false);
-        drawPed(p);
+        drawPed(p, true);
         continue;
       }
       p.waitT -= dt;
@@ -681,10 +784,22 @@ export function createPedestrianSystem(opts = {}) {
         p.gait += p.speed * dt * (p.mode === 'flee' ? 3.1 : 2.7);
         placePed(p);
       }
-      if (draw) drawPed(p);
+      if (!near || draw) drawPed(p, near);
     }
-    if (drew) {
-      for (const key in meshes) meshes[key].instanceMatrix.needsUpdate = true;
+    if (drewNear) {
+      for (const [key] of PARTS) {
+        const m = meshes[key];
+        m.count = nearTop;
+        m.instanceMatrix.needsUpdate = true;
+      }
+    }
+    if (drewFar) {
+      meshes.far.count = farTop;
+      meshes.far.instanceMatrix.needsUpdate = true;
+    }
+    if (colorsDirty) {
+      for (const [key] of PARTS) meshes[key].instanceColor.needsUpdate = true;
+      colorsDirty = false;
     }
   }
 
@@ -699,5 +814,9 @@ export function createPedestrianSystem(opts = {}) {
   }
   update(0.016, sx, sz);
 
-  return { update, raycast, alert, damage, peds, count };
+  return {
+    update, raycast, alert, damage, peds, count,
+    // diagnostika LOD: koľko chodcov kreslí detail / siluetu
+    lodCounts: () => ({ near: nearTop, far: farTop }),
+  };
 }
