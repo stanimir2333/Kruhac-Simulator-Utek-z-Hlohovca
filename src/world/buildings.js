@@ -496,22 +496,22 @@ function pushBalconies(dstTrim, k, baseY, wv, floors, mc){
     for(let c=0;c<count;c++){
       const t = (c + 0.5)/count;
       const px = ax + ex*t, pz = az + ez*t;
-      // doska (3,4 m šírka, 1,25 m hĺbka, vyčnieva 0,62 m zo steny);
-      // paneláky majú SVETLÉ dosky (biely betón), domy držia tint fasády
+      // doska (3,4 m šírka, 1,60 m hĺbka, vyčnieva 0,72 m zo steny + spodná konzola);
       const bv = k.zone === 1 ? BALC_PANEL : wv;
-      bldBox(dstTrim, px + nx*0.62, y, pz + nz*0.62, 3.40, 0.18, 1.25, rot,
+      bldBox(dstTrim, px + nx*0.72, y, pz + nz*0.72, 3.40, 0.18, 1.60, rot,
         bv[0]*0.94, bv[1]*0.94, bv[2]*0.94);
-      // ZÁBRADLIE ako 3D konštrukcia (GTA IV): masívny spodný panel 0,45 m,
-      // tri tenké stĺpiky a horná rúčka — jedno solídne "písmo" namiesto
-      // jedného plochého pásu. Stále v koši trimu: nula ďalších draw callov.
-      bldBox(dstTrim, px + nx*1.16, y + 0.405, pz + nz*1.16, 3.30, 0.45, 0.07, rot,
+      // Spodná vystužovacia konzola dosky balkóna
+      bldBox(dstTrim, px + nx*0.72, y - 0.08, pz + nz*0.72, 3.00, 0.10, 1.20, rot,
+        bv[0]*0.80, bv[1]*0.80, bv[2]*0.80);
+      // ZÁBRADLIE ako 3D konštrukcia (GTA IV): masívny spodný panel + 5 stĺpikov + horná rúčka
+      bldBox(dstTrim, px + nx*1.38, y + 0.405, pz + nz*1.38, 3.30, 0.45, 0.07, rot,
         mc[0], mc[1], mc[2]);
-      for (let po = -1; po <= 1; po++) {
-        const ox = ux*po*1.55, oz = uz*po*1.55;
-        bldBox(dstTrim, px + ox + nx*1.16, y + 0.915, pz + oz + nz*1.16,
+      for (let po = -2; po <= 2; po++) {
+        const ox = ux*po*0.78, oz = uz*po*0.78;
+        bldBox(dstTrim, px + ox + nx*1.38, y + 0.915, pz + oz + nz*1.38,
           0.05, 0.60, 0.05, rot, mc[0], mc[1], mc[2]);
       }
-      bldBox(dstTrim, px + nx*1.16, y + 1.20, pz + nz*1.16, 3.30, 0.06, 0.07, rot,
+      bldBox(dstTrim, px + nx*1.38, y + 1.20, pz + nz*1.38, 3.30, 0.06, 0.07, rot,
         Math.min(1, mc[0]*1.25), Math.min(1, mc[1]*1.25), Math.min(1, mc[2]*1.25));
     }
   }
@@ -587,7 +587,7 @@ function pushWindows(dst, dstGlass, k, baseY, h, wv) {
     area += fp[5 + p * 2] * fp[5 + q * 2 + 1] - fp[5 + q * 2] * fp[5 + p * 2 + 1];
   }
   const sgn = area >= 0 ? 1 : -1;
-  const WIN_W = 1.05, WIN_H = 1.25, RECESS = 0.12;
+  const WIN_W = 1.05, WIN_H = 1.25, RECESS = 0.20;
   // RADY OKIEN PODĽA TYPU BUDOVY. Doteraz mali všetky budovy najviac 3 rady
   // (1,35 / 4,4 / 7,5 m) — panelák s 30 m fasády mal teda 22 m prázdnej omietky.
   // Teraz: paneláky (1) a obchody (4) rady PO PODLAŽÍACH (3,05 / 3,2 m),

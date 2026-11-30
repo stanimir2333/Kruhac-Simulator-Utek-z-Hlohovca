@@ -128,9 +128,13 @@ function lumpyCrown(src, amt){
   const pos = g.attributes.position;
   for(let i=0;i<pos.count;i++){
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-    const h = Math.sin(x*2.7)*Math.sin(y*3.1+0.7)*Math.sin(z*2.3+1.3);
+    // Multi-octave organic noise for denser, GTA IV style lumpy foliage
+    const h = Math.sin(x*2.7)*Math.sin(y*3.1+0.7)*Math.sin(z*2.3+1.3)
+            + 0.4*Math.sin(x*5.1+0.5)*Math.sin(z*4.7+2.1);
     const f = 1 + h*amt;
-    pos.setXYZ(i, x*f, y*f, z*f);
+    // Slight dome flattening at the bottom
+    const yScaled = y < 0 ? y * 0.75 : y;
+    pos.setXYZ(i, x*f, yScaled*f, z*f);
   }
   g.computeVertexNormals();
   return g;
@@ -154,17 +158,25 @@ export function ensureVegShapes(){
   const canopyDetail = S.LOW_END ? 0 : 1;
   S.GEO.trunkV = new THREE.CylinderGeometry(0.22, 0.34, 2.6, 16);
   S.GEO.trunkV.translate(0, 1.3, 0);
-  // Tri zlúčené, mierne odlišné laloky dávajú listnáču čitateľnejší obrys
-  // bez ďalšieho draw callu; nižší detail drží počet trojuholníkov na uzde.
-  S.GEO.crownV = clusteredCrown([
-    [1.45, 0, 3.65, 0], [0.88, -0.78, 3.42, 0.12], [0.90, 0.78, 3.48, -0.12],
-  ], canopyDetail, 0.28);
-  // Ihličnan = 3 nad sebou posunuté kužeľové patra. Jemné zvlnenie obvodu
-  // naznačí konáre bez pridávania vrcholov, materiálov alebo draw callov.
-  const tiers = [[1.7, 2.2, 1.6], [1.3, 1.8, 3.4], [0.9, 1.4, 4.8]];
+  // GTA IV Aesthetic: Multi-layer deciduous canopy (outer shell + inner core layers)
+  const deciduousLobes = [
+    // Outer dome envelope
+    [1.35, 0.0, 3.75, 0.0],    // Center top dome
+    [0.95, -0.85, 3.35, 0.15], // Left outer lobe
+    [0.95, 0.85, 3.45, -0.15], // Right outer lobe
+    [0.90, 0.0, 3.40, 0.85],   // Front outer lobe
+    [0.90, 0.0, 3.45, -0.85],  // Back outer lobe
+    // Inner core volume (dense interior for shadow depth & fullness)
+    [0.80, 0.0, 2.95, 0.0],    // Central core lower
+    [0.65, -0.45, 3.05, 0.25], // Inner left
+    [0.65, 0.45, 3.00, -0.25]  // Inner right
+  ];
+  S.GEO.crownV = clusteredCrown(deciduousLobes, canopyDetail, 0.32);
+  // Ihličnan = 4 nad sebou posunuté kužeľové patra s jemným zvlnením obvodu.
+  const tiers = [[1.8, 1.9, 1.4], [1.4, 1.7, 2.8], [1.0, 1.5, 4.0], [0.6, 1.2, 5.1]];
   const coneParts = [];
-  for(let t=0;t<3;t++){
-    const tg = new THREE.ConeGeometry(tiers[t][0], tiers[t][1], S.LOW_END ? 9 : 16);
+  for(let t=0;t<tiers.length;t++){
+    const tg = new THREE.ConeGeometry(tiers[t][0], tiers[t][1], S.LOW_END ? 10 : 16);
     const pos = tg.attributes.position;
     for(let i=0;i<pos.count;i++){
       const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
@@ -172,7 +184,7 @@ export function ensureVegShapes(){
       if(radius < 1e-5) continue;
       const angle = Math.atan2(z, x);
       const lower = 1 - (y + tiers[t][1]/2) / tiers[t][1];
-      const ripple = 1 + Math.sin(angle*5 + t*1.7)*0.055*lower;
+      const ripple = 1 + (Math.sin(angle*6 + t*1.7)*0.07 + Math.cos(angle*3 - t)*0.03)*lower;
       pos.setXYZ(i, x*ripple, y, z*ripple);
     }
     pos.needsUpdate = true;
@@ -183,9 +195,10 @@ export function ensureVegShapes(){
   S.GEO.coniferV = mergeGeometries(coneParts);
   const bushDetail = S.LOW_END ? 0 : 1;
   S.GEO.bushV = clusteredCrown([
-    [0.62, 0, 0.72, 0], [0.48, 0.46, 0.55, 0.05],
-    [0.49, -0.40, 0.53, 0.34], [0.45, -0.08, 0.50, -0.50],
-  ], bushDetail, 0.34);
+    [0.65, 0, 0.75, 0], [0.52, 0.50, 0.60, 0.08],
+    [0.52, -0.44, 0.58, 0.38], [0.48, -0.10, 0.54, -0.55],
+    [0.40, 0.25, 0.50, -0.30], [0.40, -0.25, 0.50, 0.30]
+  ], bushDetail, 0.38);
   // crownC pre lampové stromy: guľa r=1 (bez posunutia), spodok sploštený,
   // náklon vrcholov + 2 oktávy šumu. mergedBoxes vyžaduje uv (aj keď materiál
   // bez mapy ho nepoužíva): po zváraní bez uv (dokonalé zvar) doplním triviálny
@@ -265,7 +278,10 @@ export function buildVegInstanced(){
     const ch = cellFor(x, z);
     // zmapovaný strom (natural=tree) je väčší a širší než náhodný rozptyl
     const sc = v === 3 ? 1.35+rnd()*0.55 : 0.8+rnd()*0.5;
-    const it = { x:x, y:y-0.25, z:z, s:sc, sy:0.85+rnd()*0.4, rot:rnd()*6.2832, ci:(rnd()*4)|0 };
+    const rx = 0.85 + rnd()*0.32; // X width scale variation
+    const ry = 0.8 + rnd()*0.38;  // Y height scale variation
+    const rz = 0.85 + rnd()*0.32; // Z depth scale variation
+    const it = { x:x, y:y-0.25, z:z, s:sc, sx:sc * rx, sy:sc * ry, sz:sc * rz, rot:rnd()*6.2832, ci:(rnd()*4)|0 };
     // Breza: ~10 % ne-alejových listnáčov (Street View: pri panelákmach).
     // Kmeň aj koruna idú do vlastného celosvetového meshu (biele kmeny,
     // svetlá koruna) — žiadny nový draw call na chunk, iba 2 na celý svet.
@@ -340,6 +356,7 @@ export function buildVegInstanced(){
         E.set(0, t.rot, 0); Q.setFromEuler(E);
         P.set(t.x, t.y, t.z);
         if(bush) SV.set(t.s*1.2, t.s*0.7*t.sy, t.s*1.2);
+        else if(t.sx !== undefined) SV.set(t.sx, t.sy, t.sz);
         else SV.set(t.s, t.s*t.sy, t.s);
         M.compose(P, Q, SV);
         m.setMatrixAt(i, M);
@@ -485,6 +502,7 @@ export function snapVegetationToTerrain(){
       _vsE.set(0, t.rot, 0); _vsQ.setFromEuler(_vsE);
       _vsP.set(t.x, getTerrainHeight(t.x, t.z)-0.25, t.z);
       if(v.bush) _vsS.set(t.s*1.2, t.s*0.7*t.sy, t.s*1.2);
+      else if(t.sx !== undefined) _vsS.set(t.sx, t.sy, t.sz);
       else _vsS.set(t.s, t.s*t.sy, t.s);
       _vsM.compose(_vsP, _vsQ, _vsS);
       m.setMatrixAt(j, _vsM);
