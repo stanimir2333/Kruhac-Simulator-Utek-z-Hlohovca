@@ -10,6 +10,8 @@ import { gridQuery, GQ_MAX } from './ground.js';
 import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // Škvrny pod lampami (zdieľaný InstancedMesh v props.js — nula draw callov navyše).
 import { addLampPool } from './props.js';
+// Zimná pokrývka: shader patch zdieľaný s padajúcim snehom.
+import { applySnowCover } from './snow.js';
 // ---------- VEGETÁCIA: OSM scatter + THREE.InstancedMesh (LEN v init) ----------
 // Body stromov nie sú v tomto module, ale v `S.osm.trees` (public/data/
 // osmExtra.json) — generuje ich `python3 tools/gen_osm_extra.py` z nového OSM
@@ -241,6 +243,20 @@ export function ensureVegShapes(){
   windSway(S.MAT.vegCrown, 0.075, 1.6, 5.4);
   windSway(S.MAT.vegConifer, 0.055, 1.2, 5.6);
   windSway(S.MAT.vegBush, 0.050, 0.0, 1.4);
+  // ZIMNÁ POKRÝVKA: koruny, ihličnany, kry, tráva, záhony, parkové trávniky
+  // aj zeleň z lampových stromov. Sneh je len na plochách otočených hore,
+  // takže spodok korún ostáva zelený a stromy nestratia tvar.
+  applySnowCover(S.MAT.vegCrown, 0.88);
+  applySnowCover(S.MAT.vegConifer, 0.88);
+  applySnowCover(S.MAT.vegBush, 0.92);
+  // tráva sa patchuje až v buildGrassTufts po windSway (inak by vietor
+  // prepísal onBeforeCompile a sneh by zmizol)
+  applySnowCover(S.MAT.shrubs, 0.85, 'card');
+  applySnowCover(S.MAT.leaf, 0.85);
+  applySnowCover(S.MAT.leafDark, 0.82);
+  applySnowCover(S.MAT.propLeaf, 0.85);
+  applySnowCover(S.MAT.park, 0.92);
+  applySnowCover(S.MAT.island, 0.92);
 }
 
 export function buildVegInstanced(){
@@ -464,6 +480,8 @@ function buildGrassTufts(rndSource){
   if(!n) return;
   // jemné kývovanie vetrom: vrch karty sa hýbe viac než päta
   windSway(S.MAT.tuft, 0.012, 0.06, 0.5);
+  // sneh až po vetre — windSway prepisuje onBeforeCompile
+  applySnowCover(S.MAT.tuft, 0.72, 'card');
   const m = new THREE.InstancedMesh(S.GEO.tuftV, S.MAT.tuft, n);
   const MM = new THREE.Matrix4(), EE = new THREE.Euler(),
         QQ = new THREE.Quaternion(), PP = new THREE.Vector3(),

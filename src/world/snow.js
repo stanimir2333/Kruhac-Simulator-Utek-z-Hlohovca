@@ -18,6 +18,77 @@ let px, py, pz, spd, ph;
 let seed = 20261224;
 let inited = false;
 
+// ---------- SNEHOVÁ POKRÝVKA NA ZELENI ----------
+// Shader patch pre materiály vegetácie: plochy otočené hore dostanú bielu
+// čiapočku, spodné strany zostanú zelené. `mode`:
+//   'normal' — 3D koruny/kry (sneh drží na hornej strane normál)
+//   'card'   — alfa karty trávy/záhonov (rovina nemá hornú normálu, použije sa uv.y)
+// `amount` 0..1 je hrúbka pokrývky; `uSnow` je zdieľaný S.UNI.snow, takže celá
+// hra vie pokrývku zoslabiť jednou hodnotou (napr. budúce ročné obdobia).
+const SNOW_NOISE = [
+  'float snHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }',
+  'float snNoise(vec2 p){',
+  '  vec2 i = floor(p), f = fract(p);',
+  '  vec2 u = f*f*(3.0-2.0*f);',
+  '  return mix(mix(snHash(i), snHash(i+vec2(1.0,0.0)), u.x),',
+  '             mix(snHash(i+vec2(0.0,1.0)), snHash(i+vec2(1.0,1.0)), u.x), u.y);',
+  '}',
+].join('\n');
+
+export function applySnowCover(mat, amount, mode){
+  if(!mat || mat.userData.snowCover) return;
+  mat.userData.snowCover = true;
+  mode = mode || 'normal';
+  const amt = Math.max(0, Math.min(1, amount));
+  const card = mode === 'card';
+  // karty majú rovinnú normálu, takže sneh určuje výška v UV (0 = päta, 1 = špička)
+  const lo = (card ? 0.10 : -0.10).toFixed(2);
+  const hi = (card ? 0.70 : 0.55).toFixed(2);
+  const prev = mat.onBeforeCompile;
+  // Defaultná implementácia vracia celý zdroj onBeforeCompile — to by narástlo
+  // do megabajtového cache key. Vezmeme len skutočne vlastný kľúč (windSway).
+  const prevKey = mat.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey
+    ? mat.customProgramCacheKey : null;
+  mat.onBeforeCompile = function(sh, renderer){
+    if(prev) prev.call(mat, sh, renderer);
+    sh.uniforms.uSnow = S.UNI.snow;
+    // Maska sa počíta na vrcholoch (nie na pixeloch): koruny sú low-poly, takže
+    // je to nerozoznateľné a ušetrí 8× sin() na každý pixel 34 000 záhonov.
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>',
+        '#include <common>\nuniform float uSnow;\nvarying float vSnowMask;\n' + SNOW_NOISE)
+      .replace('#include <begin_vertex>', [
+        '#include <begin_vertex>',
+        '#ifdef USE_INSTANCING',
+        '  vec3 snWorld = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;',
+        '  vec3 snNrm = normalize(mat3(instanceMatrix) * objectNormal);',
+        '#else',
+        '  vec3 snWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+        '  vec3 snNrm = normalize(mat3(modelMatrix) * objectNormal);',
+        '#endif',
+        card ? '  float snUp = uv.y;' : '  float snUp = clamp(snNrm.y, 0.0, 1.0);',
+        // nízke frekvencie: veľké fľaky snehu, ktoré nekmitujú v diaľke
+        '  float snN = snNoise(snWorld.xz * 0.35 + snWorld.y * 0.21) * 0.65',
+        '            + snNoise(snWorld.xz * 1.15 + snWorld.y * 0.63) * 0.35;',
+        // prah: aj mierne hore otočené plochy chytia poprašok, dolu otočené
+        // (spodok koruny) zostanú zelené; šum robí nepravidelné fľaky.
+        '  vSnowMask = smoothstep(' + lo + ', ' + hi + ', snUp * (0.62 + 0.68 * snN)) * ' +
+          amt.toFixed(3) + ';',
+      ].join('\n'));
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>',
+        '#include <common>\nuniform float uSnow;\nvarying float vSnowMask;')
+      .replace('#include <color_fragment>', [
+        '#include <color_fragment>',
+        '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.925, 0.947, 0.980),',
+        '    clamp(vSnowMask * uSnow, 0.0, 1.0));',
+      ].join('\n'));
+  };
+  mat.customProgramCacheKey = function(){
+    return 'snow-' + mode + '-' + amt.toFixed(2) + (prevKey ? '-' + prevKey.call(mat) : '');
+  };
+}
+
 function rnd() {
   seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
   return seed / 0x7fffffff;

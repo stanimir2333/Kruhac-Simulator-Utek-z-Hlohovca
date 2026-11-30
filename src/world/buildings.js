@@ -5,6 +5,7 @@ import { routePose, pointInRing } from './roads.js';
 import { regLabel } from './labels.js';
 import { getTerrainHeight } from './height.js';
 import { groundRayY, staticDone } from './ground.js';
+import { applySnowCover } from './snow.js';
 export const SEG = { map:null };
 // Široká mriežka: jedna budova patrí do VIACERÝCH buniek ( až 240 ), takže na
 // jednu budovicu nestačí jeden slot v `next` - predchádzajúca implementácia
@@ -814,6 +815,8 @@ export function buildChristmasTree(){
   grp.position.set(x, y, z);
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4a3524, roughness: 0.95, metalness: 0.0 });
   const needleMat = new THREE.MeshStandardMaterial({ color: 0x1f5a2e, roughness: 0.88, metalness: 0.0 });
+  // Vianočný strom je tiež súčasť zimy: sneh drží na vrchných plochách kužeľov.
+  applySnowCover(needleMat, 0.82);
   const trunkGeo = new THREE.CylinderGeometry(0.55, 0.85, 2.6, 10);
   const trunk = new THREE.Mesh(trunkGeo, trunkMat);
   trunk.position.y = 1.3;
