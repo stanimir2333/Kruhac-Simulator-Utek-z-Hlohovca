@@ -801,6 +801,90 @@ export function buildChurchTower(k){
   put(G.crossV, S.MAT.churchRoof,  40.3, false);
   put(G.crossH, S.MAT.churchRoof,  40.8, false);
 }
+
+// ---------- VEĽKÝ VIANOČNÝ STROM PRI KOSTOLE ----------
+// Stojí na Námestí sv. Michala pred južnou fasádou kostola: 11 m od múru
+// (päta kostola je z -611 do -641), trasa 513 je až 35 m južnejšie, takže
+// strom nezasahuje do vozovky. Kužele sú zelené, ozdoby žiaria do bloomu.
+export function buildChristmasTree(){
+  const x = -1218.0, z = -652.0;
+  const y = getTerrainHeight(x, z);
+  const grp = new THREE.Group();
+  grp.name = 'christmas-tree';
+  grp.position.set(x, y, z);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4a3524, roughness: 0.95, metalness: 0.0 });
+  const needleMat = new THREE.MeshStandardMaterial({ color: 0x1f5a2e, roughness: 0.88, metalness: 0.0 });
+  const trunkGeo = new THREE.CylinderGeometry(0.55, 0.85, 2.6, 10);
+  const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+  trunk.position.y = 1.3;
+  grp.add(trunk);
+  S.DYN_GEO.push(trunkGeo);
+  // [polomer, výška, základňa] — šesť poschodí, vrchol ~17 m
+  const tiers = [
+    [5.9, 5.2, 0.7], [4.9, 4.8, 3.5], [3.9, 4.4, 6.3],
+    [2.9, 4.0, 8.9], [1.9, 3.6, 11.5], [1.0, 3.2, 13.9],
+  ];
+  for (let i = 0; i < tiers.length; i++) {
+    const t = tiers[i];
+    const coneGeo = new THREE.ConeGeometry(t[0], t[1], 14);
+    S.DYN_GEO.push(coneGeo);
+    const m = new THREE.Mesh(coneGeo, needleMat);
+    m.position.y = t[2] + t[1] / 2;
+    grp.add(m);
+  }
+  // zlatá hviezda: dve skrížené ploché hviezdy (vidno ju z každého uhla)
+  const shp = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const a = i * Math.PI / 5 - Math.PI / 2;
+    const r = (i % 2) ? 0.42 : 1.0;
+    if (i === 0) shp.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+    else shp.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  const starGeo = new THREE.ExtrudeGeometry(shp, { depth: 0.12, bevelEnabled: false });
+  starGeo.center();
+  const starMat = new THREE.MeshStandardMaterial({
+    color: 0xffe27a, emissive: 0xffc83a, emissiveIntensity: 2.6, roughness: 0.35, metalness: 0.1,
+  });
+  for (let k = 0; k < 2; k++) {
+    const s = new THREE.Mesh(starGeo, starMat);
+    s.position.y = 18.15;
+    s.rotation.y = k * Math.PI / 2;
+    s.scale.set(0.95, 0.95, 0.95);
+    grp.add(s);
+  }
+  // ozdoby: jeden InstancedMesh, farba v instanceColor (žiari bez svetla)
+  let seed = 1224;
+  const rnd = function(){ seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const ON = 96;
+  const oGeo = new THREE.SphereGeometry(0.21, 8, 6);
+  const oMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const orn = new THREE.InstancedMesh(oGeo, oMat, ON);
+  const COLS = [0xff2b2b, 0xffc83a, 0x3a7bff, 0xffffff, 0xff7a1e];
+  const _m4 = new THREE.Matrix4();
+  const _c = new THREE.Color();
+  for (let i = 0; i < ON; i++) {
+    const tier = tiers[(rnd() * tiers.length) | 0];
+    const f = 0.12 + rnd() * 0.72;                 // podiel výšky kužeľa
+    const ang = rnd() * Math.PI * 2;
+    const rr = tier[0] * (1 - f) + 0.14;
+    _m4.makeTranslation(Math.cos(ang) * rr, tier[2] + tier[1] * f, Math.sin(ang) * rr);
+    orn.setMatrixAt(i, _m4);
+    orn.setColorAt(i, _c.setHex(COLS[(rnd() * COLS.length) | 0]));
+  }
+  orn.instanceMatrix.needsUpdate = true;
+  if (orn.instanceColor) orn.instanceColor.needsUpdate = true;
+  grp.add(orn);
+  // zamrznutie matíc: strom sa už nehýbe
+  grp.traverse(function(o){
+    if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.updateMatrix(); o.matrixAutoUpdate = false; }
+  });
+  grp.updateMatrix();
+  grp.matrixAutoUpdate = false;
+  S.scene.add(grp);
+  grp.updateMatrixWorld(true);
+  S.DYN_GEO.push(oGeo, starGeo);
+  regLabel("VIANOČNÝ STROM", 0.8, x, y + 19.6, z, true);
+}
 export function buildBuildings(){
   buildSegGrid();
   const list = S.osm.blds;
@@ -1041,12 +1125,16 @@ export function buildBuildings(){
     }
   }
   // Kostol sv. Michala: veža (sokel + teleso + zvonica + helma + kríž), inak je to len garáž
+  let churchBuilt = false;
   for(let i=0;i<kept.length;i++){
     const k = kept[i];
     if(k.skipMesh || !k.fp || k.fp[3] !== "Kostol sv. Michala") continue;
     buildChurchTower(k);   // päta je vnútri kolízneho boxu kostola = koliduje automaticky
+    churchBuilt = true;
     break;
   }
+  // Strom patrí k hlohovskému kostolu; v Drahovciach kostol v mape nie je.
+  if(churchBuilt) buildChristmasTree();
   if(!S.MAT.towerSide){
     S.MAT.towerSide = S.MAT.concrete; // čisté PBR: betón, žiadna foto-textúra vodnej veže
   }

@@ -26,6 +26,7 @@ import { buildTireMarks } from './world/decals.js';
 import { applySurfaces, updateSurfaceWet, updatePuddleTime } from './world/surface.js';
 import { buildProps, updateLampGlow } from './world/props.js';
 import { initLeaves, updateLeaves } from './world/leaves.js';
+import { initSnow, updateSnow } from './world/snow.js';
 import { buildSkyDome, cullChunks } from './world/sky.js';
 import { initDayNight, updateDayNight } from './world/daynight.js';
 import { buildBridgeLights, updateBridgeLights } from './world/bridgelights.js';
@@ -286,6 +287,7 @@ S.TEX_ANISO = Math.max(1, Math.min(S.LOW_END ? 2 : 16, renderer.capabilities.get
   await step(0.89, 'svetlá mosta…'); buildBridgeLights(scene); beat('svetlá mosta');
   // PADAJÚCE LISTY: pool inštancií, ktoré sa rodia v korunách blízkych stromov.
   initLeaves(scene);
+  initSnow(scene);
   await step(0.90, 'efekty + misie…');
   buildParticles(scene);
   buildCheckpoints();
@@ -691,6 +693,7 @@ S.TEX_ANISO = Math.max(1, Math.min(S.LOW_END ? 2 : 16, renderer.capabilities.get
 
     // voda: vlny + fade odrazu + throttlovaný plánový odraz (pred renderom)
     updateWater(dt, settings.dist);
+    updateSnow(dt, camera);
 
     // búrka: dážď okolo auta + blesky + hromy + prítmie (za pauzou sa nevolá —
     // tick sa vrátil skôr, takže dážď pri pauze stojí rovnako ako zvyšok sveta)

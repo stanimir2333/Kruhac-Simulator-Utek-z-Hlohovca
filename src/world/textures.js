@@ -1185,12 +1185,13 @@ export function buildShared(){
   S.MAT.ground.onBeforeCompile = function(sh){
     sh.uniforms.tDirt = { value: S.TEX.dirt };
     sh.uniforms.tDirtX = { value: GROUND_DIRT_XF };
+    sh.uniforms.uSnow = S.UNI.snow;
     sh.vertexShader = sh.vertexShader
       .replace("#include <common>", "#include <common>\nattribute float aBlend;\nvarying float vBlend;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvBlend = aBlend;");
     sh.fragmentShader = sh.fragmentShader
       .replace("#include <common>",
-        "#include <common>\nuniform sampler2D tDirt;\nuniform vec4 tDirtX;\nvarying float vBlend;")
+        "#include <common>\nuniform sampler2D tDirt;\nuniform vec4 tDirtX;\nuniform float uSnow;\nvarying float vBlend;")
       .replace("#include <map_fragment>",
         // Difúzia, normálová mapa aj per-vertex atribúty (farba, zmes hliny)
         // tlmia detail pri rovnakej minifikácii.
@@ -1212,6 +1213,10 @@ export function buildShared(){
         "  gtex *= vColor;\n" +
         "  gtex = mix(vec3(" + GROUND_AVERAGE.x.toFixed(4) + ", " + GROUND_AVERAGE.y.toFixed(4) +
         ", " + GROUND_AVERAGE.z.toFixed(4) + "), gtex, gDetailFade);\n" +
+        // ZIMNÁ POKRÝVKA: terén (tráva aj hlina) sa stiahne k snehovej bielosivej.
+        // Až po vColor a po fade na priemer, inak by zelený vertex tint sneh
+        // prenásobil späť do zelena. Vozovky/chodníky majú vlastné materiály.
+        "  gtex = mix(gtex, vec3(0.895, 0.925, 0.960), uSnow);\n" +
         "  diffuseColor.rgb = gtex;")
       // vColor sa aplikuje ručne vyššie (fade na priemer predpokladá vColor≈1
       // v strednej hodnote), takže štandardný color_fragment by násobenie zdvojil.

@@ -784,7 +784,7 @@ function detailRoundSkip(x, z){
   return false;
 }
 // ---------- POMOCNÉ FUNKCIE PRE CLUTTER ----------
-function addStreetClutter(R, curbs, manholes, bollards, lamps) {
+function addStreetClutter(R, curbs, manholes, bollards) {
   for (let i = 1; i < R.n; i++) {
     const ax = R.pts[i * 2 - 2], az = R.pts[i * 2 - 1];
     const bx = R.pts[i * 2], bz = R.pts[i * 2 + 1];
@@ -813,12 +813,9 @@ function addStreetClutter(R, curbs, manholes, bollards, lamps) {
       }
     }
 
-    // 5. Lampy (Street Lamps) - cca každých 20m
-    if (R.cum[i] % 20 < L) {
-      for (let side = -1; side <= 1; side += 2) {
-        lamps.push([midX + nx * side * (R.hw + 1.5), y + 2.0, midZ + nz * side * (R.hw + 1.5), 0.2, 4.0, 0.2, 0]);
-      }
-    }
+    // Lampy tu zámerne NIE sú: 4 m žiariace valce v MAT.lampOn vyzerali ako
+    // žlté piliere po oboch stranách každej ulice. Pouličné lampy stavia
+    // props.js (addLamp) s kovovým stĺpom, ramenom a hlavou.
   }
 }
 
@@ -826,7 +823,7 @@ export function buildRoadDetails(){
   if(!S.townRoads.length || DGRID_ON) return;
   DGRID_ON = true;
   // Kolektory pre clutter
-  const curbs = [], manholes = [], bollards = [], lamps = [];
+  const curbs = [], manholes = [], bollards = [];
 
   // 1) mriežka segmentov: mestské (asfalt + špina), trasa 513 a okruhy kruháčov
   for(let li=0;li<S.townRoads.length;li++){
@@ -835,7 +832,7 @@ export function buildRoadDetails(){
       dGridAdd(R.pts[i*2-2], R.pts[i*2-1], R.pts[i*2], R.pts[i*2+1], R.hw, li);
     }
     // Pridať clutter
-    addStreetClutter(R, curbs, manholes, bollards, lamps);
+    addStreetClutter(R, curbs, manholes, bollards);
   }
   for(let i=0;i<S.ROUTE_N;i++){
     dGridAdd(S.routeX[i], S.routeZ[i], S.routeX[i+1], S.routeZ[i+1], S.ROAD_HW, -1);
@@ -1000,11 +997,10 @@ export function buildRoadDetails(){
     S.scene.add(mkb);
     staticDone(mkb, false, true);
   }
-  // 5) MERGE + mesh pre nový clutter (obrubníky, poklopy, stĺpiky, lampy)
+  // 5) MERGE + mesh pre nový clutter (obrubníky, poklopy, stĺpiky)
   if (curbs.length) mergedBoxes(curbs, S.MAT.concrete, S.GEO.box);
   if (manholes.length) mergedBoxes(manholes, S.MAT.dark, S.GEO.box);
   if (bollards.length) mergedBoxes(bollards, S.MAT.concrete, S.GEO.cyl);
-  if (lamps.length) mergedBoxes(lamps, S.MAT.lampOn, S.GEO.cyl);
 
   console.log("[cesty] chodníky: " + swQ + " pásov, čiary: " + dsQ + " čiarok, kernáče: " + Math.round(kbQ/2));
 }

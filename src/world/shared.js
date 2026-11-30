@@ -46,7 +46,7 @@ export const S = {
   // (src/world/nature.js), `wet` mokrosť povrchov (src/world/surface.js —
   // kaluže na asfalte). Obidve sa aktualizujú raz za snímok, nie raz za
   // materiál ani za inštanciu.
-  UNI: { time: { value: 0 }, wet: { value: 0 } },
+  UNI: { time: { value: 0 }, wet: { value: 0 }, snow: { value: 0.85 } },
   ROUTE_N: 1600, // <- legacy @3855
   routeX: null, // <- legacy @3856 (alokuje sa nižšie — S nesmie čítať S.ROUTE_N v literáli!)
   routeZ: null, // <- legacy @3857
