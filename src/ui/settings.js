@@ -101,10 +101,20 @@ const $ = (id) => document.getElementById(id);
 // ---------- NASTAVENIA (rozlíšenie / FPS limit / dohľadnosť, perzistencia) ----------
 // <- legacy @9367
 let _lastPR = 0; // posledný nastavený pixelRatio — composer sa preostane, iba keď sa zmení
+// Adaptívna render škála (main.js ju znižuje, keď stroj neudrží fps cap).
+// Násobí používateľom zvolené rozlíšenie — nastavenie ostáva zdrojom pravdy.
+let _dynScale = 1;
+export function setDynScale(k) {
+  const v = Math.max(0.5, Math.min(1, Number(k) || 1));
+  if (Math.abs(v - _dynScale) < 1e-3) return;
+  _dynScale = v;
+  applyPR();
+}
+export function getDynScale() { return _dynScale; }
 export function applyPR(ctx) {
   const c = ctx || _ctx;
   const dpr = typeof devicePixelRatio !== 'undefined' ? devicePixelRatio : 1;
-  let v = settings.res * dpr * settings.rtQl; // KVALITA RT škáluje render
+  let v = settings.res * dpr * settings.rtQl * _dynScale; // KVALITA RT škáluje render
   if (v < 0.1) v = 0.1;
   else if (v > 2) v = 2; // strop 2x: 3x + RT ULTRA + 8K tieň = GB VRAM navyše na iGPU so zdieľanou RAM
   if (c?.renderer?.setPixelRatio) c.renderer.setPixelRatio(v);

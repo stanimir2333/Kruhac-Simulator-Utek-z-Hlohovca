@@ -44,7 +44,7 @@ import { createSfx } from './audio/sfx.js';
 import { createStormManager } from './weather/storm.js';
 import { createBloom } from './fx/bloom.js';
 import { updateSunShadow } from './fx/sunshadow.js';
-import { settings, shadowTierR, setShadowDiag, saveSettings, syncSettingsUI, toggleSettings, wireMenuRTX } from './ui/settings.js';
+import { settings, shadowTierR, setShadowDiag, saveSettings, syncSettingsUI, toggleSettings, wireMenuRTX, setDynScale, getDynScale, applyViewDist } from './ui/settings.js';
 import { cheatKey, cheatCancel, cheatLocked, cheatTyping, isNoclip, updateNoclip } from './game/cheats.js';
 import { wireSettingsUI } from './ui/settings.js';
 import { updateDrift, updateDriftHUD, buildParticles, updateParticles, emitDriftSmoke, emitSparks, updateExhaustFlames, loadDriftBest, resetDrift, DR } from './game/drift.js';
@@ -190,6 +190,36 @@ S.TEX_ANISO = Math.max(1, Math.min(S.LOW_END ? 2 : 16, renderer.capabilities.get
     },
   };
   wireSettingsUI(settingsCtx, (m) => hud.toast(m));
+
+  // ---------- ADAPTÍVNY VÝKON ----------
+  // Slabé GPU (iGPU, 4K monitor) neudrží fps cap a dovtedy sa nič nedialo.
+  // Engine raz za 2 s pošle priemerný RAW interval snímku; po 3 po sebe
+  // idúcich pomalých vzorkách sa postupne zníži render škála, potom RT.
+  // Nikdy sa nevracia nahor — návrat by spôsobil osciláciu (16 → 22 → 16 ms).
+  // Na stroji, ktorý cap drží, sa hook nezopne ani raz.
+  let perfSlow = 0, perfStep = 0;
+  engine.setPerfHook((avgMs) => {
+    const target = 1000 / Math.max(30, Number(settings.fps) || 60);
+    if (avgMs < target * 1.18) { perfSlow = 0; return; }
+    if (perfStep >= 4) return;
+    perfSlow++;
+    if (perfSlow < 3) return;
+    perfSlow = 0;
+    perfStep++;
+    if (perfStep === 1) setDynScale(0.85);
+    else if (perfStep === 2) setDynScale(0.7);
+    else if (perfStep === 3) {
+      // Draw calls a vrcholy: skrátenie dohľadnosti je jediný lever, ktorý
+      // naozaj uberie z GPU aj z CPU (menej objektov v scéne).
+      settings.dist = Math.max(120, Math.round(settings.dist * 0.72));
+      applyViewDist(settingsCtx);
+      waterResize();
+    } else {
+      bloom.setRTQuality(Math.max(0, bloom.getRTQuality() - 1));
+      setDynScale(0.6);
+    }
+    hud.toast(`VÝKON: znížil som kvalitu (${perfStep}/4) — ${Math.round(getDynScale() * 100)} % rozlíšenie`);
+  });
   // Uložené auto z localStorage (settings.car; engine je odvodený atribút) —
   // createVehicle potom štartuje na správnom voľnobehu.
   setEngineAll(settings.engine, true);
@@ -745,6 +775,7 @@ S.TEX_ANISO = Math.max(1, Math.min(S.LOW_END ? 2 : 16, renderer.capabilities.get
   globalThis.__kruhac = {
     renderer, scene, camera, sun, engine, S, bloom, settings, osm,
     water: { setQuality: setWaterQuality },
+    setDynScale,
     stats() {
       const r = renderer.info.render;
       return { calls: r.calls, triangles: r.triangles, programs: renderer.info.programs?.length ?? 0,

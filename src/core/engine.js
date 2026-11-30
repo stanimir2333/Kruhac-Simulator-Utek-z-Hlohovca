@@ -65,6 +65,9 @@ export function createEngine(container) {
 
   let raf = 0, last = performance.now(), fpsCap = DEFAULT_FPS_CAP, acc = 0;
   let renderOverride = null; // bloom composer (src/fx/bloom.js) sa sem zapojí
+  // Adaptívny výkon: RAW interval rAF (nie dt po FPS cape) sa spriemeruje za 2 s
+  // a pošle hooku. Hook rozhodne, či znížiť rozlíšenie — engine o kvalite nevie.
+  let perfAcc = 0, perfN = 0, perfHook = null;
   const listeners = { tick: [] };
   const resizeExtra = [];    // callbacky z onResizeExtra (na odstránenie v dispose)
   // Snímkové štatistiky z POSLEDNÉHO dokončeného snímku. HUD ich číta počas
@@ -73,8 +76,13 @@ export function createEngine(container) {
   const stats = { calls: 0, triangles: 0 };
   const loop = (now) => {
     raf = requestAnimationFrame(loop);
+    const raw = Math.max(0.001, Math.min(0.25, (now - last) / 1000));
     let dt = Math.min((now - last) / 1000, 0.1);
     last = now;
+    if (perfHook && !document.hidden) {
+      perfAcc += raw; perfN++;
+      if (perfAcc >= 2) { perfHook(perfAcc / perfN * 1000); perfAcc = 0; perfN = 0; }
+    }
     // FPS limit (settings)
     acc += dt;
     if (acc < 1 / fpsCap) return;
@@ -99,6 +107,7 @@ export function createEngine(container) {
     // predtým sa resize listenery hromadili bez možnosti ich zrušiť.
     onResizeExtra(fn) { resizeExtra.push(fn); addEventListener('resize', fn); },
     setFpsCap(v) { fpsCap = v; },
+    setPerfHook(fn) { perfHook = fn; },
     start() { last = performance.now(); raf = requestAnimationFrame(loop); },
     stop() { cancelAnimationFrame(raf); },
     dispose() {
