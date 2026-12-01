@@ -117,7 +117,10 @@ function ensureAudio() {
     actx = new AC();
     const src = actx.createMediaElementSource(audioEl);
     ana = actx.createAnalyser();
-    ana.fftSize = 256;
+    // fftSize 256 malo rozlíšenie ~172 Hz/bin → celý basový rozsah 30–160 Hz
+    // spadol do jedného binu a úder sa nikdy nenašiel → svetlá neblíkali.
+    // 2048 dá ~10,7 Hz/bin, takže basy (biny 3–15) sú rozlíšené.
+    ana.fftSize = 2048;
     ana.smoothingTimeConstant = 0.55;
     src.connect(ana);
     ana.connect(actx.destination);
@@ -223,13 +226,17 @@ export function updateBridgeLights(dt, t, fx, fz, playerS, playerLat, muted, toa
   setSongLevel(muted, 1);
 
   // Úder: analyzátor číta basy; bez WebAudio fixné 165 BPM.
+  // Ak analyzátor existuje, ale dlhšie než 1,5 úderu nezachytí žiadny bas
+  // (tichý úsek, zlá kalibrácia, 404 pesničky), padneme na fixný rytmus,
+  // aby svetlá vždy pulzovali a nezostali "zamrznuté".
   if (playing) {
     const e = bassEnergy();
+    const beatLen = 60 / FALLBACK_BPM;
     if (e >= 0) {
       energyAvg += (e - energyAvg) * Math.min(1, dt * 6);
       if (e > energyAvg * 1.38 + 0.03 && e > 0.05) onBeat(t);
+      else if (t - lastBeatAt >= beatLen * 1.5) onBeat(t);
     } else {
-      const beatLen = 60 / FALLBACK_BPM;
       if (t - lastBeatAt >= beatLen) onBeat(t);
     }
   }
