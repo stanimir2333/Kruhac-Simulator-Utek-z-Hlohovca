@@ -203,7 +203,7 @@ export function texSlotCanvas(key, path, canvas, srgb, repeat, onAdopt){
   // onAdopt(tex) sa zavola, keď súbor z disku nahradí procedurálny canvas - sloty
   // so sprievodnými mapami odvodenými z obrázka (napr. fasáda) si tak prepočítajú
   // sprievodné mapy z tej istej fotografie, ktorá je práve naviazaná.
-  const slot = { key:key, path:path, tex:tex, size:canvas.width, onAdopt:onAdopt,
+  const slot = { key:key, path:path, tex:tex, size:canvas.width, onAdopt:onAdopt, srgb:srgb,
                  src: path ? "caka" : "procedural" };
   S.TEX[key] = tex;
   TEX_SLOTS.push(slot);
@@ -237,8 +237,11 @@ export function adoptAsset(slot, loaded){
     return;
   }
   // 2K/4K súbor: zmenši na POT strop (pomer strán ostáva, obe strany sú mocniny 2).
+  // Normal/roughness mapy stačí polovica: pri normalScale 0.5–0.9 a dlažbe 4–8 m
+  // nesú 14 megapixelov detail, ktorý sa na obrazovke nikdy nezobrazí. Šetrí ~56 MB.
+  const cap = (slot.srgb === false) ? (S.LOW_END ? 256 : 512) : ASSET_MAX_PX;
   let iw = w, ih = h;
-  while(iw > ASSET_MAX_PX || ih > ASSET_MAX_PX){ iw >>= 1; ih >>= 1; }
+  while(iw > cap || ih > cap){ iw >>= 1; ih >>= 1; }
   if(iw !== w || ih !== h){
     const c = newCanvas(iw);
     c.height = ih;
@@ -714,25 +717,17 @@ export function paintLeafCard(g, s){
   g.beginPath(); g.moveTo(cx, s * 0.94); g.lineTo(cx, s * 1.0); g.stroke();
 }
 
-// ---------- FASÁDA: mriežka okien + sprievodné mapy ODVODENÉ z obrázka ----------
-// Rozvradenie okien používa iba procedurálny fallback (paintFacade). Pre
-// FOTOGRAFIU je mriežka nepodstatná: sprievodné mapy sa odvodia z jasu samotného
-// obrázka (vidz facadeAux), takže sadu 3x2 netreba dodržať.
+// ---------- FASÁDA: omietka + sprievodné mapy ODVODENÉ z obrázka ----------
 
-export function winLayout(SZ){
-  const k = SZ/128;
-  return { S:SZ, x:8*k, y:12*k, dx:40*k, dy:64*k, w:26*k, h:42*k,
-           fr:2*k, balY:4*k, balH:6*k, rail:8*k, sill:5*k, foot:10*k };
-}
-// Omietka + okenná mriežka 3x2 + balkónové pásy + detaily okien (mulliony,
-// šambrána, parapet, deštrukt). Teplá krémovo-ochrová omietka (Street View
-// Hlohovec 4/2025: ochra/krém/broskyňa) je neutrálny základ, ktorý vertex-tint
-// (vertexColors) prefarbí do odtieňov kategórií A-D. Rozloženie okien (aj celé
-// W) zostáva PRESNE pôvodné, takže UV mriežka a tiling 8 m sú nedotknuté.
-// facadeAux roughness/normal sa odvodzujú z jasu, takže detail okien prechádza
-// do sprievodných máp bez zmien.
-
-export function paintFacade(g,s,W){
+// PROCEDURÁLNA OMIETKA (fallback, kým nedobehne wall.jpg). Okná sa sem ZÁMERNE
+// nekreslia: fasády majú skutočné otvory s vlastnou geometriou, takže maľovaná
+// mriežka by ich dupľovala a pri file:// (kde sa wall.jpg nenačíta) by zostala
+// navždy. Teplá krémovo-ochrová omietka (Street View Hlohovec 4/2025:
+// ochra/krém/broskyňa) je neutrálny základ, ktorý vertex-tint (vertexColors)
+// prefarbí do odtieňov kategórií A-D. UV steny sú v metroch×0.125, takže
+// akýkoľvek pásik na dne textúry by sa opakoval každých 8 m výšky — preto
+// žiadny zapečený kontaktný tieň; ten nesie vertex AO geometrie.
+export function paintFacade(g,s){
   g.fillStyle = "#e9dfc6"; g.fillRect(0,0,s,s);
   // veľkoplošné fľaky znečistenia: dažďové/slnkové pásy na omietke (faint)
   g.globalAlpha = 0.05;
@@ -752,7 +747,7 @@ export function paintFacade(g,s,W){
     const pick = speckleHash(i*13)%97;
     g.fillStyle = pick < 33 ? "#9a8a72" : (pick < 66 ? "#f5efdc" : "#a89a84");
     g.beginPath(); g.arc(speckleHash(i*13+1)%s, speckleHash(i*13+2)%s,
-      W.fr + speckleHash(i*13+3)%(Math.round(20*s/64)), 0, 6.2832);
+      s*0.012 + speckleHash(i*13+3)%(Math.round(20*s/64)), 0, 6.2832);
     g.fill();
   }
   g.globalAlpha = 1;
@@ -763,57 +758,6 @@ export function paintFacade(g,s,W){
   }
   g.globalAlpha = 1;
   speckle(g,s,Math.round(260*s/128),0.08);
-  for(let r=0;r<2;r++){
-    // balkónový pás nad každým radom okien (štylizované balkóny panelákov)
-    const by = W.balY+r*W.dy;
-    g.fillStyle = "#c9cdd3"; g.fillRect(0, by, s, W.balH);
-    g.fillStyle = "rgba(60,64,70,0.55)";
-    for(let bx=0;bx<s;bx+=W.rail){ g.fillRect(bx, by, Math.max(1,W.rail/8), W.balH); } // zábradlie
-    // dolná hrana balkónového pásu: tmavá podhora (hlboká rímsa)
-    g.fillStyle = "rgba(0,0,0,0.14)"; g.fillRect(0, by+W.balH, s, Math.max(1,2*s/128));
-    for(let c=0;c<3;c++){
-      const x = W.x+c*W.dx, y = W.y+r*W.dy, w = W.w, h = W.h;
-      const v = speckleHash(c*7+r*31+5)%100;            // variácia tonality skla
-      const lit = ((c*7+r*3)%5===0);
-      // 1) okenná skupina: šambrána (ľahký betonový rám) + jambová stena
-      g.fillStyle = "#f5f2ea"; g.fillRect(x-W.fr-1, y-W.fr-1, w+2*W.fr+2, h+2*W.fr+2);
-      g.fillStyle = "rgba(0,0,0,0.30)";                  // tieň šambrány vonku hore
-      g.fillRect(x-W.fr-1, y-W.fr-1, w+2*W.fr+2, Math.max(1,2*s/128));
-      // 2) architrávový tmavý pás ako kapitálový predmostík
-      g.fillStyle = "#d9d5cb"; g.fillRect(x-W.fr, y-W.fr, w+2*W.fr, h+2*W.fr); // rám
-      // 3) sklo: gradient zhora svetlý odraz -> dole tmavá hĺbka, lutmi razne
-      const gr = g.createLinearGradient(x, y, x, y+h);
-      if(lit){ gr.addColorStop(0, "#f0d98d"); gr.addColorStop(0.45, "#d8c86a"); gr.addColorStop(1, "#a98f3e"); }
-      else{
-        const t0 = 0x2c + (v%14), t1 = 0x1a + (v%7);
-        gr.addColorStop(0, "rgb("+(t0+18)+","+(t0+26)+","+(t0+36)+")");
-        gr.addColorStop(0.5, "rgb("+(t0%28)+","+(t0%34)+","+(t0%46)+")");
-        gr.addColorStop(1, "rgb("+(t1%16)+","+(t1%19)+","+(t1%26)+")");
-      }
-      g.fillStyle = gr; g.fillRect(x, y, w, h);
-      // 4) mulliony: zvislá stredová ráma + každý 3. aj priečka (podhľad)
-      const mu = Math.max(1, Math.round(2*s/128));
-      g.fillStyle = "rgba(210,206,196,0.85)";
-      g.fillRect(x+w/2-mu/2, y, mu, h);
-      if((c+r*3)%3 === 0){ g.fillRect(x, y+h*0.32-mu/2, w, mu); }
-      // 5) odlesky a zapečené temné rohy skla
-      g.fillStyle = "rgba(255,255,255,0.22)"; g.fillRect(x, y, w, W.sill);
-      g.fillStyle = "rgba(0,0,0,0.18)"; g.fillRect(x, y+h-W.sill, w, W.sill);
-      // 6) parapet: svetlá destička + tmavý stín pod
-      g.fillStyle = "#e6e3da"; g.fillRect(x-W.fr, y+h+W.fr, w+2*W.fr, Math.max(1,W.sill/2));
-      g.fillStyle = "rgba(0,0,0,0.35)"; g.fillRect(x-W.fr, y+h+W.fr+Math.max(1,W.sill/2), w+2*W.fr, 3*s/128);
-    }
-  }
-  // NÁLEZ: dvere GTA SA – 3 vertikálne lišty medzi oknávymi radami
-  // (netreba ich meniť na fotku – vertex tint ich prefarbí do odtieňov kategórií)
-  const dh = 6*s/128;
-  const dy0 = W.y + W.dy - dh*0.9;
-  for(let c = 0; c < 3; c++){
-    const x = W.x + c*W.dx;
-    g.fillStyle = "#c1b192"; g.fillRect(x, dy0, W.w, dh*0.8);
-    g.fillStyle = "rgba(0,0,0,0.08)"; g.fillRect(x-1, dy0, W.w+2, 1);
-  }
-  g.fillStyle = "rgba(20,14,8,0.35)"; g.fillRect(0, s-W.foot, s, W.foot); // zapečený kontaktný tieň päty
 }
 
 // --- ODVODENIE sprievodných fasádnych máp Z OBÁRKA ----------------------------
@@ -942,8 +886,16 @@ export function buildTextures(){
   const G = fGrass(HQ);
   const grassCanvas = commitField(G);
   const terrNCanvas = normalCanvas(256, fTerrainN(), 6.0);
-  S.TEX.grass   = texSlotCanvas("grass",   "terrain/grass_diffuse.jpg", grassCanvas, true, GRASS_REP);
-  S.TEX.terrainN = texSlotCanvas("terrainN", "terrain/terrain_normal.jpg", terrNCanvas, false, GRASS_REP);
+  S.TEX.grass   = texSlotCanvas("grass",   "terrain/grass_diffuse.jpg", grassCanvas, true, GRASS_REP,
+    function(tex){ // parky musia dostať TÚ ISTÚ fotku ako terén (inak je na trávniku viditeľný šev)
+      const p = S.TEX.parkGrass;
+      if(p && tex.image){ p.image = tex.image; p.needsUpdate = true; }
+    });
+  S.TEX.terrainN = texSlotCanvas("terrainN", "terrain/terrain_normal.jpg", terrNCanvas, false, GRASS_REP,
+    function(tex){
+      const p = S.TEX.parkGrassN;
+      if(p && tex.image){ p.image = tex.image; p.needsUpdate = true; }
+    });
   // Drsnosť trávnika: holé fliahy sú matnejšie, husté zhluky o čosi hladšie.
   // (predtým ju terén nemal vôbec — celý povrch bol jeden uniformný 0,98)
   S.TEX.grassR = texSlotCanvas("grassR", "terrain/grass_roughness.jpg",
@@ -989,14 +941,17 @@ export function buildTextures(){
   // NEDRŽÍME - facadeAux() ich prepočíta z jasu difúzie, takže sadu 3x2 netreba
   // dodržať a funguje ľubovoľná fotka.
   const FS = HQ;                 // 512 px / 8 m steny = 64 px/m (mobile 256)
-  const W  = winLayout(FS);
   S.TEX.winGrid = texSlot("wall", "buildings/wall.jpg", FS, true, null,
-    function(g,s){ paintFacade(g, s, W); },
+    function(g,s){ paintFacade(g, s); },
     function(){ facadeAux(FS); });          // súbor dobehol -> prepočítaj z fotky
   // Dve sprievodné mapy: najprv čisto placeholder (facadeAux ich hneď prepíše),
   // canvas musí existovať, lebo doň potom kreslíme pixely z odvodených polí.
+  // MUSIA BYŤ LINEÁRNE: makeTex() robí sRGB difúziu, ale normal/roughness sa
+  // nesmú dekódovať cez sRGB (inak je sklo zrkadlo a normály sú plytké).
   S.TEX.winRough = makeTex(FS, function(g,s){ g.fillStyle = "#d9d9d9"; g.fillRect(0,0,s,s); });
   S.TEX.winNormal= makeTex(FS, function(g,s){ g.fillStyle = "#8080ff"; g.fillRect(0,0,s,s); });
+  S.TEX.winRough.colorSpace = THREE.NoColorSpace;
+  S.TEX.winNormal.colorSpace = THREE.NoColorSpace;
   facadeAux(FS);                           // odvodiť z procedurálnej omietky
   // FLIP VERTIKÁLNE. ExtrudeGeometry dáva bočnej stene UV v = y (výška) RASTÚCU
   // nahor, no textura má predvolene flipY = true -> horný riadok obrázka dopadne
@@ -1026,8 +981,12 @@ export function buildTextures(){
   S.TEX.paveR = texSlotCanvas("paveR", "road/pave_roughness.jpg", grayCanvas(PA.S, PA.rg), false, [1/2.4, 1/2.4]);
   mark("dláždenie");
   // OMIETKA PRE TRIMY: rímsy/partáče/štíty/komíny/ventily (dlažba 4 m, repeat 8/4).
+  // Sprievodné mapy: bez nich bol trim jediný veľký architektonický povrch bez
+  // normál/drsnosti (biele plastové lišty). Sú lineárne a malé (512).
   const TR = fTrim(HQ);
   S.TEX.trim = texSlotCanvas("trim", null, TR.dif, true, [2, 2]);
+  S.TEX.trimN = texSlotCanvas("trimN", null, normalCanvas(TR.S, TR.hf, 1.6), false, [2, 2]);
+  S.TEX.trimR = texSlotCanvas("trimR", null, grayCanvas(TR.S, TR.rg), false, [2, 2]);
   mark("trim omietka");
   // TRÁVNATKO: alfa kartička pre inštancované tufty po celom svete.
   S.TEX.tuft = texSlot("tuft", null, 128, true, null, function(g,s){ paintTuft(g, s); });
@@ -1051,10 +1010,16 @@ export function buildTextures(){
   S.TEX.gravel  = texSlotCanvas("gravel",  "buildings/gravel.jpg", BA.dif, true,  [1, 1]);
   S.TEX.gravelN = texSlotCanvas("gravelN", "buildings/gravel_normal.jpg", normalCanvas(BA.S, BA.hf, 2.4), false, [1, 1]);
   S.TEX.gravelR = texSlotCanvas("gravelR", "buildings/gravel_roughness.jpg", grayCanvas(BA.S, BA.rg), false, [1, 1]);
+  // Lôžko je TÁ ISTÁ textúra v inom meradle: klon zdieľa source (žiadny druhý
+  // 4 MB upload ani 3 ďalšie požiadavky), mení sa len repeat. Predtým sa tie
+  // isté súbory načítavali dvakrát do šiestich textúr.
   const bRep = [1/2.4, 1/2.4];
-  S.TEX.ballast  = texSlotCanvas("ballast",  "buildings/gravel.jpg", BA.dif, true,  bRep);
-  S.TEX.ballastN = texSlotCanvas("ballastN", "buildings/gravel_normal.jpg", normalCanvas(BA.S, BA.hf, 2.4), false, bRep);
-  S.TEX.ballastR = texSlotCanvas("ballastR", "buildings/gravel_roughness.jpg", grayCanvas(BA.S, BA.rg), false, bRep);
+  const cloneTex = function(t, rep){
+    const c = t.clone(); c.repeat.set(rep[0], rep[1]); c.needsUpdate = true; return c;
+  };
+  S.TEX.ballast  = cloneTex(S.TEX.gravel,  bRep);
+  S.TEX.ballastN = cloneTex(S.TEX.gravelN, bRep);
+  S.TEX.ballastR = cloneTex(S.TEX.gravelR, bRep);
   S.TEX.facade = S.TEX.winGrid; // spätná kompatibilita (starý názov -> nová mriežka)
   S.TEX.bridge = texSlot("bridge", null, 256, true, [1/8, 1/8], function(g,s){
     g.fillStyle="#6f6f72"; g.fillRect(0,0,s,s);
@@ -1112,6 +1077,7 @@ export function makeLabel(text, scale){
   g.fillStyle = "#ffb000";
   g.fillText(text, 256, 84);
   const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;   // štítky sú farebné, nie lineárne dáta
   const m = new THREE.SpriteMaterial({ map: t, fog: false, transparent: true, depthTest: true, depthWrite: false });
   const sp = new THREE.Sprite(m);
   const wf = text.length > 8 ? text.length/8 : 1;
@@ -1263,7 +1229,10 @@ export function buildShared(){
     roughness: 0.12, metalness: 0.18, clearcoat: 0.35, clearcoatRoughness: 0.08, envMapIntensity: 1.35 });
   S.MAT.roof    = S.MAT.pitchedRoof; // alias: všetky strechy cez pitched/flat maty
   S.MAT.facadeInd = S.MAT.indWall; // alias: priemyselné steny cez vlnitý plech
-  S.MAT.white   = new THREE.MeshBasicMaterial({ color: 0xd8d8d2, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  // Biele značenie: štandardný materiál namiesto MeshBasic — inak čiara v noci
+  // svieti, ignoruje hmlu, tiene aj mokrosť. Emisívny nádych drží viditeľnosť.
+  S.MAT.white   = new THREE.MeshStandardMaterial({ color: 0xd8d8d2, roughness: 0.55, metalness: 0.0, emissive: 0x1a1a16,
+    side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   S.MAT.rail    = new THREE.MeshStandardMaterial({ color: 0x1a5fb4, roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide }); // mostná modrá
   // CHODNÍKY: dláždenie (betónové kocky, dlažba 2,4 m — UV pásu je v metroch,
   // takže repeat 1/2,4 drží meradlo na moste aj na uliciach). Bridge sidewalks
@@ -1281,7 +1250,9 @@ export function buildShared(){
     side: THREE.DoubleSide });
   // TRIMY budov: rímsy/partáče/štíty/komíny/ventily — svetlá omietka s UV v
   // metriach×0.125 (dlažba 4 m), tint = farba stien danej budovy.
-  S.MAT.trim = new THREE.MeshStandardMaterial({ map: S.TEX.trim, vertexColors: true, roughness: 0.87, metalness: 0.0 });
+  S.MAT.trim = new THREE.MeshStandardMaterial({ map: S.TEX.trim,
+    normalMap: S.TEX.trimN, normalScale: new THREE.Vector2(0.7, 0.7),
+    roughnessMap: S.TEX.trimR, vertexColors: true, roughness: 0.87, metalness: 0.0 });
   // TRÁVNATKO: alfa kartičky (alphaTest, bez transparent — strih zostáva
   // hlboko-ostý a do depth píše bez rizika hádok s triedením).
   S.MAT.tuft = new THREE.MeshStandardMaterial({ map: S.TEX.tuft, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.95, metalness: 0.0 });

@@ -518,6 +518,515 @@ function pushBalconies(dstTrim, k, baseY, wv, floors, mc){
   }
 }
 
+// ---------- FASÁDY: SKUTOČNÉ OTVORY V STENÁCH ----------
+// Stena už nie je ExtrudeGeometry bez dier, pred ktorou visí tabuľa skla a sedem
+// rámčekových boxov (72+ tri na okno, ~7M tri v meste). Každá hrana obrysu sa
+// trianguluje ako stena s obdĺžnikovými otvormi: okolo otvoru ostávajú skutočné
+// piliere, dovnútra vedie špaleta (4 steny s AO gradientom), sklo sedí 24–30 cm
+// za lícom a rám je až pri skle. Triangulácia je presná (žiadne CSG), winding
+// aj normály rieši bldTri, UV zostávajú v konvencii 1 jednotka = 8 m.
+const FACADE_T = [0.30, 0.26, 0.18, 0.32, 0.24, 0.20];   // viditeľná hrúbka steny
+
+function flatArea2(pts){
+  let a = 0;
+  for(let i=0;i<pts.length;i+=2){
+    const j = (i+2)%pts.length;
+    a += pts[i]*pts[j+1] - pts[j]*pts[i+1];
+  }
+  return a;
+}
+
+// Očista obrysu: OSM export má 43 obrysov s duplicitnými bodmi a 39 CW.
+// Duplicity by vyrobili nulové hrany (NaN normály), preto sa zahadzujú.
+// Ak obrys ostane degenerovaný, budova ide starou extrúziou bez otvorov.
+function sanitizeRing(src){
+  const out = [];
+  for(let i=0;i<src.length;i+=2){
+    const x = src[i], z = src[i+1], m = out.length;
+    if(m >= 2){
+      const dx = x-out[m-2], dz = z-out[m-1];
+      if(dx*dx+dz*dz < 0.0025) continue;          // 5 cm
+    }
+    out.push(x, z);
+  }
+  while(out.length >= 4){
+    const m = out.length;
+    const dx = out[0]-out[m-2], dz = out[1]-out[m-1];
+    if(dx*dx+dz*dz < 0.0025) out.length = m-2; else break;
+  }
+  if(out.length < 6) return null;
+  const a2 = flatArea2(out);
+  if(Math.abs(a2) < 2.0) return null;             // < 1 m²
+  return { pts:out, n:out.length/2, sgn:a2 > 0 ? 1 : -1, area2:Math.abs(a2)/2 };
+}
+
+function facadeEdges(ring){
+  const E = [];
+  let acc = 0;
+  for(let i=0;i<ring.n;i++){
+    const j = (i+1)%ring.n;
+    const ax = ring.pts[i*2], az = ring.pts[i*2+1];
+    const bx = ring.pts[j*2], bz = ring.pts[j*2+1];
+    const ex = bx-ax, ez = bz-az;
+    const L = Math.hypot(ex, ez);
+    if(L < 0.1) continue;
+    const ux = ex/L, uz = ez/L;
+    E.push({ ri:i, ax:ax, az:az, bx:bx, bz:bz, L:L, ux:ux, uz:uz,
+      nx:ring.sgn*uz, nz:-ring.sgn*ux, acc:acc, holes:[] });
+    acc += L;
+  }
+  return E;
+}
+
+// Rady okien podľa typu budovy. Rovnaké výšky ako predtým, aby balkóny a
+// medziposchodové rímsy sedeli na okná; posledný rad je 0,75 m od koruny.
+function facadeRows(k){
+  const h = k.h, rows = [];
+  if(k.zone === 1 || k.zone === 4){
+    const fh = k.zone === 1 ? 3.05 : 3.2;
+    for(let fy = 1.35; fy + 1.4 < h - 0.75; fy += fh) rows.push(fy);
+  } else if(k.zone === 3){
+    for(let fy = 1.35; fy + 1.6 < h - 0.75 && rows.length < 6; fy += 3.4) rows.push(fy);
+  } else {
+    if(h > 4.6) rows.push(1.35, 4.4); else rows.push(1.35);
+    if(h > 7.5) rows.push(7.5);
+  }
+  if(!rows.length) rows.push(1.35);
+  return rows;
+}
+
+// Rozvrh otvorov sa robí PRED stenou: najprv sa rezervuje vchod na najdlhšej
+// hrane, potom okná. Každý otvor je obdĺžnik (u0,u1,y0,y1) v lokálnych
+// súradniciach hrany; stena sa potom delí presne podľa nich. y je absolútne.
+function planFacade(k, edges, baseY){
+  const T = FACADE_T[k.zone] || 0.24;
+  const plan = { edges:edges, T:T, topY:baseY + k.h, door:null };
+  let doorEdge = null, bl = 0;
+  if(k.zone === 0 || k.zone === 3 || k.zone === 4){
+    for(const E of edges){ if(E.L > bl){ bl = E.L; doorEdge = E; } }
+  }
+  if(doorEdge && doorEdge.L >= 3.2){
+    const dw = k.zone === 4 ? 1.9 : (k.zone === 3 ? 1.35 : 1.25);
+    const dh = k.zone === 4 ? 2.5 : 2.25;
+    const u0 = doorEdge.L/2 - dw/2, u1 = doorEdge.L/2 + dw/2;
+    const door = { e:doorEdge, u0:u0, u1:u1, y0:baseY + 0.02,
+      y1:baseY + Math.min(dh, k.h-0.9), kind:'door', shop:k.zone === 4 };
+    doorEdge.holes.push(door);
+    plan.door = door;
+  }
+  // PRIEMYSEL (zóna 2): vlnitý plech bez otvorov — brány a HVAC nesú detail,
+  // otvory v plechu by pôsobili ako diery do tmavne (staré správanie: žiadne okná)
+  if(k.zone === 2) return plan;
+  const rows = facadeRows(k);
+  for(const E of edges){
+    if(E.L < 2.6) continue;
+    const nWin = Math.max(1, Math.min(8, Math.floor(E.L / 3.2)));
+    const winW = k.zone === 1 ? 1.18 : (k.zone === 4 ? 1.10 : 1.06);
+    for(let w=0; w<nWin; w++){
+      const uc = E.L*(w+1)/(nWin+1);
+      for(let ri=0; ri<rows.length; ri++){
+        const shop = (k.zone === 4 && ri === 0);
+        const ww = shop ? 1.55 : winW;
+        const wh = shop ? 1.75 : (k.zone === 1 ? 1.35 : (k.zone === 3 ? 1.55 : 1.28));
+        const y0 = baseY + (shop ? 0.55 : rows[ri]);
+        const y1 = y0 + wh;
+        if(y1 > baseY + k.h - 0.60) continue;
+        const u0 = uc - ww/2, u1 = uc + ww/2;
+        const m = Math.max(0.50, T + 0.10);
+        if(u0 < m || u1 > E.L - m) continue;
+        let bad = false;
+        for(const h of E.holes){
+          // prekryv musí byť aj VO ZVISLEJ osi: okná v tom istom stĺpci majú
+          // identické u0/u1 v každom podlaží, takže test len podľa u by
+          // povolil jedno jediné podlažie okien na fasáde
+          if(u0 < h.u1 + 0.24 && u1 > h.u0 - 0.24 &&
+             y0 < h.y1 + 0.24 && y1 > h.y0 - 0.24){ bad = true; break; }
+        }
+        if(bad) continue;
+        E.holes.push({ e:E, u0:u0, u1:u1, y0:y0, y1:y1,
+          kind:shop ? 'shop' : 'win', col:w, row:ri });
+      }
+    }
+  }
+  return plan;
+}
+
+// Trojuholník s FARBOU NA KAŽDOM VRCHOLE (špalety potrebujú AO gradient
+// vonkajší líce -> vnútro otvoru). Winding sa opraví rovnako ako v bldTri.
+function bldTriC(dst, p0, p1, p2, n,
+  r0, g0, b0, r1, g1, b1, r2, g2, b2, u0, u1, u2, aoY){
+  const e1x = p1[0]-p0[0], e1y = p1[1]-p0[1], e1z = p1[2]-p0[2];
+  const e2x = p2[0]-p0[0], e2y = p2[1]-p0[1], e2z = p2[2]-p0[2];
+  const cx = e1y*e2z - e1z*e2y, cy = e1z*e2x - e1x*e2z, cz = e1x*e2y - e1y*e2x;
+  if(cx*n[0] + cy*n[1] + cz*n[2] < 0){
+    let tp = p1; p1 = p2; p2 = tp;
+    let tu = u1; u1 = u2; u2 = tu;
+    const tr = r1, tg = g1, tb = b1;
+    r1 = r2; g1 = g2; b1 = b2;
+    r2 = tr; g2 = tg; b2 = tb;
+  }
+  const ps = [p0, p1, p2], uv = [u0, u1, u2];
+  const rs = [r0, r1, r2], gs = [g0, g1, g2], bs = [b0, b1, b2];
+  const vi = dst.v;
+  for(let i=0;i<3;i++){
+    dst.p.push(ps[i][0], ps[i][1], ps[i][2]);
+    dst.n.push(n[0], n[1], n[2]);
+    dst.u.push(uv[i][0], uv[i][1]);
+    let f = 1;
+    if(aoY !== undefined){
+      let t = (ps[i][1] - aoY)/1.8;
+      if(t < 0) t = 0; else if(t > 1) t = 1;
+      f = 0.55 + 0.45*t;
+    }
+    dst.c.push(rs[i]*f, gs[i]*f, bs[i]*f);
+    dst.i.push(vi+i);
+  }
+  dst.v += 3;
+}
+function bldQuadVC(dst, p0, p1, p2, p3, n,
+  r0, g0, b0, r1, g1, b1, r2, g2, b2, r3, g3, b3, u0, u1, u2, u3){
+  bldTriC(dst, p0, p1, p2, n, r0, g0, b0, r1, g1, b1, r2, g2, b2, u0, u1, u2);
+  bldTriC(dst, p0, p2, p3, n, r0, g0, b0, r2, g2, b2, r3, g3, b3, u0, u2, u3);
+}
+
+function emitWallQuad(dst, E, u0, u1, y0, y1, cr, cg, cb, aoY){
+  const K = UVK;
+  const p0 = [E.ax + E.ux*u0, y0, E.az + E.uz*u0];
+  const p1 = [E.ax + E.ux*u1, y0, E.az + E.uz*u1];
+  const p2 = [E.ax + E.ux*u1, y1, E.az + E.uz*u1];
+  const p3 = [E.ax + E.ux*u0, y1, E.az + E.uz*u0];
+  bldQuadV(dst, p0, p1, p2, p3, [E.nx, 0, E.nz], cr, cg, cb,
+    [(E.acc+u0)*K, y0*K], [(E.acc+u1)*K, y0*K],
+    [(E.acc+u1)*K, y1*K], [(E.acc+u0)*K, y1*K], aoY);
+}
+
+// Špaleta: 4 steny otvoru od líca (d = 0) po sklo (d = -T). Vonkajší okraj je
+// takmer plný jas steny, vnútorný 46 % — kontaktný tieň, ktorý robí hĺbku.
+// Dvere nemajú parapet (chodí sa po zemi).
+function emitReveal(dst, E, h, T, cr, cg, cb){
+  const K = UVK;
+  const u0 = h.u0, u1 = h.u1, y0 = h.y0, y1 = h.y1;
+  const or_ = cr*0.92, og = cg*0.92, ob = cb*0.92;
+  const ir = cr*0.46, ig = cg*0.46, ib = cb*0.46;
+  const P = function(u, y, d){
+    return [E.ax + E.ux*u + E.nx*d, y, E.az + E.uz*u + E.nz*d];
+  };
+  const U = function(u, y){ return [(E.acc+u)*K, y*K]; };
+  bldQuadVC(dst, P(u0,y0,0), P(u0,y1,0), P(u0,y1,-T), P(u0,y0,-T),
+    [E.ux, 0, E.uz], or_, og, ob, or_, og, ob, ir, ig, ib, ir, ig, ib,
+    U(u0,y0), U(u0,y1), U(u0,y1), U(u0,y0));
+  bldQuadVC(dst, P(u1,y0,0), P(u1,y1,0), P(u1,y1,-T), P(u1,y0,-T),
+    [-E.ux, 0, -E.uz], or_, og, ob, or_, og, ob, ir, ig, ib, ir, ig, ib,
+    U(u1,y0), U(u1,y1), U(u1,y1), U(u1,y0));
+  bldQuadVC(dst, P(u0,y1,0), P(u1,y1,0), P(u1,y1,-T), P(u0,y1,-T),
+    [0, -1, 0], or_, og, ob, or_, og, ob, ir, ig, ib, ir, ig, ib,
+    U(u0,y1), U(u1,y1), U(u1,y1), U(u0,y1));
+  if(h.kind !== 'door'){
+    bldQuadVC(dst, P(u0,y0,0), P(u1,y0,0), P(u1,y0,-T), P(u0,y0,-T),
+      [0, 1, 0], or_, og, ob, or_, og, ob, ir, ig, ib, ir, ig, ib,
+      U(u0,y0), U(u1,y0), U(u1,y0), U(u0,y0));
+  }
+}
+
+// Plochý obdĺžnik na fasáde v hĺbke d (rám, výplň, sklo).
+function emitFrontQuad(dst, E, u0, u1, y0, y1, d, cr, cg, cb){
+  const K = UVK;
+  const p0 = [E.ax + E.ux*u0 + E.nx*d, y0, E.az + E.uz*u0 + E.nz*d];
+  const p1 = [E.ax + E.ux*u1 + E.nx*d, y0, E.az + E.uz*u1 + E.nz*d];
+  const p2 = [E.ax + E.ux*u1 + E.nx*d, y1, E.az + E.uz*u1 + E.nz*d];
+  const p3 = [E.ax + E.ux*u0 + E.nx*d, y1, E.az + E.uz*u0 + E.nz*d];
+  bldQuadV(dst, p0, p1, p2, p3, [E.nx, 0, E.nz], cr, cg, cb,
+    [u0*K, y0*K], [u1*K, y0*K], [u1*K, y1*K], [u0*K, y1*K]);
+}
+
+function emitGlass(dstGlass, E, h, T, cr, cg, cb){
+  const inset = h.kind === 'shop' ? 0.025 : 0.050;
+  emitFrontQuad(dstGlass, E, h.u0 + inset, h.u1 - inset,
+    h.y0 + inset, h.y1 - inset, -(T-0.030), cr, cg, cb);
+}
+
+// Rám okna: 4 pásky + mulliony, všetko ploché pri skle (12 tri namiesto 80).
+function emitFrame(dstTrim, E, h, T, wv){
+  const d = -(T-0.055), fw = 0.055;
+  const u0 = h.u0 + 0.025, u1 = h.u1 - 0.025;
+  const y0 = h.y0 + 0.025, y1 = h.y1 - 0.025;
+  const cr = wv[0]*0.80, cg = wv[1]*0.80, cb = wv[2]*0.80;
+  emitFrontQuad(dstTrim, E, u0, u0+fw, y0, y1, d, cr, cg, cb);
+  emitFrontQuad(dstTrim, E, u1-fw, u1, y0, y1, d, cr, cg, cb);
+  emitFrontQuad(dstTrim, E, u0, u1, y0, y0+fw, d, cr, cg, cb);
+  emitFrontQuad(dstTrim, E, u0, u1, y1-fw, y1, d, cr, cg, cb);
+  if(h.kind !== 'door'){
+    const mr = wv[0]*0.62, mg = wv[1]*0.62, mb = wv[2]*0.62;
+    const uc = (u0+u1)*0.5;
+    emitFrontQuad(dstTrim, E, uc-0.018, uc+0.018, y0, y1, d-0.004, mr, mg, mb);
+    if(h.y1 - h.y0 > 1.0){
+      const ym = (y0+y1)*0.5;
+      emitFrontQuad(dstTrim, E, u0, u1, ym-0.018, ym+0.018, d-0.004, mr, mg, mb);
+    }
+  }
+}
+
+// Vchod: plné dvere (domy) alebo presklené (obchody), plus rám a prah.
+// Skutočný otvor je už v stene, takže dvere sú 25 cm vnútri.
+function emitDoorLeaf(dstTrim, dstGlass, E, h, T, wv){
+  const d = -(T-0.075);
+  const u0 = h.u0 + 0.055, u1 = h.u1 - 0.055;
+  const y0 = h.y0 + 0.02, y1 = h.y1 - 0.04;
+  if(h.shop){
+    emitFrontQuad(dstGlass, E, u0, u1, y0, y1, d, 0.44, 0.58, 0.68);
+    const uc = (u0+u1)*0.5;
+    emitFrontQuad(dstTrim, E, uc-0.028, uc+0.028, y0, y1, d-0.005,
+      wv[0]*0.62, wv[1]*0.62, wv[2]*0.62);
+  } else {
+    emitFrontQuad(dstTrim, E, u0, u1, y0, y1, d, 0.235, 0.175, 0.125);
+    emitFrontQuad(dstTrim, E, u1-0.12, u1-0.06, y0+1.00, y0+1.05, d-0.006,
+      0.55, 0.50, 0.35);                                   // kľučka
+  }
+  const fr = 0.05;
+  const cr = wv[0]*0.55, cg = wv[1]*0.55, cb = wv[2]*0.55;
+  emitFrontQuad(dstTrim, E, u0-fr, u0, y0, y1, d-0.01, cr, cg, cb);
+  emitFrontQuad(dstTrim, E, u1, u1+fr, y0, y1, d-0.01, cr, cg, cb);
+  emitFrontQuad(dstTrim, E, u0-fr, u1+fr, y1, y1+fr, d-0.01, cr, cg, cb);
+}
+
+// Vonkajší obklad vchodu (kamenné ostenie), stupienok, strieška/markíza.
+// Nič nezakrýva otvor — je to OKOLO neho, takže hĺbka ostáva vidieť.
+function pushEntranceDetails(dst, E, door, k, wv){
+  const rot = Math.atan2(-E.uz, E.ux);
+  const uc = (door.u0 + door.u1)/2;
+  const px = E.ax + E.ux*uc, pz = E.az + E.uz*uc;
+  const dw = door.u1 - door.u0, dh = door.y1 - k.baseY;
+  const or_ = wv[0]*0.78, og = wv[1]*0.78, ob = wv[2]*0.78;
+  for(const s of [-1, 1]){
+    bldBox(dst, px + E.ux*s*(dw*0.5+0.10) + E.nx*0.05, k.baseY,
+      pz + E.uz*s*(dw*0.5+0.10) + E.nz*0.05, 0.18, dh+0.24, 0.20, rot,
+      or_, og, ob);
+  }
+  bldBox(dst, px + E.nx*0.05, k.baseY + dh + 0.04, pz + E.nz*0.05,
+    dw + 0.38, 0.20, 0.24, rot, or_, og, ob);
+  bldBox(dst, px + E.nx*0.28, k.baseY - 0.02, pz + E.nz*0.28,
+    dw + 0.50, 0.16, 0.56, rot, or_*0.94, og*0.94, ob*0.94);
+  if(k.zone === 0 || k.zone === 3){
+    bldBox(dst, px + E.nx*0.50, k.baseY + dh + 0.30, pz + E.nz*0.50,
+      dw + 0.80, 0.09, 0.92, rot, wv[0]*0.56, wv[1]*0.56, wv[2]*0.56);
+    for(const s of [-1, 1]){
+      bldBox(dst, px + E.ux*s*(dw*0.32) + E.nx*0.28, k.baseY + dh + 0.16,
+        pz + E.uz*s*(dw*0.32) + E.nz*0.28, 0.08, 0.22, 0.45, rot,
+        wv[0]*0.50, wv[1]*0.50, wv[2]*0.50);
+    }
+  } else if(k.zone === 4 && dw > 1.4){
+    bldBox(dst, px + E.nx*0.42, k.baseY + dh + 0.24, pz + E.nz*0.42,
+      dw + 1.30, 0.10, 0.86, rot, wv[0]*0.58, wv[1]*0.58, wv[2]*0.60);
+  }
+}
+
+// Okenice: striedavo na domoch a historických budovách, 2 dosky vedľa okna.
+function pushShutters(dst, E, h, wv, seed){
+  if(((h.col + h.row + seed) % 3) !== 0) return;
+  const rot = Math.atan2(-E.uz, E.ux);
+  const uc = (h.u0 + h.u1)*0.5;
+  const px = E.ax + E.ux*uc, pz = E.az + E.uz*uc;
+  const ww = h.u1 - h.u0, wh = h.y1 - h.y0;
+  const cr = 0.33, cg = 0.42, cb = 0.31;
+  for(const s of [-1, 1]){
+    bldBox(dst, px + E.ux*s*(ww*0.5+0.10) + E.nx*0.03, h.y0 + 0.02,
+      pz + E.uz*s*(ww*0.5+0.10) + E.nz*0.03,
+      0.16, wh-0.04, 0.05, rot, cr, cg, cb);
+  }
+}
+
+// Vonkajšia parapetná doska: vyčnieva 19 cm, takže vrhá tieň pod okno.
+function emitSill(dst, E, h, wv){
+  const rot = Math.atan2(-E.uz, E.ux);
+  const uc = (h.u0 + h.u1)*0.5;
+  const px = E.ax + E.ux*uc, pz = E.az + E.uz*uc;
+  bldBox(dst, px + E.nx*0.06, h.y0 - 0.09, pz + E.nz*0.06,
+    (h.u1-h.u0) + 0.24, 0.13, 0.26, rot,
+    wv[0]*0.94, wv[1]*0.94, wv[2]*0.94);
+}
+
+// Stena s otvormi: zvislé pásy medzi otvormi + vodorovné medzi radmi.
+function pushFacadeWalls(dstWall, dstTrim, dstGlass, plan, k, wv, baseY, yb){
+  const T = plan.T, topY = plan.topY;
+  for(const E of plan.edges){
+    if(!E.holes.length){
+      emitWallQuad(dstWall, E, 0, E.L, yb, topY, wv[0], wv[1], wv[2], baseY);
+      continue;
+    }
+    const cuts = [0, E.L];
+    for(const h of E.holes){ cuts.push(h.u0, h.u1); }
+    cuts.sort(function(a,b){ return a-b; });
+    for(let ci=0; ci<cuts.length-1; ci++){
+      const uA = cuts[ci], uB = cuts[ci+1];
+      if(uB - uA < 0.02) continue;
+      const col = [];
+      for(const h of E.holes){
+        if(h.u0 >= uA-0.01 && h.u1 <= uB+0.01) col.push(h);
+      }
+      col.sort(function(a,b){ return a.y0-b.y0; });
+      let y = yb;
+      for(const h of col){
+        if(h.y0 > y+0.005) emitWallQuad(dstWall, E, uA, uB, y, h.y0,
+          wv[0], wv[1], wv[2], baseY);
+        if(h.y1 > y) y = h.y1;
+      }
+      if(topY > y+0.005) emitWallQuad(dstWall, E, uA, uB, y, topY,
+        wv[0], wv[1], wv[2], baseY);
+    }
+    for(const h of E.holes){
+      emitReveal(dstWall, E, h, T, wv[0], wv[1], wv[2]);
+      // zadná stena otvoru: tmavá doska kúsok za špaletou uzatvára interiér.
+      // Steny sú jednostranné (backface culling) — bez tejto dosky by sa cez
+      // škáry okolo skla a rámov videlo "cez" budovu na opačnú stranu mapy.
+      emitFrontQuad(dstWall, E, h.u0, h.u1, h.y0, h.y1, -(T+0.02),
+        wv[0]*0.13, wv[1]*0.13, wv[2]*0.13);
+      emitFrame(dstTrim, E, h, T, wv);
+      const j = ((E.ri*7 + h.col*11 + h.row*5) % 9) / 100;
+      emitGlass(dstGlass, E, h, T, 0.40 + j, 0.54 + j, 0.64 + j);
+      if(h.kind === 'door'){
+        emitDoorLeaf(dstTrim, dstGlass, E, h, T, wv);
+        pushEntranceDetails(dstTrim, E, h, k, wv);
+      } else {
+        emitSill(dstTrim, E, h, wv);
+        if(k.zone === 0 || k.zone === 3) pushShutters(dstTrim, E, h, wv,
+          (k.zone === 3 ? 1 : 0));
+      }
+    }
+  }
+}
+
+// ---------- PLOCHÁ CAP NAD ĽUBOVOĽNÝM OBrysom ----------
+// Extrúzia dávala horný cap zadarmo (group 0); pri ručných stenách s otvormi
+// ho treba triangulovať samostatne. Dolná cap sa NEVYHADZUJE len preto, že:
+// je trvale pod terénom (sink > prevýšenie + 0,6 m), takže ju nikto nevidí —
+// šetrí to trianguláciu aj trojuholníky.
+function pushRingCaps(dst, pts, yTop, rv){
+  const n = pts.length/2;
+  if(n < 3) return;
+  const contour = [];
+  for(let i=0;i<n;i++) contour.push(new THREE.Vector2(pts[i*2], pts[i*2+1]));
+  const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+  if(!tris || !tris.length) return;
+  const K = UVK;
+  for(let t=0;t<tris.length;t++){
+    const a = tris[t][0], b = tris[t][1], c = tris[t][2];
+    bldTri(dst,
+      [pts[a*2], yTop, pts[a*2+1]], [pts[b*2], yTop, pts[b*2+1]],
+      [pts[c*2], yTop, pts[c*2+1]], [0, 1, 0], rv[0], rv[1], rv[2],
+      [pts[a*2]*K, pts[a*2+1]*K], [pts[b*2]*K, pts[b*2+1]*K],
+      [pts[c*2]*K, pts[c*2+1]*K]);
+  }
+}
+
+// ---------- ZLOŽITÉ STRECHY: VALBOVÁ (HIP) NAD NEPRAVIDELNÝM OBRYSOM ----------
+// Obdĺžniky rieši pushGableRoof; L-tvary, U-tvary a polygonálne obrysy dostanú
+// valbovú strechu: opakované mitrované vsuvky obrysu, medzi nimi šikmé pásy.
+// Keď sa vsuvka zlomí (self-intersekcia), zvyšok sa zakryje plochým vrcholom.
+// Výsledok je vždy uzavretý, takže do interiéru nevidno.
+function ringOk(flat, sgn){
+  const n = flat.length/2;
+  if(n < 3) return false;
+  const a2 = flatArea2(flat);
+  if(a2 === 0 || (a2 > 0 ? 1 : -1) !== sgn) return false;
+  for(let i=0;i<n;i++){
+    const j = (i+1)%n;
+    if(Math.hypot(flat[j*2]-flat[i*2], flat[j*2+1]-flat[i*2+1]) < 0.04) return false;
+  }
+  return true;
+}
+
+function pushHipRoof(dstRoof, dstTrim, pts, sgn, topY, wv, rv, rng){
+  const K = UVK;
+  const R0 = ringOut(pts, 0.28);
+  let flat = [];
+  for(let i=0;i<R0.rx.length;i++) flat.push(R0.rx[i], R0.rz[i]);
+  let mnx = 1e18, mxx = -1e18, mnz = 1e18, mxz = -1e18;
+  for(let i=0;i<flat.length;i+=2){
+    if(flat[i] < mnx) mnx = flat[i];
+    if(flat[i] > mxx) mxx = flat[i];
+    if(flat[i+1] < mnz) mnz = flat[i+1];
+    if(flat[i+1] > mxz) mxz = flat[i+1];
+  }
+  const minExt = Math.max(1.2, Math.min(mxx-mnx, mxz-mnz));
+  const steps = Math.max(2, Math.min(4, Math.round(minExt/2.4)));
+  const stepIn = Math.min(minExt*0.42, 2.6) / steps;
+  const stepUp = stepIn*0.62;
+  let y = topY, prev = flat;
+  for(let s=0;s<steps;s++){
+    const R = ringOut(prev, -stepIn);
+    const nx = [];
+    for(let i=0;i<R.rx.length;i++) nx.push(R.rx[i], R.rz[i]);
+    if(!ringOk(nx, sgn)){
+      break;
+    }
+    const y2 = y + stepUp, n = prev.length/2;
+    for(let i=0;i<n;i++){
+      const j = (i+1)%n;
+      const ax = prev[i*2], az = prev[i*2+1];
+      const bx = prev[j*2], bz = prev[j*2+1];
+      const cx = nx[j*2], cz = nx[j*2+1];
+      const dx2 = nx[i*2], dz2 = nx[i*2+1];
+      const ex = bx-ax, ez = bz-az;
+      const sx = dx2-ax, sy = stepUp, sz = dz2-az;
+      let nX = -ez*sy, nY = ez*sx-ex*sz, nZ = ex*sy;
+      const nl = Math.hypot(nX, nY, nZ) || 1;
+      nX /= nl; nY /= nl; nZ /= nl;
+      if(nY < 0){ nX = -nX; nY = -nY; nZ = -nZ; }
+      bldQuadV(dstRoof, [ax, y, az], [bx, y, bz], [cx, y2, cz], [dx2, y2, dz2],
+        [nX, nY, nZ], rv[0], rv[1], rv[2],
+        [0, y*K], [Math.hypot(ex, ez)*K, y*K],
+        [Math.hypot(ex, ez)*K, y2*K], [0, y2*K], topY);
+      // podhľad prvého pásu: odkvap vyčnieva 28 cm pred stenu, takže z ulice je
+      // pod ním vidieť spodok pásu — bez tejto plochy by tam bola diera dovnútra
+      // (ten istý detail rieši pushGableRoof ako "podhľad pod okapom")
+      if(s === 0){
+        bldQuadV(dstRoof, [ax, y, az], [bx, y, bz], [cx, y2, cz], [dx2, y2, dz2],
+          [-nX, -nY, -nZ], rv[0]*0.70, rv[1]*0.70, rv[2]*0.70,
+          [0, y*K], [Math.hypot(ex, ez)*K, y*K],
+          [Math.hypot(ex, ez)*K, y2*K], [0, y2*K]);
+      }
+    }
+    // odkvapová lišta na vonkajšom obvode (iba prvý pás)
+    if(s === 0){
+      for(let i=0;i<flat.length/2;i++){
+        const j2 = (i+1)%(flat.length/2);
+        const gx = (flat[i*2]+flat[j2*2])/2, gz = (flat[i*2+1]+flat[j2*2+1])/2;
+        const gl = Math.hypot(flat[j2*2]-flat[i*2], flat[j2*2+1]-flat[i*2+1]);
+        bldBox(dstTrim, gx, topY-0.10, gz, gl+0.04, 0.12, 0.14,
+          Math.atan2(-(flat[j2*2+1]-flat[i*2+1]), flat[j2*2]-flat[i*2]),
+          0.34, 0.36, 0.38);
+      }
+    }
+    prev = nx; y = y2;
+  }
+  // vrchol: plochý uzáver zvyšku (valbová strecha má malý hrebeň/plošinu).
+  // Ťažisko počítame VONKU z bloku — komínový loop ho potrebuje aj vtedy, keď
+  // sa vsuvka skorej zlomí a plošina nepochádza z triangulácie.
+  const n2 = prev.length/2;
+  let cx = 0, cz = 0;
+  for(let i=0;i<n2;i++){ cx += prev[i*2]; cz += prev[i*2+1]; }
+  cx /= n2; cz /= n2;
+  if(n2 >= 3){
+    for(let i=0;i<n2;i++){
+      const j = (i+1)%n2;
+      bldTri(dstRoof, [prev[i*2], y, prev[i*2+1]], [prev[j*2], y, prev[j*2+1]],
+        [cx, y, cz], [0, 1, 0], rv[0]*0.92, rv[1]*0.92, rv[2]*0.92,
+        [prev[i*2]*K, prev[i*2+1]*K], [prev[j*2]*K, prev[j*2+1]*K],
+        [cx*K, cz*K]);
+    }
+  }
+  // komín na plošine (deterministicky, 1–2 podľa plochy)
+  const nCh = pts.length/2 > 8 ? 2 : 1;
+  for(let q=0;q<nCh;q++){
+    const i = Math.floor(rng()*n2);
+    const px = prev[i*2]*0.55 + cx*0.45, pz = prev[i*2+1]*0.55 + cz*0.45;
+    bldBox(dstTrim, px, y-0.5, pz, 0.9, 1.5, 0.9, -rng()*0.6,
+      wv[0]*0.86, wv[1]*0.86, wv[2]*0.86);
+  }
+}
+
+// ---------- FALLBACK: STARÉ OKNÁ BEZ OTVOROV ----------
+// Používajú sa len pre degenerované obrysy, ktoré sanitizeRing() odmietne.
 // OKNÁ ako skutočná 3D geometria: výrez v stene + rám + parapet + nadpražie.
 // Doteraz boli okná len natreté na fasáde (winGrid textúra) — pri blízkom pohľade
 // boli úplne ploché. Teraz každé okno dostane skutočnú hĺbku: výrez 12 cm do
@@ -1230,11 +1739,19 @@ export function buildBuildings(){
     // svahový dom) a NIKDY medzera medzi múrom a terénom.
     k.baseY = hi2-0.35;
     const sink = (hi2-lo2)+0.6;
-    const g = new THREE.ExtrudeGeometry(sh, { depth:k.h+sink, bevelEnabled:false });
-    g.rotateX(-Math.PI/2);
-    g.translate(k.x, k.baseY-sink, k.z);
-    const uv = g.attributes.uv;
-    for(let u=0;u<uv.count;u++){ uv.setXY(u, uv.getX(u)*0.125, uv.getY(u)*0.125); }
+    // NOVÁ CESTA (fasády so skutočnými otvormi): steny generuje pushFacadeWalls
+    // priamo z obrysu, bez ExtrudeGeometry — tá ostáva len ako fallback pre
+    // degenerované obrysy (duplicitné body, < 1 m²), ktoré sanitizeRing odmietne.
+    // Plocha, poloha, výška a kolízny box budovy zostávajú nedotknuté.
+    const ring = sanitizeRing(k.fp.slice(5));
+    let g = null;
+    if(!ring){
+      g = new THREE.ExtrudeGeometry(sh, { depth:k.h+sink, bevelEnabled:false });
+      g.rotateX(-Math.PI/2);
+      g.translate(k.x, k.baseY-sink, k.z);
+      const uv = g.attributes.uv;
+      for(let u=0;u<uv.count;u++){ uv.setXY(u, uv.getX(u)*0.125, uv.getY(u)*0.125); }
+    }
     const key = Math.floor((k.x-S.GB.x0)/250)*1000 + Math.floor((k.z-S.GB.z0)/250);
     let ch = cells.get(key);
     // Mergnuté geometrie PER CHUNK PER MATERIÁL. B30: steny domov, panelákov
@@ -1256,7 +1773,15 @@ export function buildBuildings(){
     // (2), obchody (4), technické (5) -> vlnitý plech. Strecha: šikmá škridla
     // len pre domy a historické budovy, paneláky a haly majú plochú.
     const pitch = (k.zone === 0 || k.zone === 3);
-    pushGeo(pitch || k.zone === 1 ? ch.wPlaster : ch.wInd, g, 1, wv[0], wv[1], wv[2], k.baseY);
+    const dstWall = pitch || k.zone === 1 ? ch.wPlaster : ch.wInd;
+    if(g){
+      pushGeo(dstWall, g, 1, wv[0], wv[1], wv[2], k.baseY);
+    } else {
+      // steny s otvormi: špalety idú do rovnakého koša ako stena (bez ďalšieho
+      // draw callu), rámy/dvere/parapety do trimu, sklo do wGlass
+      pushFacadeWalls(dstWall, ch.wTrim, ch.wGlass,
+        planFacade(k, facadeEdges(ring), k.baseY), k, wv, k.baseY, k.baseY - sink);
+    }
     // ---------- NOVÉ DETAILY (rímsy, partáče, sedlové strechy, ventily) ----------
     // Sedlová strecha NIE JE len náter: pri plnom obdĺžnikovom obryse nahradí
     // hornú kapu extrúzie pár šikmých plôch + štíty. Poloha, obrys a výška
@@ -1270,21 +1795,32 @@ export function buildBuildings(){
         area2 += pts[p*2]*pts[q*2+1] - pts[q*2]*pts[p*2+1]; }
       area2 = Math.abs(area2)/2;
       gable = pitch && area2/(k.w*k.d) >= 0.85 && k.w >= 4.5 && k.d >= 4;
-      if(!gable) pushGeo(pitch ? ch.rPitch : ch.rFlat, g, 0, rv[0], rv[1], rv[2]);
+      const topY = k.baseY + k.h;
+      // valbová strecha: šikmá strecha nad NEpravidelným obrysom (L-tvar,
+      // U-tvar, polygon) — nahradza pôvodnú plochú cap tintovanú farbou strechy
+      const hip = !gable && pitch && ring;
+      if(!gable && !hip){
+        if(g) pushGeo(pitch ? ch.rPitch : ch.rFlat, g, 0, rv[0], rv[1], rv[2]);
+        else pushRingCaps(pitch ? ch.rPitch : ch.rFlat, ring.pts, topY, rv);
+      }
       const ca2 = Math.cos(k.a), sa2 = Math.sin(k.a);
       const wPad = Math.abs(k.w/2*ca2)+Math.abs(k.d/2*sa2);
       const dPad = Math.abs(k.w/2*sa2)+Math.abs(k.d/2*ca2);
       let rs = (Math.imul(i+1, 2654435761)) >>> 0;   // deterministický hash z indexu
       const rng = function(){ rs = (Math.imul(rs, 1103515245) + 12345) >>> 0; return rs/4294967296; };
-      const topY = k.baseY + k.h;
       if(gable){
         pushGableRoof(ch.rPitch, ch.wTrim, k, topY, wv, rv, area2, rng);
         pushCorniceRing(ch.wTrim, pts, topY-0.30, topY-0.02, 0.10, wv[0]*0.88, wv[1]*0.88, wv[2]*0.88);
+      } else if(hip){
+        // valbová má vlastný odkvapový pás, rímsa aj komíny — žiadna cornice
+        pushHipRoof(ch.rPitch, ch.wTrim, ring.pts, ring.sgn, topY, wv, rv, rng);
       } else {
         pushCorniceRing(ch.wTrim, pts, topY-0.28, topY, 0.10, wv[0], wv[1], wv[2]);
         if(k.zone >= 1) pushParapetRing(ch.wTrim, pts, topY, 0.5, 0.06, wv[0], wv[1], wv[2]);
       }
-      if(!gable) pushRoofVents(ch.wTrim, k.x, k.z, pts, topY, wPad, dPad, area2, rv, rng);
+      // ventily aj antény len na PLOCHÝCH strechách — na sedlovej/valbovej by
+      // viseli v šikmých pásoch alebo trčali z nich
+      if(!gable && !hip) pushRoofVents(ch.wTrim, k.x, k.z, pts, topY, wPad, dPad, area2, rv, rng);
       // ---------- DETAILY FASÁDY (soklík, zvody, balkóny, antény) ----------
       // SOKLÍK: pás pri päte — budova nesedí ako holý kváder na zemi.
       // Len domy, paneláky a historické budovy (priemysel a haly ho nemajú).
@@ -1297,8 +1833,8 @@ export function buildBuildings(){
       // ZVODY: rúra v rohu (kovový odtieň, ale v tom istom koši — žiadny
       // ďalší draw call; z 13 m diaľky sa textúra trimu nerozliší).
       if(k.h > 6) pushDownpipes(ch.wTrim, pts, k.baseY, topY - 0.30, 0.13, MCOL[0], MCOL[1], MCOL[2]);
-      // ANTÉNY: na plochých strechách (nie na sedlovených), len u časti budov.
-      if(!gable && area2 > 200 && rng() < 0.45) pushRoofAerial(ch.wTrim,
+      // ANTÉNY: na plochých strechách (nie na sedlových/valbových), len u časti budov.
+      if(!gable && !hip && area2 > 200 && rng() < 0.45) pushRoofAerial(ch.wTrim,
         k.x + (rng()-0.5)*wPad*0.5, k.z + (rng()-0.5)*dPad*0.5, topY, rv, rng);
       // BALKÓNY: paneláky (zóna 1) majú podlažie 3,05 m — teraz po celú výšku budovy.
       if(k.zone === 1 && k.h > 12){
@@ -1327,9 +1863,10 @@ export function buildBuildings(){
         pushCorniceRing(ch.wTrim, pts, k.baseY + 3.05, k.baseY + 3.18, 0.55,
           wv[0]*0.58, wv[1]*0.58, wv[2]*0.60);
       }
-      // OKNÁ ako 3D geometria (výrez + rám + parapet + nadpražie + jamby).
-      // Len pre obytné/historické/obchodné budovy (nie priemyselné haly).
-      if(k.zone !== 2 && k.h > 3.5){
+      // OKNÁ ako 3D geometria — stará cesta (boxy pred stenou) OSTÁVA len ako
+      // fallback pre degenerované obrysy; bežné budovy dostávajú skutočné
+      // otvory už v pushFacadeWalls vyššie.
+      if(g && k.zone !== 2 && k.h > 3.5){
         pushWindows(ch.wTrim, ch.wGlass, k, k.baseY, k.h, wv);
         if (k.zone === 0 || k.zone === 3 || k.zone === 4) {
           pushEntrance(ch.wTrim, ch.wGlass, k, k.baseY, wv);
