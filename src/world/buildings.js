@@ -865,6 +865,120 @@ export function buildChurchTower(k){
   put(G.crossH, S.MAT.churchRoof,  40.8, false);
 }
 
+// ---------- HLOHOVSKÝ ZÁMOK ----------
+// Dominanta mesta nad Zámockou záhradou (chýbala v OSM dátach). Zjednodušený
+// 3-krídlový kaštieľ s nádvorím: 3 podlažia, okrová omietka, červeno-hnedá
+// strecha, nárožná vežica. Rozmery/proporcie podľa verejných opisov (3 podlažia,
+// nepravidelný pôdorys, barokovo-klasicistický charakter), nie kópia fotky.
+export function buildCastle(){
+  const C = CASTLE;
+  const ca = Math.cos(C.a), sa = Math.sin(C.a);
+  // päta na najvyššom bode podstavca (ako bežné budovy) + malý presah do terénu
+  let y0 = -1e9;
+  const samples = [[0,0],[C.w/2,0],[-C.w/2,0],[0,C.d/2],[0,-C.d/2],[C.w/2,C.d/2],[-C.w/2,C.d/2],[C.w/2,-C.d/2],[-C.w/2,-C.d/2]];
+  for(const [lx,lz] of samples){
+    const wx = C.x + lx*ca - lz*sa, wz = C.z + lx*sa + lz*ca;
+    const y = getTerrainHeight(wx, wz);
+    if(y > y0) y0 = y;
+  }
+  y0 -= 0.4;
+  if(!S.MAT.castleWall) S.MAT.castleWall = new THREE.MeshStandardMaterial({ color: 0xe6d7a8, roughness: 0.9, metalness: 0.0 });
+  if(!S.MAT.castleRoof) S.MAT.castleRoof = new THREE.MeshStandardMaterial({ color: 0x7a3f2a, roughness: 0.82, metalness: 0.04 });
+  if(!S.MAT.castleTrim) S.MAT.castleTrim = new THREE.MeshStandardMaterial({ color: 0xd8c89a, roughness: 0.88, metalness: 0.0 });
+  if(!S.MAT.castleDark) S.MAT.castleDark = new THREE.MeshStandardMaterial({ color: 0x4a3a2c, roughness: 0.85, metalness: 0.05 });
+
+  const G = {
+    // hlavné krídlo (severné, dlhé)
+    main:   new THREE.BoxGeometry(C.w, C.h + 1.5, 10),
+    // bočné krídla
+    sideL:  new THREE.BoxGeometry(9, C.h + 1.5, C.d - 10),
+    sideR:  new THREE.BoxGeometry(9, C.h + 1.5, C.d - 10),
+    // strechy (nízke hranoly)
+    roofM:  new THREE.BoxGeometry(C.w + 0.8, 1.2, 10.8),
+    roofS:  new THREE.BoxGeometry(9.8, 1.2, C.d - 9.2),
+    ridgeM: new THREE.BoxGeometry(C.w + 0.8, 1.4, 2.6),
+    ridgeS: new THREE.BoxGeometry(2.6, 1.4, C.d - 9.2),
+    // nárožná vežica
+    tower:  new THREE.CylinderGeometry(2.2, 2.6, C.h + 6.0, 10),
+    towerRoof: new THREE.ConeGeometry(3.1, 4.2, 10),
+    towerCap: new THREE.SphereGeometry(0.35, 8, 6),
+    // dvorová stena / brána
+    gateWall: new THREE.BoxGeometry(16, 7.0, 1.2),
+    gate:   new THREE.BoxGeometry(3.2, 4.2, 0.4),
+    // okná (tmavé dosky)
+    win:    new THREE.BoxGeometry(1.1, 1.8, 0.18),
+    winA:   new THREE.BoxGeometry(0.18, 1.8, 1.1),
+    // sokel (vyšší, aby skryl svah)
+    plinth: new THREE.BoxGeometry(C.w + 0.4, 1.6, 10.4),
+    plinthS:new THREE.BoxGeometry(9.4, 1.6, C.d - 9.6),
+  };
+  for(const g in G) S.DYN_GEO.push(G[g]);
+
+  const put = (geo, mat, lx, ly, lz, cast, rotY, rx, rz) => {
+    const m = new THREE.Mesh(geo, mat);
+    const wx = C.x + (lx * ca - lz * sa);
+    const wz = C.z + (lx * sa + lz * ca);
+    m.position.set(wx, y0 + ly, wz);
+    m.rotation.y = C.a + (rotY || 0);
+    if(rx) m.rotation.x = rx;
+    if(rz) m.rotation.z = rz;
+    S.scene.add(m);
+    staticDone(m, cast !== false, true);
+    return m;
+  };
+
+  // Hlavné krídlo (zadná strana nádvoria)
+  put(G.main, S.MAT.castleWall, 0, (C.h + 1.5)/2 - 0.75, - (C.d/2 - 5), true);
+  put(G.plinth, S.MAT.castleTrim, 0, 0.0, -(C.d/2 - 5), true);
+  // Bočné krídla
+  const sideZ = 5 - (C.d - 10)/2; // posun dopredu od hlavného krídla
+  put(G.sideL, S.MAT.castleWall, -(C.w/2 - 4.5), (C.h + 1.5)/2 - 0.75, sideZ, true);
+  put(G.sideR, S.MAT.castleWall,  (C.w/2 - 4.5), (C.h + 1.5)/2 - 0.75, sideZ, true);
+  put(G.plinthS, S.MAT.castleTrim, -(C.w/2 - 4.5), 0.0, sideZ, true);
+  put(G.plinthS, S.MAT.castleTrim,  (C.w/2 - 4.5), 0.0, sideZ, true);
+
+  // Strechy
+  put(G.roofM, S.MAT.castleRoof, 0, C.h + 0.6, -(C.d/2 - 5), true);
+  put(G.ridgeM, S.MAT.castleRoof, 0, C.h + 1.8, -(C.d/2 - 5), true);
+  put(G.roofS, S.MAT.castleRoof, -(C.w/2 - 4.5), C.h + 0.6, sideZ, true);
+  put(G.roofS, S.MAT.castleRoof,  (C.w/2 - 4.5), C.h + 0.6, sideZ, true);
+  put(G.ridgeS, S.MAT.castleRoof, -(C.w/2 - 4.5), C.h + 1.8, sideZ, true);
+  put(G.ridgeS, S.MAT.castleRoof,  (C.w/2 - 4.5), C.h + 1.8, sideZ, true);
+
+  // Nárožná vežica (JV roh hlavného krídla, viditeľná z parku)
+  const tx = (C.w/2 - 2.0), tz = -(C.d/2 - 5) + 4.5;
+  put(G.tower, S.MAT.castleWall, tx, (C.h + 6.0)/2 - 0.75, tz, true);
+  put(G.towerRoof, S.MAT.castleRoof, tx, C.h + 5.25 + 2.1, tz, true);
+  put(G.towerCap, S.MAT.castleTrim, tx, C.h + 5.25 + 4.4, tz, false);
+
+  // Predná bránová stena (uzatvára nádvorie z južnej strany)
+  put(G.gateWall, S.MAT.castleTrim, 0, 2.75, C.d/2 - 1.0, true);
+  put(G.gate, S.MAT.castleDark, 0, 2.1, C.d/2 - 0.6, false);
+
+  // Okná na hlavnom krídle (predná fasáda do nádvoria)
+  for(let floor=0; floor<3; floor++){
+    const wy = 2.2 + floor*4.0;
+    for(let i=-4;i<=4;i++){
+      if(Math.abs(i)===0 && floor===0) continue; // miesto pri osi
+      put(G.win, S.MAT.castleDark, i*3.2, wy, -(C.d/2 - 5) + 5.05, false);
+      put(G.win, S.MAT.castleDark, i*3.2, wy, -(C.d/2 - 5) - 5.05, false);
+    }
+  }
+  // Okná na bočných krídlach (dvorová strana)
+  for(const sx of [-(C.w/2 - 4.5), (C.w/2 - 4.5)]){
+    const inward = sx < 0 ? 1 : -1;
+    for(let floor=0; floor<3; floor++){
+      const wy = 2.2 + floor*4.0;
+      for(let j=0;j<3;j++){
+        const lz = -2 + j*4.0;
+        put(G.winA, S.MAT.castleDark, sx + inward*4.55, wy, sideZ + lz, false);
+      }
+    }
+  }
+
+  regLabel("HLOHOVSKÝ ZÁMOK", 1.0, C.x, y0 + C.h + 8.5, C.z, true);
+}
+
 // ---------- VEĽKÝ VIANOČNÝ STROM PRI KOSTOLE ----------
 // Stojí na Námestí sv. Michala pred južnou fasádou kostola: 11 m od múru
 // (päta kostola je z -611 do -641), trasa 513 je až 35 m južnejšie, takže
@@ -1041,7 +1155,10 @@ export function buildBuildings(){
     const bname = (b[3] || "").toLowerCase();
     if(zone !== 3 && (bname.indexOf("muzeum") >= 0 || bname.indexOf("múzeum") >= 0 ||
        bname.indexOf("divadlo") >= 0 || bname.indexOf("zamok") >= 0 || bname.indexOf("zám") >= 0 ||
-       bname.indexOf("castle") >= 0)){ zone = 3; } // historické dominanty (zámok, divadlo, múzeum)
+       bname.indexOf("castle") >= 0 || bname.indexOf("kaplnka") >= 0 || bname.indexOf("kostol") >= 0 ||
+       bname.indexOf("kláštor") >= 0 || bname.indexOf("klastor") >= 0)){
+      zone = 3; // historické dominanty (zámok, divadlo, múzeum, kostoly, kaplnky)
+    }
     let hh = b[2];
     // b[2] je výška v metroch z gen_osm_extra (height= > levels*3.2 > tabuľka);
     // chýbať nemôže, ale poistka je tu. NIKDY nezmenšujeme výšku z dát — len
@@ -1050,6 +1167,11 @@ export function buildBuildings(){
     if(zone === 1 && hh < 11) hh = Math.max(11, Math.ceil(hh/3)*3); // podlažia po 3 m
     else if(zone === 0 && hh < 5.5) hh = 5.5;
     else if(zone === 2 && hh < 5) hh = 5;
+    // sanity cap: chybná OSM výška (napr. jasle 32 m na malej stope) nesmie vytvoriť mrakodrap
+    const bArea = w*d;
+    if(zone === 1 && hh > 30 && bArea < 900) hh = 18;
+    if(zone === 0 && hh > 18) hh = 12;
+    if((zone === 3 || zone === 4) && hh > 35 && bArea < 1200) hh = 18;
     kept.push({ x:ccx, z:ccz, w:w, d:d, a:ang, h:hh, fp:b, zone:zone });
     if(b[3]) named.push([hh, ccx, ccz, b[3]]);
   }
@@ -1068,6 +1190,19 @@ export function buildBuildings(){
   // domček pri päte komínov (ako na fotke)
   kept.push({ x:-1695.1, z:-341.6, w:12, d:8, a:0.3, h:5, zone:0,
     fp:[-1695.1,-341.6,5,"","hall",-1701.1,-345.6,-1689.1,-345.6,-1689.1,-337.6,-1701.1,-337.6] });
+
+  // Hlohovský zámok (syntetický landmark, chýba v OSM) — kolízia + päta pre terén
+  {
+    const C = CASTLE;
+    const ca = Math.cos(C.a), sa = Math.sin(C.a);
+    const hw = C.w/2 + 1, hd = C.d/2 + 1;
+    const pts = [];
+    const corners = [[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd]];
+    for(const [lx,lz] of corners){ pts.push(C.x + lx*ca - lz*sa, C.z + lx*sa + lz*ca); }
+    const cy = getTerrainHeight(C.x, C.z) - 0.4;
+    kept.push({ x:C.x, z:C.z, w:C.w+2, d:C.d+2, a:C.a, h:C.h, zone:3, baseY:cy, skipMesh:true,
+      fp:[C.x,C.z,C.h,"Hlohovský zámok","castle", ...pts] });
+  }
   
   // chunkované mergnuté extrusie (presný footprint, 250 m bunky)
   for(let i=0;i<kept.length;i++){
@@ -1211,8 +1346,29 @@ export function buildBuildings(){
     churchBuilt = true;
     break;
   }
+  // Malé kríže na ostatných kostoloch/kaplnkách (okrem sv. Michala, ktorý má vežu)
+  for(let i=0;i<kept.length;i++){
+    const k = kept[i];
+    if(!k.fp || !k.fp[3]) continue;
+    const nm = String(k.fp[3]).toLowerCase();
+    if(nm.indexOf('kostol') < 0 && nm.indexOf('kaplnka') < 0) continue;
+    if(k.fp[3] === 'Kostol sv. Michala') continue;
+    const yb = (k.baseY != null ? k.baseY : getTerrainHeight(k.x, k.z)) + (k.h || 8);
+    const mat = S.MAT.churchRoof || S.MAT.trim || S.MAT.dark;
+    const gv = new THREE.BoxGeometry(0.22, 1.8, 0.22);
+    const gh = new THREE.BoxGeometry(1.0, 0.22, 0.22);
+    const mv = new THREE.Mesh(gv, mat);
+    mv.position.set(k.x, yb + 0.9, k.z);
+    S.scene.add(mv); staticDone(mv, false, false);
+    const mh = new THREE.Mesh(gh, mat);
+    mh.position.set(k.x, yb + 1.35, k.z);
+    S.scene.add(mh); staticDone(mh, false, false);
+    S.DYN_GEO.push(gv, gh);
+  }
   // Strom patrí k hlohovskému kostolu; v Drahovciach kostol v mape nie je.
   if(churchBuilt) buildChristmasTree();
+  // Hlohovský zámok (dominanta mesta)
+  buildCastle();
   if(!S.MAT.towerSide){
     S.MAT.towerSide = S.MAT.concrete; // čisté PBR: betón, žiadna foto-textúra vodnej veže
   }
