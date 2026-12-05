@@ -83,6 +83,15 @@ for (let s5 = 0; s5 < 5; s5++) {
   rimParts.push(sp);
 }
 rimParts.push(new THREE.CylinderGeometry(0.055, 0.055, 0.27, 10));
+// Brzdový kotúč (viditeľný cez lúče) + vonkajší okraj ráfika
+rimParts.push(new THREE.CylinderGeometry(0.17, 0.17, 0.04, 20));
+const rimLip = new THREE.TorusGeometry(0.19, 0.012, 8, 24);
+rimLip.rotateX(Math.PI / 2);
+rimLip.translate(0, 0.11, 0);
+rimParts.push(rimLip);
+const rimLip2 = rimLip.clone();
+rimLip2.translate(0, -0.22, 0);
+rimParts.push(rimLip2);
 const rimGeo = mergeGeometries(rimParts);
 for (const gp of rimParts) gp.dispose();
 const exhaustGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.16, 16);
@@ -274,6 +283,13 @@ function octaviaDetails(parent, bodyMat) {
     box(parent, mirrorHeadGeo, dark, sx * 0.93, 1.14, 0.42);
     box(parent, handleGeo, dark, sx * 0.91, 0.72, 0.45);
     box(parent, handleGeo, dark, sx * 0.91, 0.72, -0.55);
+    // Bočné smerovky a prahové lišty (realistickejší profil)
+    box(parent, turnGeo, turnMat, sx * 0.91, 0.84, 0.92);
+    box(parent, sideSillGeo, bumper, sx * 0.88, 0.45, 0);
+  }
+  // Strešné pozdĺžne lišty (typické pre Octaviu combi/liftback)
+  for (const sx of [-0.52, 0.52]) {
+    box(parent, grilleBarGeo, dark, sx, 1.58, -0.18);
   }
   // Sklá sa zdvíhajú k streche (nie od nej): horná hrana je pod strechou,
   // spodná v kryte. Pôvodne bol sklon prevrátený a zadné sklo plávalo vo vzduchu.

@@ -1277,7 +1277,8 @@ export function buildShared(){
   // drsnosť rakochná.
   S.MAT.curb = new THREE.MeshStandardMaterial({ map: S.TEX.concrete,
     normalMap: S.TEX.concreteN, normalScale: new THREE.Vector2(0.5, 0.5),
-    roughnessMap: S.TEX.concreteR, color: 0xe6e4de, roughness: 1.0, metalness: 0.0 });
+    roughnessMap: S.TEX.concreteR, color: 0xe6e4de, roughness: 1.0, metalness: 0.0,
+    side: THREE.DoubleSide });
   // TRIMY budov: rímsy/partáče/štíty/komíny/ventily — svetlá omietka s UV v
   // metriach×0.125 (dlažba 4 m), tint = farba stien danej budovy.
   S.MAT.trim = new THREE.MeshStandardMaterial({ map: S.TEX.trim, vertexColors: true, roughness: 0.87, metalness: 0.0 });

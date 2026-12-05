@@ -914,6 +914,8 @@ export function buildRoadDetails(){
           const yD1 = getTerrainHeight(t1x, t1z) + 0.15;
           const yU0 = getTerrainHeight(u0x, u0z) + 0.28;
           const yU1 = getTerrainHeight(u1x, u1z) + 0.28;
+          const yIS0 = getTerrainHeight(u0x, u0z) + 0.16;
+          const yIS1 = getTerrainHeight(u1x, u1z) + 0.16;
           const kq = kbQ*4;
           // 1) horná doska kernáča: P0..P3 = (t0, t1, u1, u0), UV u 0..0.8
           kbPos.push(t0x, yT0, t0z, t1x, yT1, t1z, u1x, yU1, u1z, u0x, yU0, u0z);
@@ -923,7 +925,11 @@ export function buildRoadDetails(){
           kbPos.push(t0x, yT0, t0z, t1x, yT1, t1z, t0x, yD0, t0z, t1x, yD1, t1z);
           kbUV.push(0, vv0, 0.15, vv1, 0.15, vv1, 0, vv0);
           kbIdx.push(kq+4, kq+5, kq+7, kq+5, kq+6, kq+7);
-          kbQ += 2;
+          // 3) vnútorná stena k chodníku (uzatvára obrubník)
+          kbPos.push(u0x, yU0, u0z, u1x, yU1, u1z, u0x, yIS0, u0z, u1x, yIS1, u1z);
+          kbUV.push(0.8, vv0, 0.8, vv1, 0.95, vv0, 0.95, vv1);
+          kbIdx.push(kq+8, kq+9, kq+10, kq+9, kq+11, kq+10);
+          kbQ += 3;
         }
       }
     }
@@ -966,7 +972,36 @@ export function buildRoadDetails(){
       }
     }
   }
-  // 4) MERGE + mesh: chodník ako dlažba (MAT.sidewalk), čiarky ako biely náter
+  // 4) OKRAJOVÉ ČIARY — súvislá tenká biela čiara pri okraji vozovky (obidve strany).
+  // Jemný detail, ktorý opticky "ukončí" asfalt a sedí na európskych mestských uliciach.
+  for(let li=0;li<S.osm.roads.length && li<S.townRoads.length;li++){
+    const R = S.townRoads[li];
+    if(R.hw < 3.0) continue;
+    for(let side=-1;side<=1;side+=2){
+      for(let i=1;i<R.n;i++){
+        const ax = R.pts[i*2-2], az = R.pts[i*2-1], bx = R.pts[i*2], bz = R.pts[i*2+1];
+        const ex = bx-ax, ez = bz-az;
+        const L = Math.hypot(ex, ez);
+        if(L < 0.8) continue;
+        const exu = ex/L, ezu = ez/L;
+        const pnx = -ezu, pnz = exu;
+        const off = side * (R.hw - 0.22);
+        const m1x = ax + pnx*off, m1z = az + pnz*off;
+        const m2x = bx + pnx*off, m2z = bz + pnz*off;
+        const mx = (m1x+m2x)/2, mz = (m1z+m2z)/2;
+        if(dGridNear(mx, mz, 0.35, li)) continue;
+        if(detailRoundSkip(mx, mz)) continue;
+        const y = getTerrainHeight(mx, mz) + 0.155;
+        const H = 0.06;
+        dsPos.push(m1x+pnx*H, y, m1z+pnz*H,  m1x-pnx*H, y, m1z-pnz*H,
+                   m2x+pnx*H, y, m2z+pnz*H,  m2x-pnx*H, y, m2z-pnz*H);
+        const b4 = dsQ*4;
+        dsIdx.push(b4, b4+1, b4+2, b4+1, b4+3, b4+2);
+        dsQ++;
+      }
+    }
+  }
+  // 5) MERGE + mesh: chodník ako dlažba (MAT.sidewalk), čiarky ako biely náter
   if(dsQ){
     const gds = new THREE.BufferGeometry();
     gds.setAttribute("position", new THREE.BufferAttribute(new Float32Array(dsPos), 3));

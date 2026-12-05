@@ -180,14 +180,14 @@ export const ZWALL = [
   // A domy (Street View 4/2025): steny sú STLMENÉ a rozmanité — biela,
   // zarosená ochrová (#B19E82 na Pribinovej 10), broskyňová a sivastá.
   // Pastelové odtieže vyzerali umelo rovnako; tieto sadia na fotky.
-  [0xf0ece2, 0xc9b894, 0xd4b08a, 0xbfb2a2],
+  [0xf0ece2, 0xc9b894, 0xd4b08a, 0xbfb2a2, 0xded6c6, 0xc7cfc0],
   // B paneláky: saturovaná broskyňovo-oranžová (#E4AC8E na Podzámskej 25),
   // svetlejšia broskyňová, krémový spodok a svetlosivá
-  [0xeab194, 0xdfb8a2, 0xeadfc8, 0xd8d3c8],
-  [0xa0a8b0, 0xbcc3cb], // C priemysel: strieborný plech + betónové panely
-  [0xeae4d4, 0xd9cebe], // D historické: biela fasáda + kameň (námestie má bielo-červené)
-  [0xd8dce0, 0xcfd4d8], // C obchody: svetlosivý plech
-  [0xb9bec5]
+  [0xeab194, 0xdfb8a2, 0xeadfc8, 0xd8d3c8, 0xd6c9b8],
+  [0xa0a8b0, 0xbcc3cb, 0x9aa3aa], // C priemysel: strieborný plech + betónové panely
+  [0xeae4d4, 0xd9cebe, 0xd6d0c2, 0xcfc8b8], // D historické: biela/kameň/okrová omietka
+  [0xd8dce0, 0xcfd4d8, 0xded9cf, 0xc8ced4], // C obchody: svetlá fasáda + obchodný parter
+  [0xb9bec5, 0xaeb6bf]
 ];
 // Balkónové dosky panelákov: Street View — pásy a dosky sú SVETLÉ (biely
 // betón) aj na broskyňovo-oranžovej stene, nie prefarbené tintou fasády.
@@ -574,6 +574,16 @@ function pushEntrance(dstTrim, dstGlass, k, baseY, wv) {
     bldBox(dstTrim, px + nx * 0.42, baseY + doorH + 0.28, pz + nz * 0.42,
       doorW + 0.90, 0.10, 0.86, rot, wv[0] * 0.62, wv[1] * 0.62, wv[2] * 0.62);
   }
+  // Malá strieška nad vchodom domov/historických budov (stredoeurópsky detail).
+  if (k.zone === 0 || k.zone === 3) {
+    bldBox(dstTrim, px + nx * 0.52, baseY + doorH + 0.34, pz + nz * 0.52,
+      doorW + 0.70, 0.08, 0.95, rot, wv[0] * 0.56, wv[1] * 0.56, wv[2] * 0.56);
+    // bočné konzolky striešky
+    bldBox(dstTrim, px + ux * (doorW * 0.32) + nx * 0.30, baseY + doorH + 0.18, pz + uz * (doorW * 0.32) + nz * 0.30,
+      0.08, 0.22, 0.45, rot, wv[0] * 0.50, wv[1] * 0.50, wv[2] * 0.50);
+    bldBox(dstTrim, px - ux * (doorW * 0.32) + nx * 0.30, baseY + doorH + 0.18, pz - uz * (doorW * 0.32) + nz * 0.30,
+      0.08, 0.22, 0.45, rot, wv[0] * 0.50, wv[1] * 0.50, wv[2] * 0.50);
+  }
   pushGlassPane(dstGlass, px, baseY + 0.10, pz, ux, uz, nx, nz, doorW - 0.10, doorH - 0.18, 0.135);
 }
 
@@ -627,21 +637,44 @@ function pushWindows(dst, dstGlass, k, baseY, h, wv) {
       for (let ri = 0; ri < rows.length; ri++) {
         const wy = baseY + rows[ri];
         if (wy + WIN_H > baseY + h - 0.4) continue;
+        // shopfront na prízemí obchodov: väčšie sklo/výklad
+        const isShopFront = (k.zone === 4 && ri === 0);
+        const WW = isShopFront ? 1.55 : WIN_W;
+        const WH = isShopFront ? 1.75 : WIN_H;
+        const wy0 = isShopFront ? (baseY + 0.55) : wy;
+        if (wy0 + WH > baseY + h - 0.4) continue;
         // (výrez ponechaný textúre okna - pridávame len rám, aby ostala viditeľná maľba skla)
         // parapet (vyčnieva von, svetlá omietka)
-        pushGlassPane(dstGlass, px, wy, pz, ux, uz, nxo, nzo, WIN_W - 0.08, WIN_H - 0.08, RECESS);
-        bldBox(dst, px + nxo * 0.04, wy - 0.06, pz + nzo * 0.04,
-          WIN_W + 0.18, 0.12, 0.16, rot,
+        pushGlassPane(dstGlass, px, wy0, pz, ux, uz, nxo, nzo, WW - 0.08, WH - 0.08, RECESS);
+        bldBox(dst, px + nxo * 0.05, wy0 - 0.07, pz + nzo * 0.05,
+          WW + 0.22, 0.14, 0.22, rot,
           wv[0] * 0.92, wv[1] * 0.92, wv[2] * 0.92);
-        // nadpražie
-        bldBox(dst, px + nxo * 0.04, wy + WIN_H + 0.02, pz + nzo * 0.04,
-          WIN_W + 0.18, 0.10, 0.16, rot,
+        // nadpražie (kvapnica)
+        bldBox(dst, px + nxo * 0.05, wy0 + WH + 0.03, pz + nzo * 0.05,
+          WW + 0.22, 0.10, 0.20, rot,
           wv[0] * 0.92, wv[1] * 0.92, wv[2] * 0.92);
+        bldBox(dst, px + nxo * 0.09, wy0 + WH - 0.01, pz + nzo * 0.09,
+          WW + 0.26, 0.04, 0.08, rot,
+          wv[0] * 0.80, wv[1] * 0.80, wv[2] * 0.80);
         // bočné jamby
-        bldBox(dst, px + ux * (WIN_W / 2 + 0.02) + nxo * 0.04, wy + WIN_H / 2, pz + uz * (WIN_W / 2 + 0.02) + nzo * 0.04,
-          0.08, WIN_H, 0.12, rot, wv[0] * 0.88, wv[1] * 0.88, wv[2] * 0.88);
-        bldBox(dst, px - ux * (WIN_W / 2 + 0.02) + nxo * 0.04, wy + WIN_H / 2, pz - uz * (WIN_W / 2 + 0.02) + nzo * 0.04,
-          0.08, WIN_H, 0.12, rot, wv[0] * 0.88, wv[1] * 0.88, wv[2] * 0.88);
+        bldBox(dst, px + ux * (WW / 2 + 0.03) + nxo * 0.05, wy0 + WH / 2, pz + uz * (WW / 2 + 0.03) + nzo * 0.05,
+          0.10, WH, 0.14, rot, wv[0] * 0.88, wv[1] * 0.88, wv[2] * 0.88);
+        bldBox(dst, px - ux * (WW / 2 + 0.03) + nxo * 0.05, wy0 + WH / 2, pz - uz * (WW / 2 + 0.03) + nzo * 0.05,
+          0.10, WH, 0.14, rot, wv[0] * 0.88, wv[1] * 0.88, wv[2] * 0.88);
+        // priečky rámu (kríž) — dá oknu skutočnú hĺbku pri blízkom pohľade
+        bldBox(dst, px + nxo * 0.06, wy0 + WH * 0.52, pz + nzo * 0.06,
+          WW - 0.06, 0.045, 0.06, rot, wv[0] * 0.74, wv[1] * 0.74, wv[2] * 0.74);
+        bldBox(dst, px + nxo * 0.06, wy0 + WH * 0.5, pz + nzo * 0.06,
+          0.045, WH - 0.10, 0.06, rot, wv[0] * 0.74, wv[1] * 0.74, wv[2] * 0.74);
+        // okenice na domoch/historických budovách (striedavo, nie každé okno)
+        if ((k.zone === 0 || k.zone === 3) && ((w + ri + p) % 3 === 0)) {
+          const sc = (k.zone === 3) ? [0.28, 0.42, 0.30] : [0.36, 0.46, 0.34];
+          for (const side of [-1, 1]) {
+            bldBox(dst, px + ux * side * (WW * 0.5 + 0.13) + nxo * 0.03, wy0 + WH * 0.5,
+              pz + uz * side * (WW * 0.5 + 0.13) + nzo * 0.03,
+              0.16, WH - 0.05, 0.05, rot, sc[0], sc[1], sc[2]);
+          }
+        }
       }
     }
   }
@@ -694,6 +727,26 @@ function pushGableRoof(dstRoof, dstTrim, k, topY, wv, rv, area2, rng){
     // spodná strana toho istého pásu = podhľad pod okapom (viditeľný od zeme)
     bldQuadV(dstRoof, A, B, C, D, [-sNX, -sNY, -sNZ], rv[0]*0.72, rv[1]*0.72, rv[2]*0.72,
       [-lenH*K, 0], [lenH*K, 0], [lenH*K, CS*K], [-lenH*K, CS*K]);
+    // okapová doska/fascia na spodnom okraji (stredoeurópsky detail)
+    const F0 = ww(-lenH, s*(E+0.02), topY - 0.02);
+    const F1 = ww(lenH, s*(E+0.02), topY - 0.02);
+    const F2 = ww(lenH, s*E, topY + 0.10);
+    const F3 = ww(-lenH, s*E, topY + 0.10);
+    bldQuadV(dstTrim, F0, F1, F2, F3, [s*vx, 0.2, s*vz], rv[0]*0.55, rv[1]*0.55, rv[2]*0.55,
+      [-lenH*K, 0], [lenH*K, 0], [lenH*K, 0.12*K], [-lenH*K, 0.12*K]);
+  }
+  // hrebeňová lišta (viditeľný vrchol strechy)
+  {
+    const r0 = ww(-lenH - 0.08, 0, topY + rise + 0.06);
+    const r1 = ww(lenH + 0.08, 0, topY + rise + 0.06);
+    const r2 = ww(lenH + 0.08, 0.12, topY + rise - 0.02);
+    const r3 = ww(-lenH - 0.08, 0.12, topY + rise - 0.02);
+    const l0 = ww(-lenH - 0.08, -0.12, topY + rise - 0.02);
+    const l1 = ww(lenH + 0.08, -0.12, topY + rise - 0.02);
+    bldQuadV(dstRoof, r3, r2, r1, r0, [vx*0.3, 0.95, vz*0.3], rv[0]*0.88, rv[1]*0.88, rv[2]*0.88,
+      [-lenH*K, 0], [lenH*K, 0], [lenH*K, 0.12*K], [-lenH*K, 0.12*K]);
+    bldQuadV(dstRoof, l0, l1, r1, r0, [-vx*0.3, 0.95, -vz*0.3], rv[0]*0.88, rv[1]*0.88, rv[2]*0.88,
+      [-lenH*K, 0], [lenH*K, 0], [lenH*K, 0.12*K], [-lenH*K, 0.12*K]);
   }
   // ŠTÍTY: čelné trojsteny z trim omietky (o 6 cm dovnútra od konca OBB)
   for(let e=-1;e<=1;e+=2){
@@ -702,6 +755,11 @@ function pushGableRoof(dstRoof, dstTrim, k, topY, wv, rv, area2, rng){
           apex = ww(inu, 0, topY+rise);
     bldTri(dstTrim, A, B, apex, [e*ux, 0, e*uz], wv[0], wv[1], wv[2],
       [-spanH*K, (topY-0.04)*K], [spanH*K, (topY-0.04)*K], [0, (topY+rise)*K], k.baseY);
+    // lem štítu (tenká lišta pozdĺž sklonu)
+    const ap2 = ww(inu, 0, topY+rise+0.03);
+    const bL = ww(inu, -E, topY-0.02), bR = ww(inu, E, topY-0.02);
+    bldBox(dstTrim, (bL[0]+ap2[0])/2, (bL[1]+ap2[1])/2 - 0.05, (bL[2]+ap2[2])/2, 0.08, 0.10, Math.hypot(E, rise+0.05), -k.a + (longX?Math.PI/2:0),
+      wv[0]*0.82, wv[1]*0.82, wv[2]*0.82);
   }
   // KOMÍNY pri hrebeni: 1 alebo 2 podľa plochy, deterministicky hashované
   const nCh = area2 > 220 ? 2 : 1;
@@ -741,8 +799,12 @@ export const LANDMARKS = [
   { file:null, x:129, z:119, r:45 },
   { file:null, x:-508, z:-426, r:35, multi:true },
   { file:null, x:-1729, z:168, r:25, forceZone:3 },
-  { file:null, x:-1218, z:-624, r:80, zones:[0,3] }
+  { file:null, x:-1218, z:-624, r:80, zones:[0,3] },
+  { file:null, x:-2020, z:-300, r:70, forceZone:3 } // Hlohovský zámok (dominanta nad Zámockou záhradou)
 ];
+// Hlohovský zámok: nepravidelný pôdorys zjednodušený na čestný 3-krídlový kaštieľ
+// s nádvorím. Umiestnený na terase nad Zámockou záhradou (nie na ceste/vode).
+export const CASTLE = { x:-2020, z:-300, a:-0.42, w:34, d:26, h:13.5 };
 export const TOWERS = [[287,82],[313,-965],[260,-1183]];
 // Komíny na Manckovičovej (man_made=chimney z OSM): [x, z, výška, typ] — tehla vyšší, betón nižší
 export const CHIMNEYS = [[-1702.3,-325.6,48,"concrete"],[-1687.9,-357.5,60,"brick"]];
@@ -1116,6 +1178,19 @@ export function buildBuildings(){
       if(k.zone === 2){
         pushDockDoors(ch.wTrim, k, k.baseY);
         pushHVAC(ch.wTrim, k.x, k.z, pts, topY, wPad, dPad, area2, rng);
+      }
+      // Horizontálne deliace rímsy medzi podlažiami (paneláky/historické domy).
+      if((k.zone === 1 || k.zone === 3) && k.h > 7){
+        const fh = k.zone === 1 ? 3.05 : 3.4;
+        for(let fy = fh; fy < k.h - 1.2; fy += fh){
+          pushCorniceRing(ch.wTrim, pts, k.baseY + fy - 0.08, k.baseY + fy + 0.06, 0.06,
+            wv[0]*0.84, wv[1]*0.84, wv[2]*0.84);
+        }
+      }
+      // Obchodný prístrešok / markíza na parteri (zóna 4).
+      if(k.zone === 4 && k.h > 4.5){
+        pushCorniceRing(ch.wTrim, pts, k.baseY + 3.05, k.baseY + 3.18, 0.55,
+          wv[0]*0.58, wv[1]*0.58, wv[2]*0.60);
       }
       // OKNÁ ako 3D geometria (výrez + rám + parapet + nadpražie + jamby).
       // Len pre obytné/historické/obchodné budovy (nie priemyselné haly).

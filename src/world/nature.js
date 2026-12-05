@@ -158,8 +158,12 @@ export function ensureVegShapes(){
   if(S.GEO.trunkV) return;   // idempotentné: geometrie sa vytvoria len raz
   const crownDetail = S.LOW_END ? 1 : 2;
   const canopyDetail = S.LOW_END ? 0 : 1;
-  S.GEO.trunkV = new THREE.CylinderGeometry(0.22, 0.34, 2.6, 16);
-  S.GEO.trunkV.translate(0, 1.3, 0);
+  const trunkMain = new THREE.CylinderGeometry(0.18, 0.30, 2.7, 12);
+  trunkMain.translate(0, 1.45, 0);
+  const trunkRoot = new THREE.CylinderGeometry(0.30, 0.52, 0.55, 12);
+  trunkRoot.translate(0, 0.22, 0);
+  S.GEO.trunkV = mergeGeometries([trunkMain, trunkRoot]);
+  trunkMain.dispose(); trunkRoot.dispose();
   // GTA IV Aesthetic: Multi-layer deciduous canopy (outer shell + inner core layers)
   const deciduousLobes = [
     // Outer dome envelope
@@ -168,12 +172,15 @@ export function ensureVegShapes(){
     [0.95, 0.85, 3.45, -0.15], // Right outer lobe
     [0.90, 0.0, 3.40, 0.85],   // Front outer lobe
     [0.90, 0.0, 3.45, -0.85],  // Back outer lobe
+    [0.78, 0.55, 3.75, 0.55],  // Upper diagonal filler
+    [0.78, -0.55, 3.70, -0.50],// Upper diagonal filler
     // Inner core volume (dense interior for shadow depth & fullness)
     [0.80, 0.0, 2.95, 0.0],    // Central core lower
     [0.65, -0.45, 3.05, 0.25], // Inner left
-    [0.65, 0.45, 3.00, -0.25]  // Inner right
+    [0.65, 0.45, 3.00, -0.25], // Inner right
+    [0.55, 0.0, 2.65, 0.0]     // Lower core to avoid hollow bottom
   ];
-  S.GEO.crownV = clusteredCrown(deciduousLobes, canopyDetail, 0.32);
+  S.GEO.crownV = clusteredCrown(deciduousLobes, canopyDetail, 0.34);
   // Ihličnan = 4 nad sebou posunuté kužeľové patra s jemným zvlnením obvodu.
   const tiers = [[1.8, 1.9, 1.4], [1.4, 1.7, 2.8], [1.0, 1.5, 4.0], [0.6, 1.2, 5.1]];
   const coneParts = [];
