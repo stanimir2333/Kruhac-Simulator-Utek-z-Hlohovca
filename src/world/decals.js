@@ -105,22 +105,96 @@ export function buildTireMarks(){
 }
 
 // ---------- CROSSWALKS ----------
-// Zebry len na križeniach trasy s mestskými cestami — okolo kruháčov by
-// vznikol súvislý veniec zebier, čo v Hlohovci nikde nie je. Jeden
-// InstancedMesh pre celý svet = 1 draw call.
+// Zebry na križeniach trasy s mestskými cestami + na križovatkách mestských
+// ulíc a pri vjazdoch do kruháčov (nie súvislý veniec okolo celého kruhu).
+// Jeden InstancedMesh pre celý svet = 1 draw call.
+function segD2(px, pz, ax, az, bx, bz){
+  const ex = bx-ax, ez = bz-az, L2 = ex*ex + ez*ez;
+  let t = L2 > 0 ? ((px-ax)*ex + (pz-az)*ez)/L2 : 0;
+  if(t < 0) t = 0; else if(t > 1) t = 1;
+  const qx = px-(ax+ex*t), qz = pz-(az+ez*t);
+  return qx*qx + qz*qz;
+}
 export function buildCrosswalks(){
   const map = wayGrid();
   const spots = [];
-  const push = (x, z, h) => {
+  const push = (x, z, h, w) => {
     for(const p of spots) if((p.x-x)*(p.x-x) + (p.z-z)*(p.z-z) < 64) return; // min. 8 m od seba
-    spots.push({ x, z, h });
+    spots.push({ x, z, h, w: w || 1 });
   };
   for(let i=4;i<=S.ROUTE_N;i+=4){
     const x = S.routeX[i], z = S.routeZ[i];
     if(!wayNear(map, x, z, 100)) continue;
     const dx = i >= 8 ? S.routeX[i]-S.routeX[i-8] : 1;
     const dz = i >= 8 ? S.routeZ[i]-S.routeZ[i-8] : 1;
-    push(x, z, hDir(dx, dz));
+    push(x, z, hDir(dx, dz), 1);
+  }
+  // ---- križovatky mestských ulíc + vjazdy do kruháčov ----
+  // Vlastná mriežka segmentov (16 m bunky) všetkých mestských ciest a okruhov
+  // kruháčov; bod patriaci DVOM rôznym cestám je križovatka. Priechod sa kladie
+  // 7 m pred ňu (na vozovku, nie do stredu), max. jeden na 24 m jednej cesty.
+  const JG = new Map(), JCS = 16;
+  const jkey = (cx, cz) => (cx+500)*1000 + (cz+500);
+  const jAdd = (ax, az, bx, bz, li, hw) => {
+    const x0 = Math.min(ax,bx)-8, x1 = Math.max(ax,bx)+8;
+    const z0 = Math.min(az,bz)-8, z1 = Math.max(az,bz)+8;
+    for(let cx=Math.floor((x0-S.GB.x0)/JCS); cx<=Math.floor((x1-S.GB.x0)/JCS); cx++)
+      for(let cz=Math.floor((z0-S.GB.z0)/JCS); cz<=Math.floor((z1-S.GB.z0)/JCS); cz++){
+        const k = jkey(cx,cz);
+        let a = JG.get(k);
+        if(!a){ a = []; JG.set(k, a); }
+        a.push(ax, az, bx, bz, li, hw);
+      }
+  };
+  for(let li=0; li<S.townRoads.length; li++){
+    const R = S.townRoads[li];
+    for(let i=1;i<R.n;i++) jAdd(R.pts[i*2-2], R.pts[i*2-1], R.pts[i*2], R.pts[i*2+1], li, R.hw);
+  }
+  const rbs = S.osm.rounds || [];
+  for(let r=0;r<rbs.length;r++){
+    for(let a=0;a<24;a++){
+      const t0 = a/24*6.2832, t1 = (a+1)/24*6.2832;
+      jAdd(rbs[r][0]+Math.cos(t0)*rbs[r][2], rbs[r][1]+Math.sin(t0)*rbs[r][2],
+           rbs[r][0]+Math.cos(t1)*rbs[r][2], rbs[r][1]+Math.sin(t1)*rbs[r][2], -2, 3);
+    }
+  }
+  const jNear = (x, z, pad, liEx) => {
+    const cx = Math.floor((x-S.GB.x0)/JCS), cz = Math.floor((z-S.GB.z0)/JCS);
+    for(let ax=-1;ax<=1;ax++) for(let az=-1;az<=1;az++){
+      const a = JG.get(jkey(cx+ax, cz+az));
+      if(!a) continue;
+      for(let s=0;s<a.length;s+=6){
+        if(a[s+4] === liEx) continue;
+        const rr = a[s+5] + pad;
+        if(segD2(x, z, a[s], a[s+1], a[s+2], a[s+3]) < rr*rr) return true;
+      }
+    }
+    return false;
+  };
+  const MAXCW = 420;
+  for(let li=0; li<S.townRoads.length && spots.length < MAXCW; li++){
+    const R = S.townRoads[li];
+    if(R.hw < 2.6 || R.n < 2) continue;
+    let lx = 1e9, lz = 1e9;
+    for(let i=1;i<R.n && spots.length < MAXCW;i++){
+      const ax = R.pts[i*2-2], az = R.pts[i*2-1], bx = R.pts[i*2], bz = R.pts[i*2+1];
+      const ex = bx-ax, ez = bz-az, L = Math.hypot(ex, ez);
+      if(L < 1) continue;
+      const ux = ex/L, uz = ez/L;
+      let s = 0;
+      while(s < L && spots.length < MAXCW){
+        const x = ax+ux*s, z = az+uz*s;
+        if(s > 7 && jNear(x, z, 1.5, li)){
+          const px = x-ux*7, pz = z-uz*7;
+          const ddx = px-lx, ddz = pz-lz;
+          if(ddx*ddx + ddz*ddz > 24*24){
+            push(px, pz, Math.atan2(ux, uz), Math.min(1, (R.hw*2 + 0.8)/7.2));
+            lx = px; lz = pz;
+          }
+          s += 12;   // skoč cez križovatku
+        } else s += 3;
+      }
+    }
   }
   if(!spots.length) return 0;
   // PlaneGeometry(7.2 x 4): 7,2 m po šírke vozovky (pásy sa v UV opakujú po
@@ -136,7 +210,8 @@ export function buildCrosswalks(){
     const b = spots[i];
     E.set(0, b.h, 0); Q.setFromEuler(E);
     P.set(b.x, getTerrainHeight(b.x, b.z) + 0.17, b.z);
-    Sc.set(1, 1, 1);
+    // užšie ulice: priechod sa zmrští po šírke vozovky (pásy ostanú pásmi)
+    Sc.set(b.w, 1, 1);
     M.compose(P, Q, Sc);
     m.setMatrixAt(i, M);
   }

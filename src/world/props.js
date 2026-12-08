@@ -34,7 +34,6 @@ const C_WOOD_P = 0x6b533a;    // drevo stĺpov
 const C_CONCRETE = 0xa8a49b;  // betón
 const C_WHITE = 0xdcd7c6;     // vyblednutá biela (značky, značniky)
 const C_RED = 0xa32620;       // červená (značniky, hydranty)
-const C_BLUE = 0x4a6f96;      // vyblednutá modrá (štítky značiek)
 const C_GREEN = 0x3f6b30;     // živý plot
 const C_FLOWER = 0xc46a8a;    // kvety
 const C_LEAF2 = 0x4a7a34;     // listie v kvetináči
@@ -104,6 +103,13 @@ function emit(dst, prim, x, y, z, sx, sy, sz, rx, ry, rz, col, uvs){
   }
   for(let k=0;k<prim.i.length;k++) dst.i.push(base + prim.i[k]);
   dst.v += prim.v;
+}
+
+// Kontaktný tieň pod propom: tenký tmavý kotúč v matnom koši. Drží nohy
+// stĺpov, košov a lavičiek na zemi (bez neho vyzerá prop ako vznášajúci sa
+// primitív). Koše sú mergnuté do chunku, takže nestojí ani jeden draw call.
+function contact(dst, x, y, z, rx, rz, col){
+  emit(dst, P_CYL8, x, y + 0.008, z, rx*2, 0.014, rz*2, 0, 0, 0, col || 0x1e1b16, 1);
 }
 
 // Jednotlivé zápisy (svetové súradnice, rotácia okolo Y v radiánoch).
@@ -237,6 +243,7 @@ function addLamp(x, z, rot){
   box(M, b[0], p.y + 5.86, b[1], 0.30, 0.05, 0.78, rot, C_METAL_D);
   box(G, b[0], p.y + 5.81, b[1], 0.26, 0.05, 0.72, rot, C_LAMP);
   addLampPool(b[0], b[1], getTerrainHeight(b[0], b[1]) + 0.22);
+  contact(p.ch.b.matte, x, p.y, z, 0.36, 0.36);
 }
 
 // Lavička: drevené sedlo + operadlo, kovové nohy a podpera.
@@ -255,6 +262,7 @@ function addBench(x, z, rot){
   box(M, l2[0], p.y + 0.22, l2[1], 0.07, 0.44, 0.07, rot, C_METAL_D);
   box(M, l3[0], p.y + 0.22, l3[1], 0.07, 0.44, 0.07, rot, C_METAL_D);
   box(M, l4[0], p.y + 0.22, l4[1], 0.07, 0.44, 0.07, rot, C_METAL_D);
+  contact(p.ch.b.matte, x, p.y, z, 0.95, 0.32);
 }
 
 // Kôš na odpadky: teleso + viko + podstavec.
@@ -264,6 +272,7 @@ function addBin(x, z, rot){
   cyl(M, x, p.y + 0.44, z, 0.28, 0.80, C_METAL_L, 8);
   cyl(M, x, p.y + 0.86, z, 0.31, 0.06, C_METAL_D, 8);
   cyl(M, x, p.y + 0.05, z, 0.22, 0.10, C_METAL_D, 8);
+  contact(p.ch.b.matte, x, p.y, z, 0.34, 0.34);
 }
 
 // Zábradlový stĺp: rúra + kužeľová viečko + biely pás.
@@ -273,6 +282,7 @@ function addBollard(x, z){
   cyl(M, x, p.y + 0.44, z, 0.085, 0.88, C_METAL_D, 6);
   cone(M, x, p.y + 0.92, z, 0.09, 0.10, C_METAL_D);
   cyl(T, x, p.y + 0.70, z, 0.088, 0.08, C_WHITE, 6);
+  contact(p.ch.b.matte, x, p.y, z, 0.15, 0.15);
 }
 
 // Hydrant: teleso, kužeľová strecha a dva bočné vývody.
@@ -285,6 +295,7 @@ function addHydrant(x, z, rot){
   const o1 = lx2(x, z, 0.14, 0, rot), o2 = lx2(x, z, -0.14, 0, rot);
   box(M, o1[0], p.y + 0.44, o1[1], 0.18, 0.11, 0.11, rot, C_RED);
   box(M, o2[0], p.y + 0.44, o2[1], 0.18, 0.11, 0.11, rot, C_RED);
+  contact(p.ch.b.matte, x, p.y, z, 0.20, 0.20);
 }
 
 // Poštová schránka: stĺp + box.
@@ -293,15 +304,19 @@ function addMailbox(x, z, rot){
   const M = p.ch.b.metal;
   cyl(M, x, p.y + 0.58, z, 0.05, 1.16, C_METAL_D, 6);
   box(M, x, p.y + 1.32, z, 0.30, 0.36, 0.22, rot, C_RED);
+  contact(p.ch.b.matte, x, p.y, z, 0.16, 0.16);
 }
 
-// Značka: stĺp + biela tabuľa s modrým pásom.
-function addSign(x, z, rot){
+// Značka: stĺp + tabuľa z atlasu (S.MAT.signFace). Tabule všetkých značiek
+// sveta sa na konci zložia do JEDNÉHO meshu, takže atlas nestojí draw call
+// navyše oproti starej bielej doske.
+const signFaces = [];
+function addSign(x, z, rot, type){
   const p = placeProp(x, z, rot);
-  const M = p.ch.b.metal, T = p.ch.b.matte;
+  const M = p.ch.b.metal;
   cyl(M, x, p.y + 1.15, z, 0.045, 2.30, C_METAL_D, 6);
-  box(T, x, p.y + 1.98, z, 0.62, 0.46, 0.03, rot, C_WHITE);
-  box(T, x, p.y + 2.13, z, 0.62, 0.13, 0.04, rot, C_BLUE);
+  signFaces.push({ x:x, y:p.y + 2.10, z:z, rot:rot, type:(type|0) & 15 });
+  contact(p.ch.b.matte, x, p.y, z, 0.16, 0.16);
 }
 
 // Zastávka: štyri stĺpy, strecha, sklenená zadná stena, lavička.
@@ -320,6 +335,7 @@ function addTrafficSignal(x, z, rot){
   sph(G, lens[0], p.y + 3.58, lens[1], 0.105, C_RED);
   sph(G, lens[0], p.y + 3.27, lens[1], 0.105, C_AMBER);
   sph(G, lens[0], p.y + 2.96, lens[1], 0.105, C_GREEN_L);
+  contact(p.ch.b.matte, x, p.y, z, 0.30, 0.30);
 }
 
 function addShelter(x, z, rot){
@@ -337,6 +353,7 @@ function addShelter(x, z, rot){
   box(W, sb[0], p.y + 0.47, sb[1], 2.60, 0.07, 0.36, rot, C_WOOD, 1.6);
   const sp = lx2(x, z, 2.05, 0, rot);
   box(M, sp[0], p.y + 1.70, sp[1], 0.10, 1.20, 0.60, rot, C_METAL_D);
+  contact(p.ch.b.matte, x, p.y, z, 2.10, 0.95);
 }
 
 // Živý plot: hrča + zvlnený vrchol z gúľ.
@@ -348,6 +365,7 @@ function addHedge(x, z, rot){
   sph(L, q1[0], p.y + 1.00, q1[1], 0.40, C_GREEN);
   sph(L, q2[0], p.y + 1.02, q2[1], 0.42, C_GREEN);
   sph(L, x, p.y + 1.05, z, 0.36, C_GREEN);
+  contact(p.ch.b.matte, x, p.y, z, 1.10, 0.50);
 }
 
 // Kvetináč: betónová štruka + kvety.
@@ -359,6 +377,24 @@ function addPlanter(x, z, rot){
   sph(L, q1[0], p.y + 0.58, q1[1], 0.26, C_LEAF2);
   sph(L, q2[0], p.y + 0.58, q2[1], 0.26, C_LEAF2);
   sph(L, x, p.y + 0.56, z, 0.24, C_FLOWER);
+  contact(p.ch.b.matte, x, p.y, z, 0.58, 0.58);
+}
+
+// Kontajner na separovaný odpad: zelené plastové telo, tmavšie veko,
+// nálepka na čele a kolieska. Stojí na chodníku pri budovách.
+function addRecycleBin(x, z, rot){
+  const p = placeProp(x, z, rot);
+  const T = p.ch.b.matte, M = p.ch.b.metal;
+  box(T, x, p.y + 0.55, z, 0.72, 1.10, 1.10, rot, 0x2f6b33);
+  box(T, x, p.y + 1.13, z, 0.78, 0.10, 1.16, rot, 0x244f28);
+  const f = lx2(x, z, 0, -0.57, rot);              // čelo do ulice
+  box(T, f[0], p.y + 0.74, f[1], 0.46, 0.30, 0.02, rot, 0xd8d2c0);
+  box(T, f[0], p.y + 0.74, f[1], 0.28, 0.11, 0.03, rot, 0x2f6b33);
+  box(M, x, p.y + 1.22, z, 0.34, 0.05, 0.08, rot, C_METAL_D);   // držadlo veka
+  const w1 = lx2(x, z, 0.27, 0.46, rot), w2 = lx2(x, z, -0.27, 0.46, rot);
+  box(M, w1[0], p.y + 0.09, w1[1], 0.10, 0.18, 0.10, rot, 0x151515);
+  box(M, w2[0], p.y + 0.09, w2[1], 0.10, 0.18, 0.10, rot, 0x151515);
+  contact(T, x, p.y, z, 0.50, 0.66);
 }
 
 // Kanal (kanálový poklop) uprostred vozovky.
@@ -387,6 +423,7 @@ function addShrine(x, z, rot){
   cone(T, x, p.y + 1.00, z, 0.62, 0.32, C_CONCRETE, 0, rot);
   box(T, x, p.y + 1.30, z, 0.05, 0.28, 0.05, rot, C_METAL_D);
   box(T, x, p.y + 1.34, z, 0.18, 0.05, 0.05, rot, C_METAL_D);
+  contact(p.ch.b.matte, x, p.y, z, 0.55, 0.42);
 }
 
 // Traťový stĺp: drevený hriadeľ, rameno a izolátory.
@@ -401,14 +438,16 @@ function addPowerPole(x, z, ry){
     const q = lx2(x, z, o[i], 0, ry);
     cyl(T, q[0], p.y + 8.16, q[1], 0.05, 0.18, C_WHITE, 6);
   }
+  contact(p.ch.b.matte, x, p.y, z, 0.36, 0.36);
 }
 
 // ---------- ROZMIEŠŤOVANIE ----------
 const cnt = { lamp:0, bench:0, bin:0, bollard:0, hydrant:0, mailbox:0, sign:0,
-              traffic:0, shelter:0, hedge:0, planter:0, manhole:0, delin:0, shrine:0, pole:0 };
+              traffic:0, shelter:0, hedge:0, planter:0, manhole:0, delin:0, shrine:0, pole:0,
+              recycle:0 };
 const CAP = { lamp:260, bench:190, bin:120, bollard:555, hydrant:40, mailbox:36,
               sign:300, traffic:90, shelter:14, hedge:150, planter:125, manhole:190, delin:300,
-              shrine:10, pole:170 };
+              shrine:10, pole:170, recycle:70 };
 const SCALE = S.LOW_END ? 0.45 : 1;   // slabý stroj: menej propov
 for(const k in CAP) CAP[k] = Math.max(4, Math.round(CAP[k] * SCALE));
 
@@ -474,7 +513,7 @@ function placeTownProps(rnd){
         const off = R.hw + 2.3;
         const px = x + nx*off*s, pz = z + nz*off*s;
         if(!okSpot(px, pz)) return;
-        addSign(px, pz, Math.atan2(s*nx, s*nz));
+        addSign(px, pz, Math.atan2(s*nx, s*nz), (k*5 + li) % 8);
         cnt.sign++;
       });
     }
@@ -511,6 +550,18 @@ function placeTownProps(rnd){
         if(!okSpot(px, pz)) return;
         addShelter(px, pz, Math.atan2(-nx, -nz));
         cnt.shelter++;
+      });
+    }
+    // ---- SEPAROVANÝ ODPAD ----
+    if(cap('recycle')){
+      walkRoad(R, 145, function(x, z, nx, nz, k){
+        if(!cap('recycle')) return;
+        const s = (k % 2) ? 1 : -1;
+        const off = R.hw + 1.9;
+        const px = x + nx*off*s, pz = z + nz*off*s;
+        if(!okSpot(px, pz)) return;
+        addRecycleBin(px, pz, Math.atan2(s*nx, s*nz));
+        cnt.recycle++;
       });
     }
     // ---- ŽIVÉ PLOTY ----
@@ -749,6 +800,52 @@ export function updateLampGlow(){
   if (poolIM) poolIM.visible = n > 0.02;
 }
 
+// ---------- TABULE ZNAČIEK: jeden mesh pre celý svet ----------
+// Atlas 4×4 má každú značku v inej bunke, UV bunky nesie geometria, takže
+// všetky tabule zdieľajú JEDEN materiál a jeden draw call. Rovina je 0,64 m,
+// 3,5 cm pred stĺpom, normála v smere, kam značka hľadí.
+function buildSignFaces(){
+  const n = signFaces.length;
+  if(!n) return;
+  const pos = new Float32Array(n*4*3), uv = new Float32Array(n*4*2);
+  const idx = new Uint32Array(n*6);
+  for(let f=0; f<n; f++){
+    const sf = signFaces[f];
+    const rx = Math.cos(sf.rot), rz = -Math.sin(sf.rot);   // lokálna +X (vpravo)
+    const nx = Math.sin(sf.rot), nz = Math.cos(sf.rot);    // normála tabule
+    const hw = 0.32, hh = 0.32;
+    const cx = sf.x + nx*0.035, cy = sf.y, cz = sf.z + nz*0.035;
+    const px0 = cx - rx*hw, pz0 = cz - rz*hw;
+    const px1 = cx + rx*hw, pz1 = cz + rz*hw;
+    const o = f*12;
+    pos[o]   = px0; pos[o+1]  = cy - hh; pos[o+2]  = pz0;   // dole-ľavo
+    pos[o+3] = px1; pos[o+4]  = cy - hh; pos[o+5]  = pz1;   // dole-vpravo
+    pos[o+6] = px1; pos[o+7]  = cy + hh; pos[o+8]  = pz1;   // hore-vpravo
+    pos[o+9] = px0; pos[o+10] = cy + hh; pos[o+11] = pz0;   // hore-ľavo
+    const col = sf.type % 4, row = Math.floor(sf.type/4);
+    const iu = 0.25*0.045, iv = 0.25*0.045;
+    const u0 = col*0.25 + iu, u1 = (col+1)*0.25 - iu;
+    const v0 = 1 - (row+1)*0.25 + iv, v1 = 1 - row*0.25 - iv;
+    const q = f*8;
+    uv[q]   = u0; uv[q+1] = v0;
+    uv[q+2] = u1; uv[q+3] = v0;
+    uv[q+4] = u1; uv[q+5] = v1;
+    uv[q+6] = u0; uv[q+7] = v1;
+    const b = f*4, t = f*6;
+    idx[t] = b; idx[t+1] = b+1; idx[t+2] = b+2;
+    idx[t+3] = b; idx[t+4] = b+2; idx[t+5] = b+3;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  g.computeVertexNormals();
+  S.DYN_GEO.push(g);
+  const m = new THREE.Mesh(g, S.MAT.signFace);
+  m.castShadow = false; m.receiveShadow = true;
+  S.scene.add(m);
+}
+
 // ---------- ZLOŽENIE CHUNKOV ----------
 function flushChunks(){
   const poolCnt = lampPools.length;
@@ -787,7 +884,7 @@ function flushChunks(){
     ', stíly ' + cnt.bollard + ', značky ' + cnt.sign + ', hydranty ' + cnt.hydrant +
     ', schránky ' + cnt.mailbox + ', semafory ' + cnt.traffic + ', zastávky ' + cnt.shelter + ', ploty ' + cnt.hedge +
     ', kvetináče ' + cnt.planter + ', kanály ' + cnt.manhole + ', značniky ' + cnt.delin +
-    ', kaplnky ' + cnt.shrine + ', stĺpy ' + cnt.pole);
+    ', kaplnky ' + cnt.shrine + ', stĺpy ' + cnt.pole + ', separácia ' + cnt.recycle);
 }
 
 // ---------- VEREJNÉ API ----------
@@ -801,4 +898,5 @@ export function buildProps(){
   placeSquareProps(rnd);
   placeRouteProps();
   flushChunks();
+  buildSignFaces();
 }

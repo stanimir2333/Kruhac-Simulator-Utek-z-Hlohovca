@@ -366,6 +366,31 @@ function pushPlinthRing(dst, pts, yb, hh, off, cr, cg, cb){
 // Street View Hlohovec 4/2025 — meštianske domy majú tehlový pás v prízemí.
 const PLINTH_BRICK = hx3(0x8a4a34);
 
+// ŠPINA POD ODKVAPOM: mokré stekanie po omietke tesne pod korunovou rímsou.
+// Tri pásy s klesajúcou tmavosťou (žiadna ostrá lišta), len vonkajšia stena.
+function pushEaveGrime(dst, pts, yb, cr, cg, cb){
+  const n = pts.length/2, R = ringOut(pts, 0.012), K = UVK;
+  // Dva pásy (nie tri): každý pás je quad na hranu budovy, takže geometria
+  // rastie lineárne s počtom pásov — dva držia efekt a stoja dve tretiny.
+  const bands = [[0.00, 0.20, 0.52], [0.20, 0.46, 0.72]];
+  let acc = 0;
+  for(let i=0;i<n;i++){
+    if(i > 0) acc += Math.hypot(pts[i*2]-pts[(i-1)*2], pts[i*2+1]-pts[(i-1)*2+1]);
+    const j = (i+1)%n;
+    const ex = pts[j*2]-pts[i*2], ez = pts[j*2+1]-pts[i*2+1];
+    const nl = Math.hypot(ex, ez) || 1;
+    const nxo = (R.sgn*ez)/nl, nzo = -(R.sgn*ex)/nl;
+    const ux0 = acc*K, ux1 = (acc + nl)*K;
+    for(let b=0;b<bands.length;b++){
+      const y0 = yb + bands[b][0], y1 = yb + bands[b][1], f = bands[b][2];
+      bldQuadV(dst, [R.rx[i], y0, R.rz[i]], [R.rx[j], y0, R.rz[j]],
+        [R.rx[j], y1, R.rz[j]], [R.rx[i], y1, R.rz[i]],
+        [nxo, 0, nzo], cr*f, cg*f, cb*f,
+        [ux0, y0*K], [ux1, y0*K], [ux1, y1*K], [ux0, y1*K]);
+    }
+  }
+}
+
 // ZVODY: zrážkové rúry v rohoch budovy (od rímsy až do základu). Kovový
 // odtieň, tenký box 13 cm — z ulice to vyzerá ako odtok z fasády.
 function pushDownpipes(dst, pts, yb, y1, r, cr, cg, cb){
@@ -606,11 +631,15 @@ function planFacade(k, edges, baseY){
     for(const E of edges){ if(E.L > bl){ bl = E.L; doorEdge = E; } }
   }
   if(doorEdge && doorEdge.L >= 3.2){
-    const dw = k.zone === 4 ? 1.9 : (k.zone === 3 ? 1.35 : 1.25);
-    const dh = k.zone === 4 ? 2.5 : 2.25;
+    // Deterministický hash hrany: časť rodinných domov má namiesto vchodu
+    // garážovú bránu (širšia, nižšia) — prízemie tak nie je stále rovnaké.
+    const gh = Math.abs(Math.sin(doorEdge.ax*12.9898 + doorEdge.az*78.233)*43758.5453) % 1;
+    const garage = k.zone === 0 && doorEdge.L > 7 && gh < 0.35;
+    const dw = garage ? 2.5 : (k.zone === 4 ? 1.9 : (k.zone === 3 ? 1.35 : 1.25));
+    const dh = garage ? 2.15 : (k.zone === 4 ? 2.5 : 2.25);
     const u0 = doorEdge.L/2 - dw/2, u1 = doorEdge.L/2 + dw/2;
     const door = { e:doorEdge, u0:u0, u1:u1, y0:baseY + 0.02,
-      y1:baseY + Math.min(dh, k.h-0.9), kind:'door', shop:k.zone === 4 };
+      y1:baseY + Math.min(dh, k.h-0.9), kind:'door', shop:k.zone === 4, garage:garage };
     doorEdge.holes.push(door);
     plan.door = door;
   }
@@ -777,6 +806,14 @@ function emitDoorLeaf(dstTrim, dstGlass, E, h, T, wv){
     const uc = (u0+u1)*0.5;
     emitFrontQuad(dstTrim, E, uc-0.028, uc+0.028, y0, y1, d-0.005,
       wv[0]*0.62, wv[1]*0.62, wv[2]*0.62);
+  } else if(h.garage){
+    // Plechová garážová brána: tmavý plech + vodorovné rebrá a madlo.
+    emitFrontQuad(dstTrim, E, u0, u1, y0, y1, d, 0.30, 0.31, 0.33);
+    for(let yy = y0 + 0.16; yy < y1 - 0.10; yy += 0.26)
+      emitFrontQuad(dstTrim, E, u0 + 0.02, u1 - 0.02, yy, yy + 0.055, d - 0.004,
+        0.22, 0.23, 0.25);
+    emitFrontQuad(dstTrim, E, (u0+u1)*0.5 - 0.16, (u0+u1)*0.5 + 0.16,
+      y0 + 0.32, y0 + 0.38, d - 0.008, 0.62, 0.58, 0.45);
   } else {
     emitFrontQuad(dstTrim, E, u0, u1, y0, y1, d, 0.235, 0.175, 0.125);
     emitFrontQuad(dstTrim, E, u1-0.12, u1-0.06, y0+1.00, y0+1.05, d-0.006,
@@ -835,6 +872,25 @@ function pushShutters(dst, E, h, wv, seed){
   }
 }
 
+// MARKÍZA nad výkladom: striedavé pruhy látky + zvesená valanca. Pruhy idú
+// po šírke výkladu, hĺbka 0,62 m. Do trimu = žiadny draw call navyše.
+function pushShopAwning(dst, E, h, wv){
+  const rot = Math.atan2(-E.uz, E.ux);
+  const uc = (h.u0 + h.u1)*0.5;
+  const px = E.ax + E.ux*uc, pz = E.az + E.uz*uc;
+  const ww = (h.u1 - h.u0) + 0.50;
+  const ay = h.y1 + 0.30;
+  const segs = 3;
+  for(let a=0;a<segs;a++){
+    const ox = ((a + 0.5)/segs - 0.5)*ww;
+    const st = (a % 2) ? [0.42, 0.12, 0.10] : [0.76, 0.71, 0.60];
+    bldBox(dst, px + E.ux*ox + E.nx*0.31, ay, pz + E.uz*ox + E.nz*0.31,
+      ww/segs, 0.055, 0.62, rot, st[0], st[1], st[2]);
+  }
+  bldBox(dst, px + E.nx*0.60, ay - 0.14, pz + E.nz*0.60,
+    ww, 0.26, 0.045, rot, 0.44, 0.13, 0.11);
+}
+
 // Vonkajšia parapetná doska: vyčnieva 19 cm, takže vrhá tieň pod okno.
 function emitSill(dst, E, h, wv){
   const rot = Math.atan2(-E.uz, E.ux);
@@ -888,6 +944,9 @@ function pushFacadeWalls(dstWall, dstTrim, dstGlass, plan, k, wv, baseY, yb){
         pushEntranceDetails(dstTrim, E, h, k, wv);
       } else {
         emitSill(dstTrim, E, h, wv);
+        // Markíza nad časťou výkladov (obchody) — striedavé pruhy látky.
+        if(h.kind === 'shop' && ((h.col + h.row + E.ri) % 3 !== 1))
+          pushShopAwning(dstTrim, E, h, wv);
         if(k.zone === 0 || k.zone === 3) pushShutters(dstTrim, E, h, wv,
           (k.zone === 3 ? 1 : 0));
       }
@@ -1175,6 +1234,20 @@ function pushWindows(dst, dstGlass, k, baseY, h, wv) {
           WW - 0.06, 0.045, 0.06, rot, wv[0] * 0.74, wv[1] * 0.74, wv[2] * 0.74);
         bldBox(dst, px + nxo * 0.06, wy0 + WH * 0.5, pz + nzo * 0.06,
           0.045, WH - 0.10, 0.06, rot, wv[0] * 0.74, wv[1] * 0.74, wv[2] * 0.74);
+        // MARKÍZA nad výkladom (obchody): striedavé pruhy látky + čelná valanca.
+        // Deterministicky na časť výkladov, aby ulica nebola jednotvárna.
+        if(isShopFront && ((w + p) % 3 !== 1)){
+          const ay = wy0 + WH + 0.34;
+          const aw = WW + 0.52, segs = 3;
+          for(let a2 = 0; a2 < segs; a2++){
+            const ox = ((a2 + 0.5)/segs - 0.5)*aw;
+            const st = (a2 % 2) ? [0.42, 0.12, 0.10] : [0.76, 0.71, 0.60];
+            bldBox(dst, px + ux*ox + nxo*0.30, ay, pz + uz*ox + nzo*0.30,
+              aw/segs, 0.055, 0.60, rot, st[0], st[1], st[2]);
+          }
+          bldBox(dst, px + nxo*0.58, ay - 0.13, pz + nzo*0.58,
+            aw, 0.24, 0.045, rot, 0.44, 0.13, 0.11);
+        }
         // okenice na domoch/historických budovách (striedavo, nie každé okno)
         if ((k.zone === 0 || k.zone === 3) && ((w + ri + p) % 3 === 0)) {
           const sc = (k.zone === 3) ? [0.28, 0.42, 0.30] : [0.36, 0.46, 0.34];
@@ -1821,6 +1894,9 @@ export function buildBuildings(){
       // ventily aj antény len na PLOCHÝCH strechách — na sedlovej/valbovej by
       // viseli v šikmých pásoch alebo trčali z nich
       if(!gable && !hip) pushRoofVents(ch.wTrim, k.x, k.z, pts, topY, wPad, dPad, area2, rv, rng);
+      // ŠPINA POD ODKVAPOM: dážď steká po hornej časti omietky. Tri pásy do
+      // trimu = žiadny nový draw call (a žiadna ostrá lišta).
+      if(k.h > 4.5) pushEaveGrime(ch.wTrim, pts, topY - 1.02, wv[0], wv[1], wv[2]);
       // ---------- DETAILY FASÁDY (soklík, zvody, balkóny, antény) ----------
       // SOKLÍK: pás pri päte — budova nesedí ako holý kváder na zemi.
       // Len domy, paneláky a historické budovy (priemysel a haly ho nemajú).

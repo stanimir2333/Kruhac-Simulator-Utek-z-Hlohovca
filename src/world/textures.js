@@ -407,16 +407,19 @@ export function fAsphalt(SZ){
     // staršej ceste a v GTA:SA držia pocit "opravovanej" vozovky
     const seam  = 1 - sstep(0.10, 0.18, tridge(u, v, 9, 2, 149));
     const patch = tfbm(u, v, 4, 2, 131);                          // fliaky živice
+    // mastné škvrny od oleja: veľké mäkké mapy, ktoré sú hladšie než okolitý asfalt
+    const oil   = sstep(0.66, 0.88, tfbm(u, v, 5, 2, 157));
     const h = grain*0.40 + fine*0.22 + stone*0.50 - crack*0.60 - seam*0.30;
     f.hf[i] = h;
     let l = 38 + h*52 + (patch - 0.5)*13 + (thash(x, y, SZ, 7) - 0.5)*7;
     if(stone > 0.55) l += (stone - 0.55)*46;                      // svetlý štrk
     if(crack > 0.25) l -= (crack - 0.25)*34;                      // tieň v trhline
     l -= seam*26;                                                 // čierna živica
+    l -= oil*20;                                                  // olejová škvrna
     l = Math.max(13, Math.min(118, l));
     putField(f, i, l*0.92, l*0.94, l*0.98);                       // asfalt tmavší, menej modrý
-    // drsnost: vyleštený štrk 0,70 / matné jamky 0,97; živica je hladká
-    rg[i] = 0.90 - stone*0.20 + (crack > 0.25 ? 0.07 : 0) + seam*0.06 + (patch - 0.5)*0.10;
+    // drsnost: vyleštený štrk 0,70 / matné jamky 0,97; živica a olej sú hladké
+    rg[i] = 0.90 - stone*0.20 + (crack > 0.25 ? 0.07 : 0) + seam*0.06 + (patch - 0.5)*0.10 - oil*0.30;
   }
   return { S:SZ, dif:commitField(f), hf:f.hf, rg:rg };
 }
@@ -678,6 +681,150 @@ export function fTrim(SZ){
     rg[i] = 0.86 + (blot - 0.5)*0.07;
   }
   return { S:SZ, dif:commitField(f), hf:f.hf, rg:rg };
+}
+
+// ---------- ULICA: opotrebenie pruhov, vpust, značky, EČV ----------
+
+// OPOTREBENIE PRUHU (tire wear): mäkký pás tmavej gumy v strede pruhu.
+// Alpha klesá k okrajom, zrno a škvrny ho rozbíjajú, aby nebol rovný pruh.
+// Dlažba pozdĺž cesty je 8 m (UV v metroch/8), takže vzor je tileable v V.
+export function fLaneWear(SZ){
+  const f = newField(SZ);
+  for(let y = 0; y < SZ; y++) for(let x = 0; x < SZ; x++){
+    const u = x/SZ, v = y/SZ, i = y*SZ + x;
+    const band  = sstep(0.5, 0.18, Math.abs(u - 0.5));          // 1 v strede, 0 na okraji
+    const grain = tfbm(u*3, v, 64, 2, 1201);
+    const patchy= sstep(0.40, 0.78, tfbm(u*2, v*2, 12, 2, 1207));
+    // max ~0,46: pás má stmaviť, nie premaľovať vozovku na čierno
+    const a = band * (0.12 + grain*0.16 + patchy*0.18);
+    putField(f, i, 26, 25, 23);
+    f.d[i*4+3] = Math.max(0, Math.min(1, a))*255;
+  }
+  return f;
+}
+
+// VPUST (uličný kanál): liatinová mreža s pozdĺžnymi štrbinami a hrdzou.
+export function fGrate(SZ){
+  const f = newField(SZ);
+  for(let y = 0; y < SZ; y++) for(let x = 0; x < SZ; x++){
+    const u = x/SZ, v = y/SZ, i = y*SZ + x;
+    const frame = (u < 0.07 || u > 0.93 || v < 0.09 || v > 0.91) ? 1 : 0;
+    const sl = Math.abs((((u - 0.07)/0.86)*7) % 1 - 0.5);
+    const slot = sl < 0.28 ? 1 : 0;
+    const rust = sstep(0.62, 0.90, tfbm(u, v, 24, 2, 1301));
+    const grain = tfbm(u, v, 128, 2, 1303);
+    let l = frame ? 86 : (slot ? 13 : 62);
+    l += (grain - 0.5)*16 + rust*22;
+    putField(f, i, l, l*0.995, l*0.975);
+    f.hf[i] = l/255;
+  }
+  return f;
+}
+
+// DOPRAVNÉ ZNAČKY: atlas 4×4 buniek (128 px), mimo bunky priehľadné pozadie.
+// Alpha test na materiáli vyreže tvar značky (kruh/trojuholník/štvorec), takže
+// rovina 0,64 m stačí na všetky typy. Poradie buniek = typ značky v props.js
+// (0 prednosť, 1 kruháč, 2 priechod, 3 rýchlosť 50, 4 zákaz vjazdu, 5 P,
+//  6 hlavná cesta, 7 STOP).
+export function paintSignAtlas(g, s){
+  const cs = s/4;
+  const disc = (x, y, r, fill) => { g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.fillStyle = fill; g.fill(); };
+  const poly = (pts, fill) => {
+    g.beginPath(); g.moveTo(pts[0], pts[1]);
+    for(let i = 2; i < pts.length; i += 2) g.lineTo(pts[i], pts[i+1]);
+    g.closePath(); g.fillStyle = fill; g.fill();
+  };
+  const rrect = (x, y, w, h, r, fill) => {
+    g.beginPath();
+    g.moveTo(x + r, y); g.lineTo(x + w - r, y); g.quadraticCurveTo(x + w, y, x + w, y + r);
+    g.lineTo(x + w, y + h - r); g.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    g.lineTo(x + r, y + h); g.quadraticCurveTo(x, y + h, x, y + h - r);
+    g.lineTo(x, y + r); g.quadraticCurveTo(x, y, x + r, y);
+    g.closePath(); g.fillStyle = fill; g.fill();
+  };
+  const text = (t, x, y, px, fill) => {
+    g.fillStyle = fill; g.textAlign = "center"; g.textBaseline = "middle";
+    g.font = "bold " + Math.round(px) + "px Arial, Helvetica, sans-serif";
+    g.fillText(t, x, y);
+  };
+  for(let ci = 0; ci < 16; ci++){
+    const ox = (ci % 4)*cs, oy = Math.floor(ci/4)*cs;
+    g.save(); g.translate(ox, oy);
+    g.beginPath(); g.rect(0, 0, cs, cs); g.clip();
+    const q = cs;
+    if(ci === 0){                        // Daj prednosť v jazde (trojuholník)
+      poly([q*0.10,q*0.12, q*0.90,q*0.12, q*0.5,q*0.90], "#c8102e");
+      poly([q*0.26,q*0.24, q*0.74,q*0.24, q*0.5,q*0.70], "#f4f1e8");
+    } else if(ci === 1){                  // Kruhový objazd (modrý kruh, šípky)
+      disc(q*0.5, q*0.5, q*0.43, "#f4f1e8");
+      disc(q*0.5, q*0.5, q*0.40, "#1a5fa8");
+      g.strokeStyle = "#f4f1e8"; g.lineWidth = q*0.075; g.lineCap = "round";
+      for(let k = 0; k < 3; k++){
+        const a0 = k*2.0944 + 0.25, a1 = a0 + 1.25;
+        g.beginPath(); g.arc(q*0.5, q*0.5, q*0.20, a0, a1); g.stroke();
+        const ax = q*0.5 + Math.cos(a1)*q*0.20, ay = q*0.5 + Math.sin(a1)*q*0.20;
+        const tx = -Math.sin(a1), ty = Math.cos(a1);
+        poly([ax + tx*q*0.10, ay + ty*q*0.10,
+              ax - ty*q*0.07, ay + tx*q*0.07,
+              ax + ty*q*0.07, ay - tx*q*0.07], "#f4f1e8");
+      }
+    } else if(ci === 2){                  // Priechod pre chodcov (modrý štvorec)
+      rrect(q*0.09, q*0.09, q*0.82, q*0.82, q*0.07, "#f4f1e8");
+      rrect(q*0.12, q*0.12, q*0.76, q*0.76, q*0.05, "#1a5fa8");
+      poly([q*0.18,q*0.20, q*0.82,q*0.20, q*0.5,q*0.62], "#f4f1e8");
+      disc(q*0.50, q*0.66, q*0.055, "#f4f1e8");
+      g.strokeStyle = "#f4f1e8"; g.lineWidth = q*0.055; g.lineCap = "round";
+      g.beginPath(); g.moveTo(q*0.50,q*0.72); g.lineTo(q*0.46,q*0.86); g.stroke();
+      g.beginPath(); g.moveTo(q*0.50,q*0.72); g.lineTo(q*0.56,q*0.86); g.stroke();
+    } else if(ci === 3){                  // Najvyššia dovolená rýchlosť 50
+      disc(q*0.5, q*0.5, q*0.45, "#c8102e");
+      disc(q*0.5, q*0.5, q*0.35, "#f4f1e8");
+      text("50", q*0.5, q*0.54, q*0.34, "#141414");
+    } else if(ci === 4){                  // Zákaz vjazdu (červený kruh, biely pruh)
+      disc(q*0.5, q*0.5, q*0.44, "#c8102e");
+      g.fillStyle = "#f4f1e8"; g.fillRect(q*0.18, q*0.44, q*0.64, q*0.12);
+    } else if(ci === 5){                  // Parkovisko P
+      rrect(q*0.09, q*0.09, q*0.82, q*0.82, q*0.07, "#f4f1e8");
+      rrect(q*0.12, q*0.12, q*0.76, q*0.76, q*0.05, "#1a5fa8");
+      text("P", q*0.5, q*0.54, q*0.58, "#f4f1e8");
+    } else if(ci === 6){                  // Hlavná cesta (žltý kosoštvorec)
+      poly([q*0.5,q*0.07, q*0.93,q*0.5, q*0.5,q*0.93, q*0.07,q*0.5], "#f4f1e8");
+      poly([q*0.5,q*0.24, q*0.76,q*0.5, q*0.5,q*0.76, q*0.24,q*0.5], "#f2c218");
+    } else if(ci === 7){                  // STOP (osemuholník)
+      const oc = [];
+      for(let k = 0; k < 8; k++){ const a = Math.PI/8 + k*Math.PI/4; oc.push(q*0.5 + Math.cos(a)*q*0.44, q*0.5 + Math.sin(a)*q*0.44); }
+      poly(oc, "#c8102e");
+      const ic = [];
+      for(let k = 0; k < 8; k++){ const a = Math.PI/8 + k*Math.PI/4; ic.push(q*0.5 + Math.cos(a)*q*0.37, q*0.5 + Math.sin(a)*q*0.37); }
+      poly(ic, "#f4f1e8");
+      text("STOP", q*0.5, q*0.52, q*0.24, "#c8102e");
+    }
+    g.restore();
+  }
+}
+
+// EČV: slovenská tabuľka (modrý pás EÚ, "SK", formát HC 123 AB = Hlohovec).
+// Canvas je 256×64 (POT), takže sedí presne na pomery boxu 0,48 × 0,12 m.
+export function paintPlate(g, w, h){
+  g.fillStyle = "#e9e7dc"; g.fillRect(0, 0, w, h);
+  g.fillStyle = "#0a3d91"; g.fillRect(0, 0, w*0.14, h);
+  g.fillStyle = "#ffd617";
+  for(let k = 0; k < 12; k++){
+    const a = k/12*6.2832;
+    g.beginPath(); g.arc(w*0.07 + Math.cos(a)*w*0.042, h*0.28 + Math.sin(a)*h*0.14, Math.max(1, h*0.018), 0, 6.2832); g.fill();
+  }
+  g.fillStyle = "#ffffff"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.font = "bold " + Math.round(h*0.34) + "px Arial, sans-serif";
+  g.fillText("SK", w*0.07, h*0.68);
+  g.strokeStyle = "#2a2a2a"; g.lineWidth = Math.max(2, h*0.05); g.strokeRect(1, 1, w-2, h-2);
+  g.fillStyle = "#141414";
+  g.font = "bold " + Math.round(h*0.60) + "px \"Arial Narrow\", Arial, sans-serif";
+  g.fillText("HC 123 AB", w*0.58, h*0.54);
+  // jemné špinenie a bodky po nitoch
+  g.fillStyle = "rgba(60,55,45,0.10)";
+  for(let k = 0; k < 10; k++) g.fillRect((k*67)%w, (k*29)%h, 6, 3);
+  g.fillStyle = "rgba(30,30,30,0.55)";
+  for(const yy of [h*0.12, h*0.88]){ g.beginPath(); g.arc(w*0.5, yy, 1.6, 0, 6.2832); g.fill(); }
 }
 
 // ALFA KARTIČKA TRÁVNATKA: 9 listov do dvoch zväzkov prekrížených párov.
@@ -1011,6 +1158,20 @@ export function buildTextures(){
   S.TEX.paveN = texSlotCanvas("paveN", "road/pave_normal.jpg", normalCanvas(PA.S, PA.hf, 1.9), false, [1/2.4, 1/2.4]);
   S.TEX.paveR = texSlotCanvas("paveR", "road/pave_roughness.jpg", grayCanvas(PA.S, PA.rg), false, [1/2.4, 1/2.4]);
   mark("dláždenie");
+  // ---------- ULICA: opotrebenie pruhov + vpuste + dopravné značky + EČV ----------
+  // Opotrebenie pruhu: priehľadný tmavý pás gumy v strede pruhu (alpha je
+  // v textúre). UV pásu je v metroch/8 po dĺžke, 1 dlaždica naprieč.
+  S.TEX.laneWear = texSlotCanvas("laneWear", null, commitField(fLaneWear(128)), true, null);
+  // Vpust: liatinová mreža; UV boxu 0..1 = celá mreža.
+  S.TEX.grate = texSlotCanvas("grate", null, commitField(fGrate(128)), true, null);
+  // Dopravné značky: atlas 4×4 buniek, UV bunky nesie geometria tabúľ.
+  S.TEX.signAtlas = texSlot("signAtlas", null, 512, true, null, function(g, s){ paintSignAtlas(g, s); });
+  // EČV: 256×64 canvas (POT) — modrý pás EÚ, SK a HC 123 AB (Hlohovec).
+  const plateC = document.createElement("canvas"); plateC.width = 256; plateC.height = 64;
+  const plateG = plateC.getContext("2d");
+  if(plateG) paintPlate(plateG, 256, 64);
+  S.TEX.plate = texSlotCanvas("plate", null, plateC, true, null);
+  mark("ulica: wear/vpust/značky/EČV");
   // OMIETKA PRE TRIMY: rímsy/partáče/štíty/komíny/ventily (dlažba 4 m, repeat 8/4).
   // Sprievodné mapy: bez nich bol trim jediný veľký architektonický povrch bez
   // normál/drsnosti (biele plastové lišty). Sú lineárne a malé (512).
@@ -1152,6 +1313,18 @@ export function buildShared(){
   // v\u00f3dy\u0161aj\u00fa pod \u0161irku trasy a musia pod\u011ba\u0165 (samy o sebe by sa zob\u013eovali)
   roadPBR.polygonOffsetFactor = -5; roadPBR.polygonOffsetUnits = -10;
   S.MAT.routeAsphalt = new THREE.MeshStandardMaterial(roadPBR);
+  // OPOTREBENIE PRUHU: priehľadný pás gumy v strede pruhu. MeshBasic nemá PBR
+  // výpočet (je to len stmavnutie), depthWrite false + polygonOffset ho drží
+  // nad vozovkou bez z-fightingu.
+  S.MAT.laneWear = new THREE.MeshBasicMaterial({ map: S.TEX.laneWear, transparent: true,
+    depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
+  // ZÁPLATY ASFALTU: rovnaká textúra vozovky, len tmavšia a s väčším biasom.
+  S.MAT.roadPatch = new THREE.MeshStandardMaterial({ map: S.TEX.asphalt, color: 0x8c8a86,
+    roughness: 0.96, metalness: 0.0, side: THREE.DoubleSide,
+    polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
+  // VPUST: liatinová mreža (difúzia + jemný kov).
+  S.MAT.grate = new THREE.MeshStandardMaterial({ map: S.TEX.grate, color: 0xffffff,
+    roughness: 0.72, metalness: 0.42 });
   // nespevnené cesty: tá istá hlina ako 2. vrstva terénu, dlažka 6 m (repeat 1/6)
   // + normálová mapa (kamienky vyčnievajú, kaluže po daždi majú čo prelomiť).
   S.MAT.dirt    = new THREE.MeshStandardMaterial({ map: S.TEX.dirt, normalMap: S.TEX.dirtN, normalScale: new THREE.Vector2(0.8, 0.8), roughnessMap: S.TEX.dirtR, color: 0xffffff, roughness: 1.0, metalness: 0.0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
@@ -1263,15 +1436,20 @@ export function buildShared(){
   // Biele značenie: štandardný materiál namiesto MeshBasic — inak čiara v noci
   // svieti, ignoruje hmlu, tiene aj mokrosť. Emisívny nádych drží viditeľnosť.
   // Vyblednutá vápenná biela, aká zostane po zime — nie čistá 255.
+  // vertexColors: vápenné značenie je ošúchané — každá čiarka/dlaždica dostane
+  // vlastný odtieň (buildRoadDetails), takže čiara nie je jednoliata biela.
   S.MAT.white   = new THREE.MeshStandardMaterial({ color: 0xc9c8bd, roughness: 0.92, metalness: 0.0, emissive: 0x0a0a08,
-    side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   S.MAT.rail    = new THREE.MeshStandardMaterial({ color: 0x2f5d8a, roughness: 0.70, metalness: 0.08, side: THREE.DoubleSide }); // mostná modrá, vyblednutá
   // CHODNÍKY: dláždenie (betónové kocky, dlažba 2,4 m — UV pásu je v metroch,
   // takže repeat 1/2,4 drží meradlo na moste aj na uliciach). Bridge sidewalks
   // na moste použitie ten istý materiál — dlažba na moste bude jemne dlažbová.
+  // vertexColors: špina pri budovách a pri obrubníku je zapečená do vrcholov
+  // (žiadny druhý priechod ani ďalší draw call). buildStrip preto každú
+  // geometriu s týmto materiálom vybaví bielym color atribútom.
   S.MAT.sidewalk = new THREE.MeshStandardMaterial({ map: S.TEX.pave,
     normalMap: S.TEX.paveN, normalScale: new THREE.Vector2(0.7, 0.7),
-    roughnessMap: S.TEX.paveR, roughness: 1.0, metalness: 0.0,
+    roughnessMap: S.TEX.paveR, roughness: 1.0, metalness: 0.0, vertexColors: true,
     side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   // KERNÁČE (obrubníky): široké pohľadové plechy kotvené na vozovke, kmenha
   // komory +0,28 m nad terén — difúzia z betónu, normála zvýšená rytím,
@@ -1280,6 +1458,12 @@ export function buildShared(){
     normalMap: S.TEX.concreteN, normalScale: new THREE.Vector2(0.5, 0.5),
     roughnessMap: S.TEX.concreteR, color: 0xcfccc4, roughness: 1.0, metalness: 0.0,
     side: THREE.DoubleSide });
+  // KERNÁČ z žuly: rovnaký betón ako obrubník mosta, ale s vertex farbami —
+  // horná doska svetlá, čelná stena k vozovke tmavšia (mokrý kameň), vnútorná
+  // stredná. Vlastný klon, aby mostová rímsa a kruháčový prstenec ostali bez
+  // color atribútu (materiál s vertexColors na geometrii bez neho = čierna).
+  S.MAT.curbGranite = S.MAT.curb.clone();
+  S.MAT.curbGranite.vertexColors = true;
   // TRIMY budov: rímsy/partáče/štíty/komíny/ventily — svetlá omietka s UV v
   // metriach×0.125 (dlažba 4 m), tint = farba stien danej budovy.
   S.MAT.trim = new THREE.MeshStandardMaterial({ map: S.TEX.trim,
@@ -1304,10 +1488,14 @@ export function buildShared(){
   S.MAT.brakeOff= new THREE.MeshBasicMaterial({ color: 0x550a0a });
   S.MAT.escape  = new THREE.MeshBasicMaterial({ color: 0x39ff6a, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   S.MAT.blob    = new THREE.MeshBasicMaterial({ color: 0x000000, transparent:true, opacity:0.35, depthWrite:false });
+  // blob je zdieľaný chodcami, AI autami AJ hráčovým autom — disposeCarMesh()
+  // pri výmene auta v garáži prechádza deťmi hráčovho meshu a nesmie ho zabiť.
+  S.MAT.blob.userData.shared = true;
   S.MAT.playerCar = new THREE.MeshStandardMaterial({ color: 0xd42a1e, roughness: 0.24, metalness: 0.55, envMapIntensity: 1.3, clearcoat: 1.0, clearcoatRoughness: 0.05 }); // exkluzívna červená hráča
   S.MAT.chrome = new THREE.MeshStandardMaterial({ color: 0xc8ccd2, roughness: 0.15, metalness: 0.96, envMapIntensity: 1.3 }); // lišty + puklice
   S.MAT.tail = new THREE.MeshStandardMaterial({ color: 0x7a0f0f, roughness: 0.4, metalness: 0.2 }); // kryty zadných svetiel
-  S.MAT.plate = new THREE.MeshStandardMaterial({ color: 0xe8e8e4, roughness: 0.6, metalness: 0.0 }); // EČV
+  S.MAT.plate = new THREE.MeshStandardMaterial({ map: S.TEX.plate, color: 0xffffff, roughness: 0.6, metalness: 0.0 }); // EČV
+  S.MAT.plate.userData.shared = true;   // obe autá hráča (garáž) ju zdieľajú
   // ---------- MOBILIÁR A DROBNOSTI (src/world/props.js) ----------
   // Päť košov podľa triedy POVRCHU. Farba je vo vertex colors (každý prop má
   // vlastný odtieň), spoločný je len typ povrchu — a ten určuje, ako sa
@@ -1318,6 +1506,10 @@ export function buildShared(){
   S.MAT.propLeaf  = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.94, metalness: 0.00, envMapIntensity: 0.22 });
   S.MAT.propGlass = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.32, metalness: 0.05, envMapIntensity: 0.65 });
   S.MAT.propGlow  = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true });
+  // Dopravné značky: jeden atlas, alphaTest vyreže tvar (kruh/trojuholník/
+  // osemuholník). Všetky tabule sveta sú JEDEN mergnutý mesh (props.js).
+  S.MAT.signFace = new THREE.MeshStandardMaterial({ map: S.TEX.signAtlas,
+    alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.80, metalness: 0.05 });
   // ---------- GTA SA DEKALTY ----------
   // tire mark — tmavá spálená guma (transparent, alphaTest, bez env mapy).
   // Textúra je svetlá maska; color ju stmaví na škvrnu, nie na biely pás.

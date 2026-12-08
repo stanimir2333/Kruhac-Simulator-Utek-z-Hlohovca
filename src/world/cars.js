@@ -5,6 +5,7 @@
 // podľa katalógu CARS (src/core/config.js); kolízny obdĺžnik zostáva zdieľaný
 // (CAR_HW/CAR_HL vo vehicle.js) — obidve autá sú kompaktnej rovnakej stopy.
 import * as THREE from 'three';
+import { S } from './shared.js';
 // B31: RoundedBoxGeometry = BoxGeometry s hoblovanými hranami (bevel). Hlavné
 // hmoty karosérie (spodok, kapota, Hatchback, strecha) mali podľa PBR oster
 // tvrdé 90° hrany — odraz PMREM okolia sa na nich lámal čiarovo a profil auta
@@ -256,7 +257,7 @@ function octaviaDetails(parent, bodyMat) {
   const glass = carGlass();
   glass.envMapIntensity = 1.5; // sklo: živý odraz oblohy (PMREM okolie)
   const bumper = std(0x252a2a, 0.7, 0.15);
-  const plate = std(0xe9e8dc, 0.55, 0.05);
+  const plate = S.MAT.plate;   // EČV s textúrou (HC 123 AB, modrý pás EÚ)
 
   // Dlhá kapota, kompaktná kabína a zrezaná zadná časť: Octavia I liftback.
   box(parent, lowerBodyGeo, bodyMat, 0, 0.66, 0, true);
@@ -462,6 +463,14 @@ function buildSkodaMesh(color) {
 
 export function buildPlayerMesh(color = 0xffb000, carId = 'octavia') {
   const g = new THREE.Group();
+  // Kontaktný tieň pod autom: rovnaký blob ako majú AI autá (traffic.js IM.blob)
+  // a chodec. Bez neho hráčovo auto pri nízkej intenzite slnka "pláva".
+  // Je dieťaťom skupiny (nie karosérie), takže sa nenakláňa s pitch/roll.
+  const blob = new THREE.Mesh(S.GEO.blob, S.MAT.blob);
+  blob.position.y = 0.035;
+  blob.scale.set(0.78, 1, 1.80);
+  blob.renderOrder = 2;
+  g.add(blob);
   const rig = bodyRig(g);
   const bodyMat = carPaint(color);
   if (carId === 'rx7') {
@@ -490,7 +499,7 @@ function rx7Details(parent, bodyMat) {
   const glass = carGlass();
   glass.envMapIntensity = 1.5; // sklo: živý odraz oblohy (PMREM okolie)
   const bumper = std(0x232527, 0.68, 0.2);
-  const plate = std(0xe9e8dc, 0.55, 0.05);
+  const plate = S.MAT.plate;
 
   // Nosný turb = 1,84 × 0,40 × 4,02 (rovnaká stopy ako Octavia, len nižšie).
   box(parent, rxBodGeo, bodyMat, 0, 0.60, 0, true);

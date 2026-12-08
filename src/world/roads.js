@@ -61,6 +61,12 @@ export function buildStrip(ptsFlat, halfW, y, mat, lat, sArr){
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(pos,3));
   g.setAttribute("uv", new THREE.BufferAttribute(uv,2));
+  // Materiál s vertexColors (chodník) potrebuje color atribút na KAŽDEJ
+  // geometrii, inak by mostné chodníky zostali čierne. Tu je základ biela,
+  // mestské chodníky si farby prepíšu v buildRoadDetails.
+  if(mat && mat.vertexColors){
+    g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(n*2*3).fill(1),3));
+  }
   g.setIndex(idx);
   g.computeVertexNormals();
   S.DYN_GEO.push(g);
@@ -908,13 +914,21 @@ export function buildRoadDetails(){
   // 2) CHODNÍKY — pásmo po celých asfaltových cestách hw >= 2.8, obe strany.
   // Rohy quadu: A1/A2 (vnútro/vonko) na začiatku segmentu, B1/B2 na konci;
   // poradie indexov volí strana, aby normál vychádzal zhora (+y).
-  const swPos = [], swUV = [], swIdx = [];
+  const swPos = [], swUV = [], swCol = [], swIdx = [];
   let swQ = 0;
+  // Špina na chodníku: pri budove (vonkajší okraj pásu) je najtmavšia, pri
+  // obrubníku ju drží stekaná voda. Dve oktávy šumu = škvrny aj jemné zrno.
+  const walkGrime = function(x, z, edge){
+    const n1 = sxNoise(x*0.33 + 7.3, z*0.33 - 2.1)*0.5 + 0.5;
+    const n2 = sxNoise(x*1.7 - 4.7, z*1.7 + 6.9)*0.5 + 0.5;
+    const base = edge ? 0.70 : 0.90;
+    return Math.max(0.50, Math.min(0.98, base + (n1 - 0.5)*0.22 + (n2 - 0.5)*0.07));
+  };
   // KERNÁČE (obrubníky): široký pohľadový plech kotvený na vozovke v šírke
   // mestnej cesty — valcům klesá k vozovke, nosí sa na hodnote komory
   // (terén + 0,28) priečne od okraja vozovky (vozovka + 0,15). Rohy na teréne
   // zvlášť, aby kernáč vzlal mikroreliéf ako chodník.
-  const kbPos = [], kbUV = [], kbIdx = [];
+  const kbPos = [], kbUV = [], kbCol = [], kbIdx = [];
   let kbQ = 0;
   for(let li=0;li<S.osm.roads.length && li<S.townRoads.length;li++){
     const R = S.townRoads[li];
@@ -953,6 +967,10 @@ export function buildRoadDetails(){
           const vv1 = v0 + (v1-v0)*t1;
           swPos.push(i0x, yI0, i0z, i1x, yI1, i1z, o0x, yO0, o0z, o1x, yO1, o1z);
           swUV.push(0, vv0, 0, vv1, 1.6, vv0, 1.6, vv1);
+          // Farba: vnútro (obrubník) svetlejšie, vonkajšok (budovy) so špinou.
+          const gI0 = walkGrime(i0x, i0z, 0), gI1 = walkGrime(i1x, i1z, 0);
+          const gO0 = walkGrime(o0x, o0z, 1), gO1 = walkGrime(o1x, o1z, 1);
+          swCol.push(gI0, gI0, gI0, gI1, gI1, gI1, gO0, gO0, gO0, gO1, gO1, gO1);
           // poradie indexov: side +1 → [0,2,1, 1,2,3]; side −1 → zrkadlo [0,1,2, 1,3,2]
           const b4 = swQ*4;
           if(side > 0){
@@ -981,14 +999,23 @@ export function buildRoadDetails(){
           kbPos.push(t0x, yT0, t0z, t1x, yT1, t1z, u1x, yU1, u1z, u0x, yU0, u0z);
           kbUV.push(0, vv0, 0.8, vv1, 0.8, vv1, 0, vv0);
           kbIdx.push(kq, kq+1, kq+3, kq+1, kq+2, kq+3);
+          // Žula: horná doska svetlá (obrúsaná), čelná stena k vozovke tmavšia
+          // (mokrý kameň + špina od pneumatík), vnútorná stredná.
+          const cn0 = 0.88 + (sxNoise(t0x*0.5, t0z*0.5)*0.5 + 0.5)*0.12;
+          const cn1 = 0.88 + (sxNoise(t1x*0.5, t1z*0.5)*0.5 + 0.5)*0.12;
+          const cf0 = 0.48 + (sxNoise(t0x*0.9 + 3.0, t0z*0.9 - 1.0)*0.5 + 0.5)*0.12;
+          const cf1 = 0.48 + (sxNoise(t1x*0.9 + 3.0, t1z*0.9 - 1.0)*0.5 + 0.5)*0.12;
+          kbCol.push(cn0,cn0,cn0, cn1,cn1,cn1, cn1,cn1,cn1, cn0,cn0,cn0);
           // 2) čelná stena k vozovke: rohy (t0,t1) vyskočené, spodky +0,15 na teréne
           kbPos.push(t0x, yT0, t0z, t1x, yT1, t1z, t0x, yD0, t0z, t1x, yD1, t1z);
           kbUV.push(0, vv0, 0.15, vv1, 0.15, vv1, 0, vv0);
           kbIdx.push(kq+4, kq+5, kq+7, kq+5, kq+6, kq+7);
+          kbCol.push(cf0,cf0,cf0, cf1,cf1,cf1, cf0*0.78,cf0*0.78,cf0*0.78, cf1*0.78,cf1*0.78,cf1*0.78);
           // 3) vnútorná stena k chodníku (uzatvára obrubník)
           kbPos.push(u0x, yU0, u0z, u1x, yU1, u1z, u0x, yIS0, u0z, u1x, yIS1, u1z);
           kbUV.push(0.8, vv0, 0.8, vv1, 0.95, vv0, 0.95, vv1);
           kbIdx.push(kq+8, kq+9, kq+10, kq+9, kq+11, kq+10);
+          kbCol.push(0.74,0.74,0.74, 0.74,0.74,0.74, 0.62,0.62,0.62, 0.62,0.62,0.62);
           kbQ += 3;
         }
       }
@@ -997,8 +1024,13 @@ export function buildRoadDetails(){
   // 3) STREDOVÉ ČIARY — po celej dĺžke cesty: čiarka 3 m, medzera 6 m, šírka 0.14 m.
   // Test križovatky proti úsečke inej cesty (pad 0.6): vlastné úsečky (liEx=li)
   // sa nepočítajú — vlastná os nie je prekážkou sama pre seba.
-  const dsPos = [], dsIdx = [];
+  const dsPos = [], dsCol = [], dsIdx = [];
   let dsQ = 0;
+  // Ošúchaná vápenná biela: každá čiarka má inú svetlosť (0,62–0,95), takže
+  // značenie po zime nevyzerá ako nastriekaný plast.
+  const markTone = function(x, z, base){
+    return base + Math.abs(Math.sin(x*0.37 + z*0.73))*0.22;
+  };
   for(let li=0;li<S.osm.roads.length && li<S.townRoads.length;li++){
     const R = S.townRoads[li];
     if(R.hw < 2.8) continue;
@@ -1025,6 +1057,8 @@ export function buildRoadDetails(){
         // vrcholy: A(+n), A(−n), B(+n), B(−n) → tri [0,1,2],[1,3,2] dajú normál +y
         dsPos.push(m1x+pnx*H, y, m1z+pnz*H,  m1x-pnx*H, y, m1z-pnz*H,
                    m2x+pnx*H, y, m2z+pnz*H,  m2x-pnx*H, y, m2z-pnz*H);
+        const mt = markTone(mx, mz, 0.62);
+        dsCol.push(mt,mt,mt, mt,mt,mt, mt,mt,mt, mt,mt,mt);
         const b4 = dsQ*4;
         dsIdx.push(b4, b4+1, b4+2, b4+1, b4+3, b4+2);
         dsQ++;
@@ -1055,6 +1089,8 @@ export function buildRoadDetails(){
         const H = 0.06;
         dsPos.push(m1x+pnx*H, y, m1z+pnz*H,  m1x-pnx*H, y, m1z-pnz*H,
                    m2x+pnx*H, y, m2z+pnz*H,  m2x-pnx*H, y, m2z-pnz*H);
+        const mt = markTone(mx, mz, 0.52);
+        dsCol.push(mt,mt,mt, mt,mt,mt, mt,mt,mt, mt,mt,mt);
         const b4 = dsQ*4;
         dsIdx.push(b4, b4+1, b4+2, b4+1, b4+3, b4+2);
         dsQ++;
@@ -1065,6 +1101,7 @@ export function buildRoadDetails(){
   if(dsQ){
     const gds = new THREE.BufferGeometry();
     gds.setAttribute("position", new THREE.BufferAttribute(new Float32Array(dsPos), 3));
+    gds.setAttribute("color", new THREE.BufferAttribute(new Float32Array(dsCol), 3));
     gds.setIndex(dsIdx);
     S.DYN_GEO.push(gds);
     const mds = new THREE.Mesh(gds, S.MAT.white);
@@ -1075,6 +1112,7 @@ export function buildRoadDetails(){
     const gsl = new THREE.BufferGeometry();
     gsl.setAttribute("position", new THREE.BufferAttribute(new Float32Array(swPos), 3));
     gsl.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(swUV), 2));
+    gsl.setAttribute("color", new THREE.BufferAttribute(new Float32Array(swCol), 3));
     gsl.setIndex(swIdx);
     gsl.computeVertexNormals();
     S.DYN_GEO.push(gsl);
@@ -1086,12 +1124,160 @@ export function buildRoadDetails(){
     const gkb = new THREE.BufferGeometry();
     gkb.setAttribute("position", new THREE.BufferAttribute(new Float32Array(kbPos), 3));
     gkb.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(kbUV), 2));
+    gkb.setAttribute("color", new THREE.BufferAttribute(new Float32Array(kbCol), 3));
     gkb.setIndex(kbIdx);
     S.DYN_GEO.push(gkb);
-    const mkb = new THREE.Mesh(gkb, S.MAT.curb);
+    const mkb = new THREE.Mesh(gkb, S.MAT.curbGranite);
     S.scene.add(mkb);
     staticDone(mkb, false, true);
   }
+  // ---------- 6) POVRCH ULIC: vpuste, záplaty asfaltu, opotrebenie pruhov ----------
+  // Prechádza cestu po krokoch a volá cb(x,z,ux,uz,nx,nz,k). Vlastná kópia
+  // walkRoad z props.js (roads nesmie importovať props — props importuje roads).
+  const walkSegs = function(R, spacing, cb){
+    let rem = spacing*0.5, k = 0;
+    for(let i=1;i<R.n;i++){
+      const ax = R.pts[i*2-2], az = R.pts[i*2-1], bx = R.pts[i*2], bz = R.pts[i*2+1];
+      const ex = bx-ax, ez = bz-az, L = Math.hypot(ex, ez);
+      if(L < 0.25) continue;
+      const ux = ex/L, uz = ez/L, nx = -uz, nz = ux;
+      let s = rem;
+      while(s < L){ cb(ax+ex*(s/L), az+ez*(s/L), ux, uz, nx, nz, k++); s += spacing; }
+      rem = s - L;
+    }
+  };
+
+  // 6a) VPUSTE: liatinová mreža v žľabe pri obrubníku, striedavo po stranách.
+  const drains = [];
+  for(let li=0; li<S.osm.roads.length && li<S.townRoads.length; li++){
+    const R = S.townRoads[li];
+    if(R.hw < 2.8) continue;
+    walkSegs(R, 27, function(x, z, _ux, _uz, nx, nz, k){
+      const side = (k % 2) ? 1 : -1;
+      const px = x + nx*side*(R.hw - 0.30), pz = z + nz*side*(R.hw - 0.30);
+      if(dGridNear(px, pz, 0.35, li)) return;
+      if(detailRoundSkip(px, pz)) return;
+      // mreža je takmer v rovine vozovky (+0,15) - 6 mm nad ňou, nie 2,5 cm
+      const y = getTerrainHeight(px, pz) + 0.156;
+      drains.push([px, y, pz, 0.78, 0.012, 0.36, Math.atan2(nx, nz)]);
+    });
+  }
+  if(drains.length) mergedBoxes(drains, S.MAT.grate, S.GEO.box);
+
+  // 6b) ZÁPLATY ASFALTU: nepravidelné tmavšie polygóny po vozovke (živica,
+  // výtlk, prekopávka). Jeden mergnutý mesh, 1 draw call, DoubleSide.
+  const patchPos = [], patchUV = [], patchIdx = [];
+  let patchV = 0;
+  const addPatch = function(cx, cz, ux, uz, len, wid, seed){
+    const n = 6 + (seed % 3);
+    const cy = getTerrainHeight(cx, cz) + 0.162;
+    patchPos.push(cx, cy, cz); patchUV.push(cx, cz);
+    let hs = seed >>> 0;
+    const rrnd = function(){ hs = (Math.imul(hs, 1103515245) + 12345) >>> 0; return hs/4294967296; };
+    for(let k=0;k<n;k++){
+      const a = k/n*Math.PI*2;
+      const rr = 0.66 + rrnd()*0.44;
+      const lx = Math.cos(a)*len*0.5*rr, lz = Math.sin(a)*wid*0.5*rr;
+      const px = cx + ux*lx - uz*lz, pz = cz + uz*lx + ux*lz;
+      patchPos.push(px, getTerrainHeight(px, pz) + 0.162, pz); patchUV.push(px, pz);
+    }
+    for(let k=0;k<n;k++) patchIdx.push(patchV, patchV + 1 + k, patchV + 1 + ((k + 1) % n));
+    patchV += n + 1;
+  };
+  for(let li=0; li<S.osm.roads.length && li<S.townRoads.length; li++){
+    const R = S.townRoads[li];
+    if(R.hw < 2.8) continue;
+    let hs = (Math.imul(li + 17, 2654435761)) >>> 0;
+    const rrnd = function(){ hs = (Math.imul(hs, 1103515245) + 12345) >>> 0; return hs/4294967296; };
+    walkSegs(R, 34, function(x, z, ux, uz, nx, nz, k){
+      if(rrnd() > 0.42) return;
+      const off = (rrnd() - 0.5)*R.hw*1.1;
+      const px = x + nx*off, pz = z + nz*off;
+      if(dGridNear(px, pz, 0.5, li)) return;
+      if(detailRoundSkip(px, pz)) return;
+      addPatch(px, pz, ux, uz, 1.8 + rrnd()*2.8, 0.9 + rrnd()*1.6, (hs ^ (k*2654435761)) >>> 0);
+    });
+  }
+  if(patchV){
+    const gp = new THREE.BufferGeometry();
+    gp.setAttribute("position", new THREE.BufferAttribute(new Float32Array(patchPos), 3));
+    gp.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(patchUV), 2));
+    gp.setIndex(patchIdx);
+    gp.computeVertexNormals();
+    S.DYN_GEO.push(gp);
+    const mp = new THREE.Mesh(gp, S.MAT.roadPatch);
+    S.scene.add(mp);
+    staticDone(mp, false, true);
+  }
+
+  // 6c) OPOTREBENIE PRUHOV: dva mäkké tmavé pásy na cestu (stred každého pruhu).
+  // Len hlavné ulice (hw >= 3,2) a trasa 513 — inak by geometria rástla na
+  // každej poľnej cestičke. UV: u naprieč pásom, v = metre/8 (textúra sa opakuje).
+  const wearPos = [], wearUV = [], wearIdx = [];
+  let wearV = 0;
+  for(let li=0; li<S.townRoads.length; li++){
+    const R = S.townRoads[li];
+    if(R.hw < 3.2 || R.n < 2) continue;
+    for(let side=-1; side<=1; side+=2){
+      const base = wearV;
+      for(let i=0;i<R.n;i++){
+        const x = R.pts[i*2], z = R.pts[i*2+1];
+        const a = Math.max(0, i-1), b = Math.min(R.n-1, i+1);
+        let dx = R.pts[b*2]-R.pts[a*2], dz = R.pts[b*2+1]-R.pts[a*2+1];
+        const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L;
+        const nx = -dz, nz = dx;
+        const yL = getTerrainHeight(x + nx*R.hw, z + nz*R.hw);
+        const yR = getTerrainHeight(x - nx*R.hw, z - nz*R.hw);
+        const lane = side*R.hw*0.45;
+        const o1 = lane - 0.55, o2 = lane + 0.55;
+        const yAt = function(off){
+          const t = (off + R.hw)/(2*R.hw);
+          return yL + (yR - yL)*Math.max(0, Math.min(1, t));
+        };
+        wearPos.push(x + nx*o1, yAt(o1) + 0.008, z + nz*o1,
+                     x + nx*o2, yAt(o2) + 0.008, z + nz*o2);
+        const vv = R.cum[i]/8;
+        wearUV.push(0, vv, 1, vv);
+        if(i>0){
+          const q = base + (i-1)*2;
+          wearIdx.push(q, q+1, q+2, q+1, q+3, q+2);
+        }
+      }
+      wearV += R.n*2;
+    }
+  }
+  // trasa 513: dva pruhy po celej dĺžke (najčastejšie jazdený povrch)
+  for(let side=-1; side<=1; side+=2){
+    const base = wearV;
+    for(let i=0;i<=S.ROUTE_N;i++){
+      const x = S.routeX[i], z = S.routeZ[i];
+      const a = Math.max(0, i-1), b = Math.min(S.ROUTE_N, i+1);
+      let dx = S.routeX[b]-S.routeX[a], dz = S.routeZ[b]-S.routeZ[a];
+      const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L;
+      const nx = -dz, nz = dx;
+      const s = i*S.routeLen/S.ROUTE_N;
+      const lane = side*S.ROAD_HW*0.45;
+      const o1 = lane - 0.62, o2 = lane + 0.62;
+      wearPos.push(x + nx*o1, routeDeckY(x + nx*o1, z + nz*o1, s) + 0.010, z + nz*o1,
+                   x + nx*o2, routeDeckY(x + nx*o2, z + nz*o2, s) + 0.010, z + nz*o2);
+      wearUV.push(0, s/8, 1, s/8);
+      if(i>0){ const q = base + (i-1)*2; wearIdx.push(q, q+1, q+2, q+1, q+3, q+2); }
+    }
+    wearV += (S.ROUTE_N + 1)*2;
+  }
+  if(wearV){
+    const gw = new THREE.BufferGeometry();
+    gw.setAttribute("position", new THREE.BufferAttribute(new Float32Array(wearPos), 3));
+    gw.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(wearUV), 2));
+    gw.setIndex(wearIdx);
+    S.DYN_GEO.push(gw);
+    const mw = new THREE.Mesh(gw, S.MAT.laneWear);
+    mw.receiveShadow = false; mw.castShadow = false;
+    mw.renderOrder = 2;
+    S.scene.add(mw);
+    staticDone(mw, false, false);
+  }
+
   // 5) MERGE + mesh pre nový clutter (poklopy, stĺpiky)
   if (manholes.length) mergedBoxes(manholes, S.MAT.dark, S.GEO.box);
   if (bollards.length) mergedBoxes(bollards, S.MAT.concrete, S.GEO.cyl);
