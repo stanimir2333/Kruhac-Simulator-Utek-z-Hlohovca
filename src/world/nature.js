@@ -448,8 +448,8 @@ export function buildVegInstanced(){
 // userData NEMÁ `veg`, takže snapVegetationToTerrain ich necháva stáť
 // (výška je už zapísaná pri rozptyle).
 function buildGrassTufts(rndSource){
-  const cnt = S.LOW_END ? 900 : 2600;         // cieľový počet kariet
-  const attempts = S.LOW_END ? 8000 : 24000;  // strop pokusov (rozptyl po mape)
+  const cnt = S.LOW_END ? 2200 : 7000;        // cieľový počet kariet
+  const attempts = S.LOW_END ? 20000 : 60000; // strop pokusov (rozptyl po mape)
   if(!S.GEO.tuftV){
     const cards = [];
     for(let i=0;i<2;i++){

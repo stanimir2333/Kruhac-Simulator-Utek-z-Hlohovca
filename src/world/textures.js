@@ -131,10 +131,20 @@ export function fTireMark(SZ){
   const cx = SZ/2, cy = SZ/2;
   for(let y = 0; y < SZ; y++) for(let x = 0; x < SZ; x++){
     const i = (y*SZ + x)*4;
+    const u = x/SZ;
     const r = Math.sqrt((x-cx)*(x-cx) + (y-cy)*(y-cy)) / SZ;
-    let a = sstep(0.38, 0.02, r);
-    for(let k = 0; k < 3; k++) a += sstep(0.10, 0.36, Math.abs(y/SZ - 0.35 - k*0.12)) * sstep(0.5, 0.85, r) * 0.5;
-    a += (thash(x, y, SZ, 77) - 0.5) * 0.2;
+    // pás gumy: jadro plné, okraje rozstrapkané (decal sa otáča po smere jazdy)
+    let a = sstep(0.40, 0.05, r);
+    // vzorka behúňa: pozdĺžne drážky (ležia v smere šmyku), aby stopa nebola
+    // jednoliata škvrna. Drážky sú rovnobežné s dlhou osou decalu.
+    const tread = 0.5 + 0.5*Math.sin((y/SZ)*Math.PI*2*7);
+    a *= 0.62 + 0.38*tread;
+    for(let k = 0; k < 3; k++)
+      a += sstep(0.10, 0.36, Math.abs(y/SZ - 0.35 - k*0.12)) * sstep(0.5, 0.85, r) * 0.32;
+    // zodraté hrany: šum uberá alfu, aby stopa nekončila presnou elipsou
+    const wear = tfbm(u, y/SZ, 48, 2, 73);
+    a *= 0.55 + wear*0.65;
+    a += (thash(x, y, SZ, 77) - 0.5) * 0.16;
     d[i] = 240; d[i+1] = 235; d[i+2] = 218;
     d[i+3] = Math.max(0, Math.min(1, a)) * 255;
   }
@@ -146,12 +156,29 @@ export function fCrosswalk(SZ){
   const f = newField(SZ), g = f.g;
   if(!g){ if(typeof console!=="undefined") console.warn("[TEX] fCrosswalk: getContext null"); return f; }
   const img = g.createImageData(SZ, SZ), d = img.data;
-  for(let i = 0; i < SZ*SZ; i++){
-    const v = Math.floor(i / SZ) / SZ;
+  // Priechod pre chodcov (Z 1a): pásy idú v smere jazdy a opakujú sa po šírke
+  // vozovky — na 7,2 m širokom decali je to 8 pásov po 0,43 m s 0,47 m
+  // medzerou. Pôvodný painter miešal `max` z jednostranných smoothstepov, takže
+  // celá textúra vyšla biela (žiadne medzery).
+  const NB = 8, HALF = 0.030, EDGE = 0.010;
+  for(let y = 0; y < SZ; y++) for(let x = 0; x < SZ; x++){
+    const u = x/SZ, v = y/SZ, i = (y*SZ + x)*4;
     let a = 0;
-    for(let c = 0; c < 7; c++){ const cc = 0.06 + c*0.145; a = Math.max(a, sstep(cc - 0.09, cc + 0.09, v)); }
-    const j = i*4;
-    d[j] = 250; d[j+1] = 246; d[j+2] = 234; d[j+3] = Math.max(0, a*0.93 + 0.02)*255;
+    for(let c = 0; c < NB; c++){
+      const cc = (c + 0.5)/NB;
+      const b = sstep(cc - HALF - EDGE, cc - HALF, u) * (1 - sstep(cc + HALF, cc + HALF + EDGE, u));
+      if(b > a) a = b;
+    }
+    // Vápenná farba po zime: pukliny, odlupnuté miesta a špina v každej
+    // štrajke. Bez toho vyzerá prechod ako čerstvo nastriekaný plast.
+    const chip = sstep(0.60, 0.80, tfbm(u, v, 32, 2, 71));      // odlupnuté plochy
+    const grain = tfbm(u, v, 192, 2, 73);                        // zrnitosť farby
+    a *= 1 - chip*0.75;
+    a *= 0.72 + grain*0.34;
+    const dirt = sstep(0.62, 0.92, tfbm(u, v, 8, 2, 79));
+    const j = (thash(x, y, SZ, 83) - 0.5)*10;
+    d[i] = 250 - chip*40 - dirt*34 + j; d[i+1] = 246 - chip*40 - dirt*30 + j; d[i+2] = 234 - chip*38 - dirt*22 + j;
+    d[i+3] = Math.max(0, Math.min(1, a*0.90 + 0.015))*255;
   }
   g.putImageData(img, 0, 0);
   return f;
@@ -376,16 +403,20 @@ export function fAsphalt(SZ){
     const fine  = tfbm(u, v, 256, 2, 29);                         // jemné zrno
     const stone = sstep(0.58, 0.82, tfbm(u, v, 96, 2, 47));       // svetlé kamienky
     const crack = 1 - sstep(0.02, 0.13, tridge(u, v, 24, 3, 83)); // trhliny
+    // zalievané škáry: tmavé, hladké pásy živice — vidno ich na každej
+    // staršej ceste a v GTA:SA držia pocit "opravovanej" vozovky
+    const seam  = 1 - sstep(0.10, 0.18, tridge(u, v, 9, 2, 149));
     const patch = tfbm(u, v, 4, 2, 131);                          // fliaky živice
-    const h = grain*0.40 + fine*0.22 + stone*0.50 - crack*0.60;
+    const h = grain*0.40 + fine*0.22 + stone*0.50 - crack*0.60 - seam*0.30;
     f.hf[i] = h;
     let l = 38 + h*52 + (patch - 0.5)*13 + (thash(x, y, SZ, 7) - 0.5)*7;
     if(stone > 0.55) l += (stone - 0.55)*46;                      // svetlý štrk
     if(crack > 0.25) l -= (crack - 0.25)*34;                      // tieň v trhline
+    l -= seam*26;                                                 // čierna živica
     l = Math.max(13, Math.min(118, l));
     putField(f, i, l*0.92, l*0.94, l*0.98);                       // asfalt tmavší, menej modrý
-    // drsnost: vyleštený štrk 0,70 / matné jamky 0,97 - žiaden jednotný 0,9
-    rg[i] = 0.90 - stone*0.20 + (crack > 0.25 ? 0.07 : 0) + (patch - 0.5)*0.10;
+    // drsnost: vyleštený štrk 0,70 / matné jamky 0,97; živica je hladká
+    rg[i] = 0.90 - stone*0.20 + (crack > 0.25 ? 0.07 : 0) + seam*0.06 + (patch - 0.5)*0.10;
   }
   return { S:SZ, dif:commitField(f), hf:f.hf, rg:rg };
 }
@@ -1196,13 +1227,13 @@ export function buildShared(){
   S.MAT.ground.customProgramCacheKey = function(){ return "ground-grass-dirt-fade"; };
   // ---- Čisté PBR fasády podľa kategórie budov (multi-material setup) ----
   // Kat. A - RODINNÉ DOMY: teplé pastelové omietky (tint cez vertexColors), roughness 0.85.
-  S.MAT.houseWall = new THREE.MeshStandardMaterial({ map: S.TEX.winGrid, roughnessMap: S.TEX.winRough, normalMap: S.TEX.winNormal, normalScale: new THREE.Vector2(0.55, 0.55), roughness: 0.85, metalness: 0.02, vertexColors: true });
+  S.MAT.houseWall = new THREE.MeshStandardMaterial({ map: S.TEX.winGrid, roughnessMap: S.TEX.winRough, normalMap: S.TEX.winNormal, normalScale: new THREE.Vector2(0.55, 0.55), roughness: 0.85, metalness: 0.0, vertexColors: true });
   // Kat. B - PANELÁKY: slovenské odtiene + okenná mriežka s balkónmi + jemný odlesk skiel.
-  S.MAT.panelWall = new THREE.MeshStandardMaterial({ map: S.TEX.winGrid, roughnessMap: S.TEX.winRough, normalMap: S.TEX.winNormal, normalScale: new THREE.Vector2(0.55, 0.55), roughness: 0.9, metalness: 0.08, vertexColors: true });
+  S.MAT.panelWall = new THREE.MeshStandardMaterial({ map: S.TEX.winGrid, roughnessMap: S.TEX.winRough, normalMap: S.TEX.winNormal, normalScale: new THREE.Vector2(0.55, 0.55), roughness: 0.9, metalness: 0.0, vertexColors: true });
   // Kat. C - PRIEMYSEL/OBCHODY: svetlosivý vlnitý plech + betón (#a0a8b0), plochá strecha.
   // Plnohodnotné PBR plechu: rebríky v normálovej mape, hrdza drsnejšia —
   // doteraz to bola natretá plastová doska (roughnessMap chýbala úplne).
-  S.MAT.indWall = new THREE.MeshStandardMaterial({ map: S.TEX.sheet, normalMap: S.TEX.sheetN, normalScale: new THREE.Vector2(1.1, 1.1), roughnessMap: S.TEX.sheetR, color: 0xa0a8b0, roughness: 0.55, metalness: 0.35, vertexColors: true });
+  S.MAT.indWall = new THREE.MeshStandardMaterial({ map: S.TEX.sheet, normalMap: S.TEX.sheetN, normalScale: new THREE.Vector2(1.1, 1.1), roughnessMap: S.TEX.sheetR, color: 0xa0a8b0, roughness: 0.78, metalness: 0.10, vertexColors: true });
   // Kat. D - HISTORICKÉ: kameň/omietka (#d9cebe cez tint), zvýraznené kontúry (plný jas mapy).
   S.MAT.histWall = new THREE.MeshStandardMaterial({ map: S.TEX.winGrid, roughnessMap: S.TEX.winRough, normalMap: S.TEX.winNormal, normalScale: new THREE.Vector2(0.7, 0.7), roughness: 0.9, metalness: 0.0, vertexColors: true });
   // Strechy: šikmá terakotová škridla (difúzia + normálová + drsnosť, 2,4 m
@@ -1210,30 +1241,31 @@ export function buildShared(){
   // ZRUŠENÁ — normálová mapa dá presný stín v škárach a na valcoch doštičiek.
   S.MAT.pitchedRoof = new THREE.MeshStandardMaterial({ color: 0xffffff,
     map: S.TEX.roofTile, normalMap: S.TEX.roofTileN, normalScale: new THREE.Vector2(0.8, 0.8),
-    roughnessMap: S.TEX.roofTileR, roughness: 1.0, metalness: 0.02, vertexColors: true });
+    roughnessMap: S.TEX.roofTileR, roughness: 1.0, metalness: 0.0, vertexColors: true });
   S.MAT.flatRoof = new THREE.MeshStandardMaterial({ map: S.TEX.gravel, normalMap: S.TEX.gravelN, normalScale: new THREE.Vector2(0.8, 0.8), roughnessMap: S.TEX.gravelR, roughness: 0.95, metalness: 0.0, vertexColors: true });
   // Spätné aliasy (kód mimo buildBuildings ich nepoužíva, buildBuildings ide na nové maty).
   S.MAT.facade  = S.MAT.panelWall;
-  S.MAT.facade2 = new THREE.MeshStandardMaterial({ map: S.TEX.winGrid, normalMap: S.TEX.winNormal, normalScale: new THREE.Vector2(0.55, 0.55), roughnessMap: S.TEX.winRough, color: 0xe6d9c2, roughness: 0.85, metalness: 0.02 });
+  S.MAT.facade2 = new THREE.MeshStandardMaterial({ map: S.TEX.winGrid, normalMap: S.TEX.winNormal, normalScale: new THREE.Vector2(0.55, 0.55), roughnessMap: S.TEX.winRough, color: 0xe6d9c2, roughness: 0.85, metalness: 0.0 });
   S.MAT.facade3 = new THREE.MeshStandardMaterial({ map: S.TEX.winGrid, normalMap: S.TEX.winNormal, normalScale: new THREE.Vector2(0.55, 0.55), roughnessMap: S.TEX.winRough, color: 0xc9d2d8, roughness: 0.9, metalness: 0.05 });
   S.MAT.concrete= new THREE.MeshStandardMaterial({ map: S.TEX.concrete, normalMap: S.TEX.concreteN, normalScale: new THREE.Vector2(0.5, 0.5), roughnessMap: S.TEX.concreteR, color: 0xffffff, roughness: 1.0, metalness: 0.0 });
   S.MAT.chimneyBrick = new THREE.MeshStandardMaterial({ map: S.TEX.brick, normalMap: S.TEX.brickN, normalScale: new THREE.Vector2(0.85, 0.85), roughnessMap: S.TEX.brickR, color: 0xffffff, roughness: 1.0, metalness: 0.0 }); // tehlový komín
   S.MAT.chimneyConcrete = new THREE.MeshStandardMaterial({ map: S.TEX.concrete, normalMap: S.TEX.concreteN, normalScale: new THREE.Vector2(0.5, 0.5), roughnessMap: S.TEX.concreteR, color: 0xd6dade, roughness: 1.0, metalness: 0.0 }); // betónový komín
   S.MAT.chimneyDark = new THREE.MeshStandardMaterial({ color: 0x2a2320, roughness: 0.95, metalness: 0.0 }); // ústa komína
-  S.MAT.bridge  = new THREE.MeshStandardMaterial({ map: S.TEX.bridge, color: 0x2a2b2e, roughness: 0.85, metalness: 0.05, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-  S.MAT.dark    = new THREE.MeshStandardMaterial({ color: 0x1c1c20, roughness: 0.7, metalness: 0.3 });
-  S.MAT.glass   = new THREE.MeshStandardMaterial({ color: 0x0d1620, roughness: 0.06, metalness: 0.0, envMapIntensity: 1.5 });
-  // Zapustené okenné tabule budov sú samostatná fyzická vrstva, nie maľba na
-  // omietke. Vertex tint odlišuje fasády, nízka drsnosť chytí PMREM oblohy.
-  S.MAT.buildingGlass = new THREE.MeshPhysicalMaterial({ color: 0x5d829b, vertexColors: true,
-    roughness: 0.12, metalness: 0.18, clearcoat: 0.35, clearcoatRoughness: 0.08, envMapIntensity: 1.35 });
+  S.MAT.bridge  = new THREE.MeshStandardMaterial({ map: S.TEX.bridge, color: 0x2a2b2e, roughness: 0.97, metalness: 0.0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  S.MAT.dark    = new THREE.MeshStandardMaterial({ color: 0x1c1c20, roughness: 0.84, metalness: 0.10 });
+  S.MAT.glass   = new THREE.MeshStandardMaterial({ color: 0x0d1620, roughness: 0.30, metalness: 0.10, envMapIntensity: 0.55 });
+  // Zapustené okenné tabule budov: rané GTA má okná ako tmavú maľbu, nie
+  // zrkadlo. Physical/clearcoat vrstva je preč, odlesk drží len nízka drsnosť.
+  S.MAT.buildingGlass = new THREE.MeshStandardMaterial({ color: 0x4a6373, vertexColors: true,
+    roughness: 0.36, metalness: 0.06, envMapIntensity: 0.55 });
   S.MAT.roof    = S.MAT.pitchedRoof; // alias: všetky strechy cez pitched/flat maty
   S.MAT.facadeInd = S.MAT.indWall; // alias: priemyselné steny cez vlnitý plech
   // Biele značenie: štandardný materiál namiesto MeshBasic — inak čiara v noci
   // svieti, ignoruje hmlu, tiene aj mokrosť. Emisívny nádych drží viditeľnosť.
-  S.MAT.white   = new THREE.MeshStandardMaterial({ color: 0xd8d8d2, roughness: 0.55, metalness: 0.0, emissive: 0x1a1a16,
+  // Vyblednutá vápenná biela, aká zostane po zime — nie čistá 255.
+  S.MAT.white   = new THREE.MeshStandardMaterial({ color: 0xc9c8bd, roughness: 0.92, metalness: 0.0, emissive: 0x0a0a08,
     side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-  S.MAT.rail    = new THREE.MeshStandardMaterial({ color: 0x1a5fb4, roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide }); // mostná modrá
+  S.MAT.rail    = new THREE.MeshStandardMaterial({ color: 0x2f5d8a, roughness: 0.70, metalness: 0.08, side: THREE.DoubleSide }); // mostná modrá, vyblednutá
   // CHODNÍKY: dláždenie (betónové kocky, dlažba 2,4 m — UV pásu je v metroch,
   // takže repeat 1/2,4 drží meradlo na moste aj na uliciach). Bridge sidewalks
   // na moste použitie ten istý materiál — dlažba na moste bude jemne dlažbová.
@@ -1246,7 +1278,7 @@ export function buildShared(){
   // drsnosť rakochná.
   S.MAT.curb = new THREE.MeshStandardMaterial({ map: S.TEX.concrete,
     normalMap: S.TEX.concreteN, normalScale: new THREE.Vector2(0.5, 0.5),
-    roughnessMap: S.TEX.concreteR, color: 0xe6e4de, roughness: 1.0, metalness: 0.0,
+    roughnessMap: S.TEX.concreteR, color: 0xcfccc4, roughness: 1.0, metalness: 0.0,
     side: THREE.DoubleSide });
   // TRIMY budov: rímsy/partáče/štíty/komíny/ventily — svetlá omietka s UV v
   // metriach×0.125 (dlažba 4 m), tint = farba stien danej budovy.
@@ -1264,7 +1296,7 @@ export function buildShared(){
   S.MAT.trunk   = new THREE.MeshStandardMaterial({ map: S.TEX.wood, normalMap: S.TEX.woodN, normalScale: new THREE.Vector2(0.5, 0.5), color: 0xc8b49c, roughness: 0.96, metalness: 0.0 });
   S.MAT.leaf    = new THREE.MeshStandardMaterial({ color: 0x3d5231, roughness: 0.9, metalness: 0.0 });
   S.MAT.leafDark = new THREE.MeshStandardMaterial({ color: 0x2d5022, roughness: 0.95, metalness: 0.0 });
-  S.MAT.pole    = new THREE.MeshStandardMaterial({ color: 0x2c2c30, roughness: 0.6, metalness: 0.5 });
+  S.MAT.pole    = new THREE.MeshStandardMaterial({ color: 0x2c2c30, roughness: 0.74, metalness: 0.08 });
   // Sódiová výbojka: teplé jantárové svetlo (GTA IV) namiesto bielej žiarivky.
   S.MAT.lampOn  = new THREE.MeshBasicMaterial({ color: 0xffaa44 });
   S.MAT.head    = new THREE.MeshBasicMaterial({ color: 0xfff2c0 });
@@ -1280,20 +1312,21 @@ export function buildShared(){
   // Päť košov podľa triedy POVRCHU. Farba je vo vertex colors (každý prop má
   // vlastný odtieň), spoločný je len typ povrchu — a ten určuje, ako sa
   // povrch lesní: kov je lesklý, omietka matná, drevo drsné, listie mäkké.
-  S.MAT.propMetal = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.40, metalness: 0.72, envMapIntensity: 1.15 });
-  S.MAT.propMatte = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.86, metalness: 0.00, envMapIntensity: 0.60 });
-  S.MAT.propWood  = new THREE.MeshStandardMaterial({ map: S.TEX.wood, normalMap: S.TEX.woodN, normalScale: new THREE.Vector2(0.5, 0.5), color: 0xffffff, vertexColors: true, roughness: 0.90, metalness: 0.00, envMapIntensity: 0.35 });
-  S.MAT.propLeaf  = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.93, metalness: 0.00, envMapIntensity: 0.40 });
-  S.MAT.propGlass = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.10, metalness: 0.60, envMapIntensity: 1.40 });
+  S.MAT.propMetal = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.72, metalness: 0.08, envMapIntensity: 0.32 });
+  S.MAT.propMatte = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.93, metalness: 0.00, envMapIntensity: 0.25 });
+  S.MAT.propWood  = new THREE.MeshStandardMaterial({ map: S.TEX.wood, normalMap: S.TEX.woodN, normalScale: new THREE.Vector2(0.5, 0.5), color: 0xffffff, vertexColors: true, roughness: 0.94, metalness: 0.00, envMapIntensity: 0.22 });
+  S.MAT.propLeaf  = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.94, metalness: 0.00, envMapIntensity: 0.22 });
+  S.MAT.propGlass = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.32, metalness: 0.05, envMapIntensity: 0.65 });
   S.MAT.propGlow  = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true });
   // ---------- GTA SA DEKALTY ----------
-  // tire mark — biely opotrebovaný asfalt (transparent, alphaTest, bez env mapy)
-  S.MAT.tireMark = new THREE.MeshStandardMaterial({ map: S.TEX.tireMark, color: 0xffffff,
+  // tire mark — tmavá spálená guma (transparent, alphaTest, bez env mapy).
+  // Textúra je svetlá maska; color ju stmaví na škvrnu, nie na biely pás.
+  S.MAT.tireMark = new THREE.MeshStandardMaterial({ map: S.TEX.tireMark, color: 0x2a2824,
     transparent: true, alphaTest: 0.25, depthWrite: false, side: THREE.DoubleSide,
-    roughness: 0.36, metalness: 0.04, envMapIntensity: 0.6 });
-  // crosswalk — biela štrajková územná (viditeľné štrajky po ulice)
-  S.MAT.crosswalk = new THREE.MeshStandardMaterial({ map: S.TEX.crosswalk, color: 0xffffff,
-    alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.90, metalness: 0.0 });
+    roughness: 0.88, metalness: 0.0, envMapIntensity: 0.20 });
+  // crosswalk — vyblednutá vápenná biela (viditeľné štrajky po ulice)
+  S.MAT.crosswalk = new THREE.MeshStandardMaterial({ map: S.TEX.crosswalk, color: 0xd6d2c4,
+    alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.93, metalness: 0.0 });
   // shrubs — sprite kvetináčov a trstin
   S.MAT.shrubs = new THREE.MeshStandardMaterial({ map: S.TEX.shrubs, alphaTest: 0.40,
     side: THREE.DoubleSide, roughness: 0.92, metalness: 0.0, color: 0x5da24a });

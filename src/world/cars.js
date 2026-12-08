@@ -400,8 +400,24 @@ export async function preloadCarModels() {
   return carModelCache;
 }
 
+// Karoséria sa pri náklone otáča okolo ťažiska (0,45 m nad zemou), kolesá
+// ostávajú v skupine bez rotácie — tie sa dotýkajú vozovky a nesmú sa do nej
+// zarezať. Vnútorná skupina kompenzuje posun pivotu, takže detaily karosérie
+// si držia pôvodné y-ové súradnice z modelárov.
+const BODY_PIVOT_Y = 0.45;
+function bodyRig(g) {
+  const body = new THREE.Group();
+  body.position.y = BODY_PIVOT_Y;
+  const shell = new THREE.Group();
+  shell.position.y = -BODY_PIVOT_Y;
+  body.add(shell);
+  g.add(body);
+  return { body, shell };
+}
+
 function buildSkodaMesh(color) {
   const g = new THREE.Group();
+  const rig = bodyRig(g);
   const bodyMat = carPaint(color);
   const bodyGeo = carModelCache.body;
   const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
@@ -414,7 +430,7 @@ function buildSkodaMesh(color) {
   const cx = (bb.min.x + bb.max.x) / 2;
   const cz = (bb.min.z + bb.max.z) / 2;
   bodyMesh.position.set(-cx, -bb.min.y + 0.45, -cz);
-  g.add(bodyMesh);
+  rig.shell.add(bodyMesh);
 
   const dark = std(0x11161a, 0.72, 0.12);
   const rimMat = std(0xc9cdcb, 0.38, 0.45);
@@ -440,18 +456,19 @@ function buildSkodaMesh(color) {
   }
 
   // svetla (emisivne) z povodneho vzoru
-  lights(g, 0.76, 2.11);
-  return { group: g, bodyMat, wheels: wh, spin: 0 };
+  lights(rig.shell, 0.76, 2.11);
+  return { group: g, body: rig.body, bodyMat, wheels: wh, spin: 0 };
 }
 
 export function buildPlayerMesh(color = 0xffb000, carId = 'octavia') {
   const g = new THREE.Group();
+  const rig = bodyRig(g);
   const bodyMat = carPaint(color);
   if (carId === 'rx7') {
-    rx7Details(g, bodyMat);
-    rx7Lights(g);
+    rx7Details(rig.shell, bodyMat);
+    rx7Lights(rig.shell);
     const wh = wheels(g, 1.38, -1.38, 0x6a6f74); // tmavé športové ráfika
-    return { group: g, bodyMat, wheels: wh, spin: 0 };
+    return { group: g, body: rig.body, bodyMat, wheels: wh, spin: 0 };
   }
   // OBJ model Octavie (skoda_*.obj) mal problémy s orientáciou/škálovaním a
   // blikajúci čierny štvorec — používame stabilný procedurálny model, ktorý
@@ -461,10 +478,10 @@ export function buildPlayerMesh(color = 0xffb000, carId = 'octavia') {
     const m = buildSkodaMesh(color);
     return m;
   }
-  octaviaDetails(g, bodyMat);
-  lights(g, 0.76, 2.11);
+  octaviaDetails(rig.shell, bodyMat);
+  lights(rig.shell, 0.76, 2.11);
   const wh = wheels(g);
-  return { group: g, bodyMat, wheels: wh, spin: 0 };
+  return { group: g, body: rig.body, bodyMat, wheels: wh, spin: 0 };
 }
 
 /** RX-7 FD: dlhá nízka kapota, fastback zadok + krídlo — boxový štýl ako Octavia. */
@@ -557,9 +574,16 @@ export function disposeCarMesh(m) {
 }
 
 /** Spoločný sync: poloha + natočenie + točenie kolies. */
-export function syncMesh(m, x, y, z, h, speed, dt) {
+export function syncMesh(m, x, y, z, h, speed, dt, pitch = 0, roll = 0) {
   m.group.position.set(x, y, z);
   m.group.rotation.y = h;
+  // Karoséria sa nakláňa (dive/squat/roll) okolo svojho stredu, kolesá ostávajú
+  // v skupine bez rotácie — tie sa dotýkajú vozovky a nesmú sa do nej zarezať.
+  const body = m.body;
+  if (body) {
+    body.rotation.x = pitch;
+    body.rotation.z = roll;
+  }
   m.spin += speed * dt * 2.2;
   for (const w of m.wheels) w.rotation.x = m.spin;
 }

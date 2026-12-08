@@ -32,9 +32,9 @@ const C_WOOD = 0x8a5f34;      // drevo (lavičky, ploty)
 const C_BENCH = 0x6e3a26;     // dosky lavičky
 const C_WOOD_P = 0x6b533a;    // drevo stĺpov
 const C_CONCRETE = 0xa8a49b;  // betón
-const C_WHITE = 0xe9e7dd;     // biela (značky, značniky)
-const C_RED = 0xb02020;       // červená (značniky, hydranty)
-const C_BLUE = 0x2f5fa8;      // modrá (štítky značiek)
+const C_WHITE = 0xdcd7c6;     // vyblednutá biela (značky, značniky)
+const C_RED = 0xa32620;       // červená (značniky, hydranty)
+const C_BLUE = 0x4a6f96;      // vyblednutá modrá (štítky značiek)
 const C_GREEN = 0x3f6b30;     // živý plot
 const C_FLOWER = 0xc46a8a;    // kvety
 const C_LEAF2 = 0x4a7a34;     // listie v kvetináči
@@ -203,10 +203,14 @@ function walkRoad(R, spacing, cb){
 }
 
 // ---------- PROPY ----------
-// Všetky propy stojia na chodníku (terén + 16 cm) a smerujú k ceste.
-function placeProp(x, z, rot){
+// Propy stoja na chodníku (terén + 16 cm) len v pásme chodníka; ďalej od
+// cesty (záhrady, trávniky, krajnica) ich sadíme priamo na terén — predtým
+// všetky plávali 16 cm nad trávou bez pätky. `lift` je explicitná výška pre
+// propy, ktoré stoja mimo chodníka aj blízko cesty (zastávka, značniky).
+function placeProp(x, z, rot, lift){
   const ch = chunkFor(x, z);
-  const y = getTerrainHeight(x, z) + SIDEWALK_Y;
+  const y = getTerrainHeight(x, z) +
+    (lift !== undefined ? lift : (roadDist2(x, z) < 36 ? SIDEWALK_Y : 0.02));
   return { ch:ch, y:y, rot:rot };
 }
 
@@ -319,7 +323,7 @@ function addTrafficSignal(x, z, rot){
 }
 
 function addShelter(x, z, rot){
-  const p = placeProp(x, z, rot);
+  const p = placeProp(x, z, rot, 0.02);   // vždy na trávniku za chodníkom
   const M = p.ch.b.metal, G = p.ch.b.glass, W = p.ch.b.wood;
   const posts = [[1.85, 0.62], [-1.85, 0.62], [1.85, -0.62], [-1.85, -0.62]];
   for(let i=0;i<posts.length;i++){
@@ -367,7 +371,7 @@ function addManhole(x, z){
 
 // Značnik pri ceste: biely stĺp s červeným pásom.
 function addDelineator(x, z){
-  const p = placeProp(x, z, 0);
+  const p = placeProp(x, z, 0, 0.02);     // trasa 513 nemá chodník
   const T = p.ch.b.matte;
   box(T, x, p.y + 0.52, z, 0.05, 1.04, 0.05, 0, C_WHITE);
   box(T, x, p.y + 0.80, z, 0.056, 0.16, 0.056, 0, C_RED);

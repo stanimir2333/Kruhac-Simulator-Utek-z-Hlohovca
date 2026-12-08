@@ -22,7 +22,7 @@ import { buildRiver, initWater, updateWater, waterResize, setWaterQuality } from
 import { buildBuildings, photoPreload } from './world/buildings.js';
 import { buildVegInstanced, buildLampsTrees, snapVegetationToTerrain } from './world/nature.js';
 import { buildShrubs } from './world/shrubs.js';
-import { buildTireMarks } from './world/decals.js';
+import { buildTireMarks, buildCrosswalks } from './world/decals.js';
 import { applySurfaces, updateSurfaceWet, updatePuddleTime } from './world/surface.js';
 import { buildProps, updateLampGlow } from './world/props.js';
 import { initLeaves, updateLeaves } from './world/leaves.js';
@@ -268,7 +268,7 @@ S.TEX_ANISO = Math.max(1, Math.min(S.LOW_END ? 2 : 16, renderer.capabilities.get
   await step(0.60, 'terén…');         buildGround(); beat('terén');
   await step(0.68, 'cesty…');         buildRoads(); beat('cesty');
   await step(0.69, 'decality: tire marks + crosswalks…');
-  buildTireMarks(); beat('decality');
+  buildTireMarks(); buildCrosswalks(); beat('decality');
   await step(0.71, 'kruháče…');       buildRoundabouts(); beat('kruháče');
   await step(0.73, 'Váh…');           buildRiver(); beat('Váh');
   await step(0.75, 'koľaje + zeleň…'); buildRails(); buildGreens(); buildCemetery(); beat('koľaje + zeleň');
@@ -572,7 +572,7 @@ S.TEX_ANISO = Math.max(1, Math.min(S.LOW_END ? 2 : 16, renderer.capabilities.get
       const a = t * 0.12;
       camera.position.set(car.x + Math.sin(a) * 26, car.y + 10, car.z + Math.cos(a) * 26);
       camera.lookAt(car.x, car.y + 2, car.z);
-      syncMesh(playerMesh, car.x, car.y, car.z, car.h, 0, 0);
+      syncMesh(playerMesh, car.x, car.y, car.z, car.h, 0, 0, car.pitch, car.roll);
       engineViz.update(car.rpm, dt);
       return;
     }
@@ -687,7 +687,7 @@ S.TEX_ANISO = Math.max(1, Math.min(S.LOW_END ? 2 : 16, renderer.capabilities.get
     if (playerMesh.bodyMat.color.getHex() !== state.player.color) {
       playerMesh.bodyMat.color.setHex(state.player.color);
     }
-    syncMesh(playerMesh, car.x, car.y, car.z, car.h, car.speed, dt);
+    syncMesh(playerMesh, car.x, car.y, car.z, car.h, car.speed, dt, car.pitch, car.roll);
     drawCars(); // všetky AI autá naraz (instancie + brzdové svetlá)
     updateLampGlow(); // jantárové škvrny pod lampami — len v noci (fx/night.js)
 

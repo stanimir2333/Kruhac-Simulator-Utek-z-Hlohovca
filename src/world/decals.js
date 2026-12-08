@@ -75,11 +75,16 @@ export function buildTireMarks(){
     for(let a=0;a<24;a++){
       const t = a/24*2*Math.PI;
       const x = r[0]+Math.cos(t)*(R+2.2), z = r[1]+Math.sin(t)*(R+2.2);
-      push(x, z, t);
+      // h = −t: smer dotyčnice, aby stopa ležala pozdĺž okruhu (h=+t ju pri
+      // 45° postaví naprieč — atan2(dx,dz) je iná konvencia než uhol na kružnici)
+      push(x, z, -t);
     }
   }
   if(!busy.length) return 0;
-  // 3) inštancovaný mesh: PlaneGeometry(3.6 x 1.1), rotovaný po smere cesty
+  // 3) inštancovaný mesh: PlaneGeometry(3.6 x 1.1), dlhá os po smere cesty.
+  //    rotation.y = θ posiela lokálnu +X na (cos θ, −sin θ); aby +X sedela na
+  //    smer jazdy (sin h, cos h), musí byť θ = h − 90°. Pôvodné −h stavalo
+  //    stopu pri h = 45° naprieč vozovkou.
   const g = new THREE.PlaneGeometry(3.6, 1.1);
   g.rotateX(-Math.PI/2);
   const m = new THREE.InstancedMesh(g, S.MAT.tireMark, busy.length);
@@ -87,7 +92,7 @@ export function buildTireMarks(){
   const Q = new THREE.Quaternion(), E = new THREE.Euler(), P = new THREE.Vector3(), Sc = new THREE.Vector3(), M = new THREE.Matrix4();
   for(let i=0;i<busy.length;i++){
     const b = busy[i];
-    E.set(0, -b.h, 0); Q.setFromEuler(E);
+    E.set(0, b.h - Math.PI/2, 0); Q.setFromEuler(E);
     P.set(b.x, getTerrainHeight(b.x, b.z) + 0.18, b.z);
     Sc.set(1, 1, 1);
     M.compose(P, Q, Sc);
@@ -100,11 +105,14 @@ export function buildTireMarks(){
 }
 
 // ---------- CROSSWALKS ----------
+// Zebry len na križeniach trasy s mestskými cestami — okolo kruháčov by
+// vznikol súvislý veniec zebier, čo v Hlohovci nikde nie je. Jeden
+// InstancedMesh pre celý svet = 1 draw call.
 export function buildCrosswalks(){
   const map = wayGrid();
   const spots = [];
   const push = (x, z, h) => {
-    for(const p of spots) if((p.x-x)*(p.x-x) + (p.z-z)*(p.z-z) < 25) return; // min. 5 m od seba
+    for(const p of spots) if((p.x-x)*(p.x-x) + (p.z-z)*(p.z-z) < 64) return; // min. 8 m od seba
     spots.push({ x, z, h });
   };
   for(let i=4;i<=S.ROUTE_N;i+=4){
@@ -114,26 +122,20 @@ export function buildCrosswalks(){
     const dz = i >= 8 ? S.routeZ[i]-S.routeZ[i-8] : 1;
     push(x, z, hDir(dx, dz));
   }
-  const rbs = S.osm.roundabouts || [];
-  for(const r of rbs){
-    const R = r[2] || 8;
-    for(let a=0;a<24;a+=3){
-      const t = a/24*2*Math.PI;
-      const x = r[0]+Math.cos(t)*(R+2.2), z = r[1]+Math.sin(t)*(R+2.2);
-      push(x, z, t);
-    }
-  }
   if(!spots.length) return 0;
-  // PlaneGeometry(8.5 x 6): dlhé po ceste, široké na ulice; rotované po smere cesty.
-  const g = new THREE.PlaneGeometry(8.5, 6.0);
+  // PlaneGeometry(7.2 x 4): 7,2 m po šírke vozovky (pásy sa v UV opakujú po
+  // šírke), 4 m v smere jazdy — tak je priechod hlboký ako v skutočnosti.
+  // rotation.y = h: lokálna +X je (cos h, −sin h) = priečne na smer cesty,
+  // takže pásy ležia pozdĺž vozovky a opakujú sa po jej šírke.
+  const g = new THREE.PlaneGeometry(7.2, 4.0);
   g.rotateX(-Math.PI/2);
   const m = new THREE.InstancedMesh(g, S.MAT.crosswalk, spots.length);
   m.castShadow = false; m.receiveShadow = false;
   const Q = new THREE.Quaternion(), E = new THREE.Euler(), P = new THREE.Vector3(), Sc = new THREE.Vector3(), M = new THREE.Matrix4();
   for(let i=0;i<spots.length;i++){
     const b = spots[i];
-    E.set(0, -b.h, 0); Q.setFromEuler(E);
-    P.set(b.x, getTerrainHeight(b.x, b.z) + 0.22, b.z);
+    E.set(0, b.h, 0); Q.setFromEuler(E);
+    P.set(b.x, getTerrainHeight(b.x, b.z) + 0.17, b.z);
     Sc.set(1, 1, 1);
     M.compose(P, Q, Sc);
     m.setMatrixAt(i, M);

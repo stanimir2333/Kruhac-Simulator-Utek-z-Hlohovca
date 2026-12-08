@@ -277,12 +277,15 @@ def gen_asphalt(W=1024):
     stone_edge = sstep(0.03, 0.16, f2 - f1) * (1.0 - stone)
     crack = 1.0 - sstep(0.015, 0.115, ridged(W, W, 20, 4, 83))
     tar = sstep(0.70, 0.88, fbm(W, W, 5, 3, 151))
+    # zalievané škáry: tmavé pásy živice (opravované cesty)
+    seam = 1.0 - sstep(0.10, 0.18, ridged(W, W, 9, 2, 149))
     tone = _hash(cid % 112, cid // 112, 53)
 
-    hf = stone * 0.55 + fine * 0.20 + grain * 0.10 + patch * 0.15 - crack * 0.65 - tar * 0.12
+    hf = stone * 0.55 + fine * 0.20 + grain * 0.10 + patch * 0.15 - crack * 0.65 \
+        - tar * 0.12 - seam * 0.30
     l = 50.0 + macro * 8.0 + (patch - 0.5) * 11.0 + (fine - 0.5) * 9.0
     l += stone * (7.0 + tone * 13.0) - stone_edge * 5.0
-    l -= crack * 26.0 + tar * 13.0
+    l -= crack * 26.0 + tar * 13.0 + seam * 26.0
     l += (grain - 0.5) * 7.0
     # drobné kremenné zrnká
     spark = sstep(0.985, 0.998, value_noise(W, W, 512, 61))
@@ -291,7 +294,7 @@ def gen_asphalt(W=1024):
     img = np.stack([l * 0.96, l * 0.98, l * 1.02], axis=-1)
     img = match_luma(img, 61.0)
 
-    rough = 0.90 - stone * 0.16 + crack * 0.05 + tar * 0.28 + (fine - 0.5) * 0.06
+    rough = 0.90 - stone * 0.16 + crack * 0.05 + tar * 0.28 + seam * 0.06 + (fine - 0.5) * 0.06
     rough = np.clip(rough, 0.35, 0.99)
     return img, normals_from_height(hf, 2.2), gray_map(rough)
 
@@ -679,10 +682,16 @@ def gen_tiremark(W=512):
     cx = cz = W / 2
     ys, xs = np.mgrid[0:W, 0:W]
     r = np.sqrt((xs - cx) ** 2 + (ys - cz) ** 2) / W
-    a = sstep(0.38, 0.02, r)
+    a = sstep(0.40, 0.05, r)
+    # vzorka behúňa: pozdĺžne drážky v smere šmyku
+    tread = 0.5 + 0.5 * np.sin((ys / W) * np.pi * 2 * 7)
+    a *= 0.62 + 0.38 * tread
     for k in range(3):
-        a += sstep(0.10, 0.36, np.abs(ys / W - 0.35 - k * 0.12)) * sstep(0.5, 0.85, r) * 0.5
-    a += np.random.default_rng(77).random((W, W)) * 0.2 - 0.1
+        a += sstep(0.10, 0.36, np.abs(ys / W - 0.35 - k * 0.12)) * sstep(0.5, 0.85, r) * 0.32
+    # zodraté hrany: šum uberá alfu, stopa nekončí presnou elipsou
+    wear = fbm(W, W, 48, 2, 73)
+    a *= 0.55 + wear * 0.65
+    a += (value_noise(W, W, 256, 77) - 0.5) * 0.16
     out = np.zeros((W, W, 4), dtype=np.uint8)
     out[..., 0] = 240
     out[..., 1] = 235
@@ -693,17 +702,25 @@ def gen_tiremark(W=512):
 
 def gen_crosswalk(W=512):
     out = np.zeros((W, W, 4), dtype=np.uint8)
-    out[..., 0] = 250
-    out[..., 1] = 246
-    out[..., 2] = 234
-    v = np.repeat(np.linspace(0, 1, W)[:, None], W, axis=1)
+    # Priechod pre chodcov (Z 1a): pásy idú v smere jazdy, opakujú sa po šírke
+    # vozovky. Decal je 7,2 m široký -> 8 pásov po 0,43 m, medzera 0,47 m.
+    u = np.repeat(np.linspace(0, 1, W)[None, :], W, axis=0)
     a = np.zeros((W, W))
-    for c in [0.06 + i * 0.145 for i in range(7)]:
-        band = (v > c - 0.09) & (v < c + 0.09)
-        a[band] = np.maximum(a[band], 1.0)
-    # opotrebované okraje: jemný šum v alfe
-    a *= 0.93 + 0.07 * fbm(W, W, 96, 2, 311)
-    out[..., 3] = np.clip(a, 0, 1) * 255
+    NB, HALF, EDGE = 8, 0.030, 0.010
+    for c in range(NB):
+        cc = (c + 0.5) / NB
+        band = sstep(cc - HALF - EDGE, cc - HALF, u) * (1.0 - sstep(cc + HALF, cc + HALF + EDGE, u))
+        a = np.maximum(a, band)
+    # vápenná farba po zime: odlupnuté plochy, zrnitosť, špina v štrajke
+    chip = sstep(0.60, 0.80, fbm(W, W, 32, 2, 71))
+    grain = fbm(W, W, 192, 2, 73)
+    a *= 1.0 - chip * 0.75
+    a *= 0.72 + grain * 0.34
+    dirt = sstep(0.62, 0.92, fbm(W, W, 8, 2, 79))
+    out[..., 0] = np.clip(250.0 - chip * 40.0 - dirt * 34.0, 0, 255)
+    out[..., 1] = np.clip(246.0 - chip * 40.0 - dirt * 30.0, 0, 255)
+    out[..., 2] = np.clip(234.0 - chip * 38.0 - dirt * 22.0, 0, 255)
+    out[..., 3] = np.clip(a * 0.90 + 0.015, 0, 1) * 255
     return out
 
 

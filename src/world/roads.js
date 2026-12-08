@@ -73,8 +73,15 @@ export function buildStrip(ptsFlat, halfW, y, mat, lat, sArr){
 export function buildWall(ptsFlat, lateral, y0, y1, mat, sArr){
   const n = ptsFlat.length/2;
   const pos = new Float32Array(n*2*3);
+  const uv = new Float32Array(n*2*2);
   const idx = [];
+  let dist = 0;
   for(let i=0;i<n;i++){
+    if(i>0) dist += Math.sqrt((ptsFlat[2*i]-ptsFlat[2*i-2])*(ptsFlat[2*i]-ptsFlat[2*i-2]) + (ptsFlat[2*i+1]-ptsFlat[2*i-1])*(ptsFlat[2*i+1]-ptsFlat[2*i-1]));
+    // UV v metroch/4 (dlažba betónu 2 m) — stena bez UV by pri textúre
+    // betónu vzorkovala jediný texel a vyzerala ako jednofarebná fólia.
+    uv[i*4] = dist*0.25; uv[i*4+1] = 0;
+    uv[i*4+2] = dist*0.25; uv[i*4+3] = 1;
     const x = ptsFlat[2*i], z = ptsFlat[2*i+1];
     const a = Math.max(0,i-1)*2, b = Math.min(n-1,i+1)*2;
     let dx = ptsFlat[b]-ptsFlat[a], dz = ptsFlat[b+1]-ptsFlat[a+1];
@@ -90,6 +97,7 @@ export function buildWall(ptsFlat, lateral, y0, y1, mat, sArr){
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(pos,3));
+  g.setAttribute("uv", new THREE.BufferAttribute(uv,2));
   g.setIndex(idx);
   g.computeVertexNormals();
   S.DYN_GEO.push(g);
@@ -312,12 +320,20 @@ export function buildRoads(){
   buildStrip(post, 0.15, lY, S.MAT.white, 0, postS);
   // mostovka, zábradlá a piliere — len ak existuje skutočný most (dĺžka > 0)
   if(S.bridgeS1 > S.bridgeS0){
-    const [deck] = routeSamplesFlat(S.bridgeS0-2, S.bridgeS1+2, 2);
+    const [deck, deckS] = routeSamplesFlat(S.bridgeS0-2, S.bridgeS1+2, 2);
     buildStrip(deck, 4.5, S.DECK_Y, S.MAT.bridge);          // mostovka 9 m, tmavý asfalt
     buildStrip(deck, 0.45, S.DECK_Y+0.03, S.MAT.cycle, 2.85); // červené cyklopruhy
     buildStrip(deck, 0.45, S.DECK_Y+0.03, S.MAT.cycle, -2.85);
     buildStrip(deck, 0.5, S.DECK_Y+0.06, S.MAT.sidewalk, 3.8); // svetlé chodníky
     buildStrip(deck, 0.5, S.DECK_Y+0.06, S.MAT.sidewalk, -3.8);
+    // Rímsa mosta: betónový pás 0,55 m pod okrajom mostovky. Mostovka je len
+    // rovina s nulovou hrúbkou — zospodu a z brehu bola vidieť otvorená hrana.
+    // Materiál obrubníka je DoubleSide, takže rímsa je viditeľná z oboch strán
+    // (buildWall robí jednu stenu s normálou dovnútra).
+    const fasBot = function(x, z, s){ return routeDeckY(x, z, s)-0.55; };
+    const fasTop = function(x, z, s){ return routeDeckY(x, z, s)+0.04; };
+    buildWall(deck, 4.5, fasBot, fasTop, S.MAT.curb, deckS);
+    buildWall(deck, -4.5, fasBot, fasTop, S.MAT.curb, deckS);
     // zábradlá sprevádzajú aj nájazdy (y0 = terén, y1 = vozovka + 1 m)
     const [rail, railS] = routeSamplesFlat(S.bridgeS0-S.RAMP_LEN, S.bridgeS1+S.RAMP_LEN, 2);
     const railTop = function(x, z, s){ return routeDeckY(x, z, s)+1.0; };
@@ -413,6 +429,35 @@ export function buildRoundabouts(){
   order.sort(function(a,b){ return a[0]-b[0]; });
   const rank = [];
   for(let k=0;k<order.length;k++){ rank[order[k][1]] = k; }
+  // Obrubník ostrovčeka: prstenec + valcová stena, všetky kruháče v JEDNOM
+  // merge (1 draw call). Bez neho tráva končí 30 cm nad asfaltom otvorenou
+  // hranou a zospodu je vidieť dieru do terénu.
+  const cbPos = [], cbUV = [], cbIdx = [];
+  const curbRing = (cx, cz, rOut, band, yTop, yBot, seg) => {
+    const base = cbPos.length/3;
+    for(let k=0;k<=seg;k++){
+      const a = k/seg*Math.PI*2, ca = Math.cos(a), sa = Math.sin(a);
+      cbPos.push(cx+ca*(rOut-band), yTop, cz+sa*(rOut-band),
+                 cx+ca*rOut,         yTop, cz+sa*rOut);
+      cbUV.push(k/seg*Math.PI*2*rOut*0.25, 0, k/seg*Math.PI*2*rOut*0.25, band*0.25);
+    }
+    for(let k=0;k<seg;k++){
+      const b = base + k*2;
+      cbIdx.push(b, b+2, b+1, b+1, b+2, b+3);
+    }
+    // vonkajšia stena prstenca (normála von z kruháča)
+    const base2 = cbPos.length/3, h = yTop - yBot;
+    for(let k=0;k<=seg;k++){
+      const a = k/seg*Math.PI*2, ca = Math.cos(a), sa = Math.sin(a);
+      cbPos.push(cx+ca*rOut, yTop, cz+sa*rOut,
+                 cx+ca*rOut, yBot, cz+sa*rOut);
+      cbUV.push(k*rOut*Math.PI*2/seg*0.25, 0, k*rOut*Math.PI*2/seg*0.25, h*0.25);
+    }
+    for(let k=0;k<seg;k++){
+      const b = base2 + k*2;
+      cbIdx.push(b, b+2, b+1, b+1, b+2, b+3);
+    }
+  };
   // okruhy + ostrovčeky VŠETKÝCH kruháčov mesta
   const all = S.osm.rounds;
   for(let i=0;i<all.length;i++){
@@ -458,10 +503,25 @@ export function buildRoundabouts(){
     islGeo.computeVertexNormals();
     S.DYN_GEO.push(islGeo);
     // Raycaster zhora nadol: ostrovček presne na terén
+    const islY = groundRayY(all[i][0], all[i][1], rgy)+0.30;
     const isl = new THREE.Mesh(islGeo, S.MAT.island);
-    isl.position.set(all[i][0], groundRayY(all[i][0], all[i][1], rgy)+0.30, all[i][1]);
+    isl.position.set(all[i][0], islY, all[i][1]);
     S.scene.add(isl);
     staticDone(isl, true, true);
+    // obrubník okolo ostrovčeka (0,35 m široký, 2 cm nad trávou). Stena ide
+    // 0,35 m POD terén, aby na svahu nič netrčalo ani neviselo.
+    curbRing(all[i][0], all[i][1], ir, 0.35, islY+0.02, rgy-0.35, 40);
+  }
+  if (cbPos.length){
+    const cbg = new THREE.BufferGeometry();
+    cbg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(cbPos), 3));
+    cbg.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(cbUV), 2));
+    cbg.setIndex(cbIdx);
+    cbg.computeVertexNormals();
+    S.DYN_GEO.push(cbg);
+    const cbm = new THREE.Mesh(cbg, S.MAT.curb);
+    S.scene.add(cbm);
+    staticDone(cbm, false, true);
   }
   // pamätník stojacej kolóny na jednotke (prvý v smere úniku) — len ak existuje kruháč
   if (S.osm.roundabouts && S.osm.roundabouts.length) {
