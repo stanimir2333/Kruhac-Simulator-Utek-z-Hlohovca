@@ -162,8 +162,20 @@ export function ensureVegShapes(){
   trunkMain.translate(0, 1.45, 0);
   const trunkRoot = new THREE.CylinderGeometry(0.30, 0.52, 0.55, 12);
   trunkRoot.translate(0, 0.22, 0);
-  S.GEO.trunkV = mergeGeometries([trunkMain, trunkRoot]);
-  trunkMain.dispose(); trunkRoot.dispose();
+  // B32: tri konáre pod korunou — holý kmeň s guľou navrchu vyzeral ako
+  // lízanka. Konáre sú súčasťou tej istej inštancovanej geometrie (0 DC navyše)
+  // a pod korunou vytvoria prirodzené rozvetvenie, ktoré je vidieť zblízka.
+  const trunkParts = [trunkMain, trunkRoot];
+  for (let b = 0; b < 3; b++) {
+    const br = new THREE.CylinderGeometry(0.055, 0.13, 1.55, 7);
+    br.translate(0, 0.775, 0);
+    br.rotateZ(0.62 + b * 0.06);
+    br.rotateY(b * Math.PI * 2 / 3 + 0.4);
+    br.translate(0, 2.05, 0);
+    trunkParts.push(br);
+  }
+  S.GEO.trunkV = mergeGeometries(trunkParts);
+  for (const g of trunkParts) g.dispose();
   // GTA IV Aesthetic: Multi-layer deciduous canopy (outer shell + inner core layers)
   const deciduousLobes = [
     // Outer dome envelope

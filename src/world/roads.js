@@ -2,7 +2,7 @@
 // Nové detaily mesta (chodníky, stredové čiary) sú na konci: buildRoadDetails().
 import * as THREE from 'three';
 import { S } from './shared.js';
-import { getTerrainHeight, riverBedY, meshSample, wheelGroundY, sxNoise } from './height.js';
+import { getTerrainHeight, meshSample, wheelGroundY, sxNoise } from './height.js';
 import { groundRayY, staticDone, gridAdd, gridQuery, GQ_MAX } from './ground.js';
 import { makeLabel } from './textures.js';
 import { regLabel } from './labels.js';
@@ -340,18 +340,10 @@ export function buildRoads(){
     const fasTop = function(x, z, s){ return routeDeckY(x, z, s)+0.04; };
     buildWall(deck, 4.5, fasBot, fasTop, S.MAT.curb, deckS);
     buildWall(deck, -4.5, fasBot, fasTop, S.MAT.curb, deckS);
-    // zábradlá sprevádzajú aj nájazdy (y0 = terén, y1 = vozovka + 1 m)
-    const [rail, railS] = routeSamplesFlat(S.bridgeS0-S.RAMP_LEN, S.bridgeS1+S.RAMP_LEN, 2);
-    const railTop = function(x, z, s){ return routeDeckY(x, z, s)+1.0; };
-    buildWall(rail, 4.35, rY, railTop, S.MAT.rail, railS);  // modré zábradlá
-    buildWall(rail, -4.35, rY, railTop, S.MAT.rail, railS);
-    // piliere POD mostovkou až na dno koryta Váhu (dno z OSM koryta)
-    for(let k=0;k<5;k++){
-      const s = S.bridgeS0 + (S.bridgeS1-S.bridgeS0)*(0.12 + k*0.19);
-      routePose(s, S._v1, S._hWrap, 0);
-      const bot = riverBedY(S._v1.x, S._v1.z)-1.2;
-      putBox(S.MAT.pillar, 7, S.DECK_Y-bot, 3, S._v1.x, (S.DECK_Y+bot)/2, S._v1.z, S._hWrap.v);
-    }
+    // Zábradlia, zvodidlá (New Jersey), piliere, nosníky, dilatačné škáry
+    // a pouličné lampy stavia src/world/bridge.js — jeden modul, ktorý beží
+    // hneď po buildRoads (main.js). Sem nepatria: modré steny a kvádrové
+    // piliere boli provizórium, ktoré tento modul nahrádza.
   }
   const [esc] = routeSamplesFlat(S.routeLen-14, S.routeLen-4, 1); // úniková brána
   buildStrip(esc, 4, function(x, z){ return getTerrainHeight(x, z)+0.21; }, S.MAT.escape);

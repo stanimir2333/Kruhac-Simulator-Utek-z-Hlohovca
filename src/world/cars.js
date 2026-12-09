@@ -14,6 +14,10 @@ import { S } from './shared.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+// B32: karoséria nie je zložená z kváder — je to loftovaný trup (priečne rezy
+// sa plynule menia v šírke/výške), takže blatníky sa vydúvajú nad kolesá a nos
+// aj chvost sa zvažujú. Jeden BufferGeometry = 1 draw call.
+import { buildBodyGeo, buildWheelArches, OCTAVIA_BODY, RX7_BODY } from './carbody.js';
 
 // B31: RoundedBoxGeometry = BoxGeometry s hoblinami na hranách (bevel).
 // Hlavné hmoty karosérie (spodok, kapota, hatch, strecha) mali tvrdé 90° hrany
@@ -29,9 +33,6 @@ function rbox(w, h, d, r, seg = 3) {
 // Octavia I je skladaná z jednoduchých dielov. Pravidlo usadenia: ozdobný diel je
 // vždy 1–3 cm zapustený do nosného (drží bez medzery) a 2–4 cm trčí von (je vidieť).
 // Žiadne dve líce nesmú byť koplanárne (z-fighting) a dutiny (vidieť skrz auto).
-const lowerBodyGeo = rbox(1.8, 0.42, 4.16, 0.12);
-const hoodGeo = rbox(1.72, 0.19, 1.16, 0.06);
-const hatchGeo = rbox(1.72, 0.22, 0.94, 0.07);
 const roofGeo = rbox(1.62, 0.13, 1.5, 0.05);
 const sideGlassGeo = rbox(0.035, 0.63, 1.42, 0.016, 2);
 const screenGeo = rbox(1.5, 0.055, 0.7, 0.024, 2);
@@ -72,6 +73,17 @@ for (const sy of [-0.085, 0.085]) {
   tw.translate(0, sy, 0);
   wheelParts.push(tw);
 }
+// B32: priečne zárezy behúňa — bez nich je pneu z blízka hladký čierny valec.
+// 30 klinov mierne nad polomerom (6 mm) vytvorí vzor, ktorý sa pri točení
+// striedavo chytá svetla; sú súčasťou tej istej geometrie (0 draw callov).
+const treadGeo = new THREE.BoxGeometry(0.020, 0.250, 0.070);
+for (let k = 0; k < 30; k++) {
+  const tr = treadGeo.clone();
+  tr.translate(0.328, 0, 0);
+  tr.rotateY(k * Math.PI * 2 / 30);
+  wheelParts.push(tr);
+}
+treadGeo.dispose();
 const wheelGeo = mergeGeometries(wheelParts);
 for (const gp of wheelParts) gp.dispose();
 // Ráfik = zliatok: valec + 5 lúčov + stredový poklop v JEDNEJ geometrii
@@ -129,9 +141,6 @@ caliperMat.userData.shared = true;
 
 // ---------- RX-7 FD: šírka 1,85 m, dĺžka 4,30 m, výška 1,23 m ----------
 // Nosné hmoty taktiež s hoblovanou hranou (rovnaký vzor ako Octavia vyššie).
-const rxBodGeo = rbox(1.84, 0.40, 4.02, 0.12);
-const rxHoodGeo = rbox(1.72, 0.16, 1.60, 0.05);
-const rxNoseGeo = rbox(1.80, 0.14, 0.34, 0.045, 2);
 const rxRoofGeo = rbox(1.42, 0.09, 1.05, 0.03, 2);
 const rxGlassGeo = rbox(1.40, 0.05, 0.78, 0.022, 2);
 const rxHatchGlassGeo = rbox(1.36, 0.05, 0.85, 0.022, 2);
@@ -139,9 +148,6 @@ const rxSideGlassGeo = rbox(0.035, 0.36, 1.05, 0.016, 2);
 const rxWindowPillarGeo = rbox(0.05, 0.32, 0.06, 0.016, 2);
 const rxDoorSeamGeo = new THREE.BoxGeometry(0.012, 0.18, 0.012);
 const rxSillGeo = rbox(0.04, 0.08, 1.68, 0.015, 2);
-const rxDeckGeo = rbox(1.70, 0.18, 0.55, 0.05);
-const rxFenderGeo = rbox(0.14, 0.14, 1.10, 0.04, 2);
-const rxRearPanelGeo = rbox(1.80, 0.20, 0.16, 0.05, 2);
 const rxWingGeo = rbox(1.58, 0.05, 0.34, 0.02, 2);
 const rxStalkGeo = new THREE.BoxGeometry(0.06, 0.18, 0.10);
 const rxPopGeo = rbox(0.40, 0.06, 0.26, 0.018, 2);
@@ -216,30 +222,33 @@ function addInterior(parent, sport = false) {
   parent.add(wheel);
 }
 
-function wheels(parent, zf = 1.35, zr = -1.35, rimColor = 0xc9cdcb) {
+function wheels(parent, shell, zf = 1.35, zr = -1.35, rimColor = 0xc9cdcb) {
   const list = [];
   const mat = std(0x141414, 0.9, 0.1);
   const rimMat = std(rimColor, 0.38, 0.45);
   rimMat.envMapIntensity = 0.8; // ráfik je leštený kov — odraz oblohy živý
   for (const [sx, sz] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) {
     const z = sz > 0 ? zf : zr;
+    // Každé koleso je skupina: vonkajší Group sa natáča podľa riadenia (A/D),
+    // vnútorné meshe sa točia okolo osi X. Bez skupiny by sa yaw a spin
+    // miešali v jednej Euler-rotácii a koleso by sa pri zatočení prevrátilo.
+    const wg = new THREE.Group();
+    wg.position.set(sx * 0.82, 0.33, z);
     const w = new THREE.Mesh(wheelGeo, mat);
-    w.rotation.z = Math.PI / 2;
-    w.position.set(sx * 0.82, 0.33, z);
+    w.rotation.z = Math.PI / 2;   // os valca Y → svetové X (os kolesa)
     w.castShadow = true;
-    parent.add(w);
+    wg.add(w);
     // Ráfik je užší než pneu (0,24 < 0,26) — netrčí do boku z bočnice.
     const rim = new THREE.Mesh(rimGeo, rimMat);
     rim.rotation.z = Math.PI / 2;
-    rim.position.set(sx * 0.825, 0.33, z);
-    parent.add(rim);
-    // Tlmič brzdy je STATICKÝ (netočí sa) — do listu ho nechám, syncMesh
-    // rotuje len členy listu (pneu + ráfik). Sedí za lúčmi, vidno ho cez rebrá.
-    const cal = new THREE.Mesh(caliperGeo, caliperMat);
-    cal.position.set(sx * 0.80, 0.33, z + (sz > 0 ? 0.13 : -0.13));
-    parent.add(cal);
-    list.push(w);
-    list.push(rim);
+    rim.position.x = sx * 0.005;  // 5 mm von z bočnice
+    wg.add(rim);
+    parent.add(wg);
+    // Tlmič brzdy je STATICKÝ (netočí sa) — patrí do `shell`, takže sa pri
+    // merge zlúči do jedného meshu s ostatnými kliešťami (4 → 1 draw call).
+    // Sedí za lúčmi ráfika, vidno ho cez rebrá.
+    box(shell, caliperGeo, caliperMat, sx * 0.80, 0.33, z + (sz > 0 ? 0.13 : -0.13));
+    list.push({ g: wg, spin: [w, rim], front: sz > 0 });
   }
   return list;
 }
@@ -252,6 +261,73 @@ function box(parent, geo, mat, x, y, z, shadow = false) {
   return mesh;
 }
 
+// Tmavý podbeh (statický materiál zdieľaný oboma autami).
+const wellMat = new THREE.MeshStandardMaterial({ color: 0x07080a, roughness: 0.98, metalness: 0.0 });
+wellMat.userData.shared = true;
+
+// Kolesové jamky + lem blatníka. Dve geometrie pre 4 kolesá = 2 meshe namiesto 8.
+function addWheelArches(parent, wheelZ, axleY, hw, bodyMat) {
+  const { wells, lips } = buildWheelArches(wheelZ, axleY, hw);
+  const wg = mergeGeometries(wells);
+  const lg = mergeGeometries(lips);
+  for (const g of wells) g.dispose();
+  for (const g of lips) g.dispose();
+  if (wg) parent.add(new THREE.Mesh(wg, wellMat));
+  if (lg) parent.add(new THREE.Mesh(lg, bodyMat));
+}
+
+// ---------- ZLÚČENIE STATICKÝCH DIELOV KAROSÉRIE ----------
+// Procedurálne auto bolo ~60 samostatných Mesh-ov = ~60 draw callov len pre
+// hráča. Všetky diely karosérie sú statické (kolesá sú mimo `shell`), takže sa
+// dajú zlúčiť PER MATERIÁL do jedného meshu: lak, sklo, čierny plast, chróm,
+// svetlá…  Zostane ~8 draw callov a rovnaký vzhľad. Kolesá sa NESMÚ zlučovať
+// (točia sa) — sú v samostatnej skupine `g`, nie v `shell`.
+function mergeCarMeshes(shell) {
+  shell.updateMatrixWorld(true);
+  const toLocal = new THREE.Matrix4().copy(shell.matrixWorld).invert();
+  const groups = new Map();
+  const used = [];
+  shell.traverse((o) => {
+    if (!o.isMesh) return;
+    // Kľúč = materiál. Rozdelenie podľa castShadow by karosériu rozbilo na
+    // dve skupiny (strecha castí, lišty nie) — zlúčený mesh ale dedí `some`
+    // vlastnosť, takže tiene zostanú len tam, kde ich niektorý diel mal.
+    const key = o.material.uuid;
+    let gr = groups.get(key);
+    if (!gr) {
+      gr = { mat: o.material, cast: false, recv: false, list: [] };
+      groups.set(key, gr);
+    }
+    if (o.castShadow) gr.cast = true;
+    if (o.receiveShadow) gr.recv = true;
+    const local = new THREE.Matrix4().multiplyMatrices(toLocal, o.matrixWorld);
+    let geo = o.geometry.clone();
+    if (geo.index) geo = geo.toNonIndexed();
+    geo.applyMatrix4(local);
+    // mergeGeometries potrebuje rovnakú množinu atribútov v celej skupine.
+    for (const name in geo.attributes) {
+      if (name !== 'position' && name !== 'normal' && name !== 'uv') geo.deleteAttribute(name);
+    }
+    gr.list.push(geo);
+    used.push(o);
+  });
+  for (const o of used) o.parent.remove(o);
+  groups.forEach((gr) => {
+    // Materiál bez mapy UV nepotrebuje — niektoré pomocné telesá UV nemajú.
+    const hasUV = gr.list.every((g) => !!g.attributes.uv);
+    if (!hasUV) for (const g of gr.list) g.deleteAttribute('uv');
+    const merged = mergeGeometries(gr.list, false);
+    for (const g of gr.list) g.dispose();
+    if (!merged) return;
+    merged.computeBoundingSphere();
+    const mesh = new THREE.Mesh(merged, gr.mat);
+    mesh.castShadow = gr.cast;
+    mesh.receiveShadow = gr.recv;
+    mesh.userData.ownedGeo = true;
+    shell.add(mesh);
+  });
+}
+
 function octaviaDetails(parent, bodyMat) {
   const dark = std(0x11161a, 0.72, 0.12);
   const glass = carGlass();
@@ -260,9 +336,9 @@ function octaviaDetails(parent, bodyMat) {
   const plate = S.MAT.plate;   // EČV s textúrou (HC 123 AB, modrý pás EÚ)
 
   // Dlhá kapota, kompaktná kabína a zrezaná zadná časť: Octavia I liftback.
-  box(parent, lowerBodyGeo, bodyMat, 0, 0.66, 0, true);
-  box(parent, hoodGeo, bodyMat, 0, 0.9, 1.24, true);
-  box(parent, hatchGeo, bodyMat, 0, 0.91, -1.48, true);
+  // Trup = loft (blatníky, nos, chvost), strecha a sklá ostávajú samostatné.
+  const shellGeo = buildBodyGeo(OCTAVIA_BODY);
+  box(parent, shellGeo, bodyMat, 0, 0, 0, true);
   box(parent, roofGeo, bodyMat, 0, 1.53, -0.22, true);
 
   // Bočné sklo siaha až 1 cm do karosérie (0,86 < 0,87) — žiadna diera pod oknami.
@@ -299,16 +375,18 @@ function octaviaDetails(parent, bodyMat) {
   const rearScreen = box(parent, rearScreenGeo, glass, 0, 1.24, -1.225);
   rearScreen.rotation.x = -0.6;
   addInterior(parent);
-  // Kryty pod sklami: čelný leží na kapote, zadný na kufri.
-  box(parent, cowlFGeo, bodyMat, 0, 1.02, 0.85, true);
-  box(parent, cowlRGeo, bodyMat, 0, 1.0, -1.36, true);
+  addWheelArches(parent, 1.35, 0.33, 0.905, bodyMat);
+  // Kryty pod sklami: čelný leží na kapote, zadný na kufri. Sedia na novom
+  // (nižšom) vrchu trupu, inak by pod čelným sklom zostala viditeľná škára.
+  box(parent, cowlFGeo, bodyMat, 0, 0.972, 0.85, true);
+  box(parent, cowlRGeo, bodyMat, 0, 0.965, -1.36, true);
 
   // Predok: nárazník trčí 6 cm z karosérie (čelo 2,14 vs 2,08). Maska je chrbtom
   // v karosérii a čelom 0,5 cm pred nárazníkom; svetlá 3 cm. ŠPZ na nárazníku.
   box(parent, bumperGeo, bumper, 0, 0.51, 2.08);
   box(parent, bumperGeo, bumper, 0, 0.51, -2.08);
   // Lip spojlera na hrane kufru (trčí 3 cm za zadkom, päta 1 cm v kufru).
-  box(parent, spoilerGeo, dark, 0, 1.00, -1.86, true);
+  box(parent, spoilerGeo, dark, 0, 0.952, -1.86, true);
   box(parent, grilleGeo, dark, -0.28, 0.71, 2.105);
   box(parent, grilleGeo, dark, 0.28, 0.71, 2.105);
   const grilleTrim = std(0x596168, 0.42, 0.48);
@@ -476,7 +554,8 @@ export function buildPlayerMesh(color = 0xffb000, carId = 'octavia') {
   if (carId === 'rx7') {
     rx7Details(rig.shell, bodyMat);
     rx7Lights(rig.shell);
-    const wh = wheels(g, 1.38, -1.38, 0x6a6f74); // tmavé športové ráfika
+    const wh = wheels(g, rig.shell, 1.38, -1.38, 0x6a6f74); // tmavé športové ráfika
+    mergeCarMeshes(rig.shell);
     return { group: g, body: rig.body, bodyMat, wheels: wh, spin: 0 };
   }
   // OBJ model Octavie (skoda_*.obj) mal problémy s orientáciou/škálovaním a
@@ -489,7 +568,8 @@ export function buildPlayerMesh(color = 0xffb000, carId = 'octavia') {
   }
   octaviaDetails(rig.shell, bodyMat);
   lights(rig.shell, 0.76, 2.11);
-  const wh = wheels(g);
+  const wh = wheels(g, rig.shell);
+  mergeCarMeshes(rig.shell);
   return { group: g, body: rig.body, bodyMat, wheels: wh, spin: 0 };
 }
 
@@ -501,25 +581,16 @@ function rx7Details(parent, bodyMat) {
   const bumper = std(0x232527, 0.68, 0.2);
   const plate = S.MAT.plate;
 
-  // Nosný turb = 1,84 × 0,40 × 4,02 (rovnaká stopy ako Octavia, len nižšie).
-  box(parent, rxBodGeo, bodyMat, 0, 0.60, 0, true);
-  box(parent, rxHoodGeo, bodyMat, 0, 0.84, 1.20, true);
-  box(parent, rxNoseGeo, bodyMat, 0, 0.70, 1.96, true);
-  box(parent, rxRoofGeo, bodyMat, 0, 1.26, -0.12, true);
-  box(parent, rxDeckGeo, bodyMat, 0, 0.78, -1.80, true);
-  box(parent, rxRearPanelGeo, bodyMat, 0, 0.62, -2.02, true);
-
-  // Štyri fender nadstavby nad kolesami — športová rovná línia (FD vzhľad).
-  box(parent, rxFenderGeo, bodyMat, -0.88, 0.60, 1.38, true);
-  box(parent, rxFenderGeo, bodyMat, 0.88, 0.60, 1.38, true);
-  box(parent, rxFenderGeo, bodyMat, -0.88, 0.60, -1.38, true);
-  box(parent, rxFenderGeo, bodyMat, 0.88, 0.60, -1.38, true);
+  // Nosný trup = loft RX-7 FD: dlhá nízka kapota, vypuklé blatníky, fastback.
+  const shellGeo = buildBodyGeo(RX7_BODY);
+  box(parent, shellGeo, bodyMat, 0, 0, 0, true);
+  box(parent, rxRoofGeo, bodyMat, 0, 1.24, -0.12, true);
 
   // Sklá: čelné veľmi šikmé (0,82 rad), zadný fastback sa klope k chvostu.
   for (const sx of [-1, 1]) {
-    box(parent, rxSideGlassGeo, glass, sx * 0.72, 1.04, -0.12);
+    box(parent, rxSideGlassGeo, glass, sx * 0.72, 1.02, -0.12);
     for (const z of [-0.44, -0.10, 0.24]) {
-      box(parent, rxWindowPillarGeo, dark, sx * 0.74, 1.04, z);
+      box(parent, rxWindowPillarGeo, dark, sx * 0.74, 1.02, z);
     }
     box(parent, rxDoorSeamGeo, dark, sx * 0.926, 0.57, 0.24);
     box(parent, rxDoorSeamGeo, dark, sx * 0.926, 0.57, -0.48);
@@ -530,14 +601,15 @@ function rx7Details(parent, bodyMat) {
   }
   const screen = box(parent, rxGlassGeo, glass, 0, 1.02, 0.62);
   screen.rotation.x = 0.82;
-  const hatch = box(parent, rxHatchGlassGeo, glass, 0, 1.06, -0.86);
-  hatch.rotation.x = -1.0;
+  const hatch = box(parent, rxHatchGlassGeo, glass, 0, 0.98, -0.86);
+  hatch.rotation.x = -0.9;
   addInterior(parent, true);
+  addWheelArches(parent, 1.38, 0.33, 0.93, bodyMat);
 
   // Pop-upky ZDVIHNUTÉ: kryt stojí na kapote (päta 1 cm v nej), šošovka čelom
   // pred ním — svetlá dokresľujú rx7Lights() (emisívne).
   for (const sx of [-1, 1]) {
-    box(parent, rxPopGeo, dark, sx * 0.46, 0.96, 1.88);
+    box(parent, rxPopGeo, dark, sx * 0.46, 0.855, 1.88);
   }
 
   // Nárazníky zdieľajú geometriu s Octaviou (bumperGeo), ŠPZ na oboch koncoch,
@@ -549,9 +621,9 @@ function rx7Details(parent, bodyMat) {
   box(parent, badgeGeo, std(0x8cb9a3, 0.3, 0.4), 0, 0.80, -2.09);
 
   // Krídlo FD na stonkách nad kufrom (stemky 1 cm vsadou v kufri).
-  box(parent, rxStalkGeo, dark, -0.62, 0.97, -1.82);
-  box(parent, rxStalkGeo, dark, 0.62, 0.97, -1.82);
-  box(parent, rxWingGeo, dark, 0, 1.09, -1.88, true);
+  box(parent, rxStalkGeo, dark, -0.62, 0.95, -1.82);
+  box(parent, rxStalkGeo, dark, 0.62, 0.95, -1.82);
+  box(parent, rxWingGeo, dark, 0, 1.07, -1.88, true);
 
   // Dvojvýfuk: dva kruhové tipy pod chvostom, ~7 cm trčia z nárazníka.
   for (const sx of [-1, 1]) {
@@ -566,7 +638,7 @@ function rx7Details(parent, bodyMat) {
 function rx7Lights(parent) {
   for (const sx of [-1, 1]) {
     const h = new THREE.Mesh(rxHeadGeo, headMat);
-    h.position.set(sx * 0.46, 0.925, 1.98);
+    h.position.set(sx * 0.46, 0.865, 1.98);
     parent.add(h);
     const t = new THREE.Mesh(rxTailGeo, tailMat);
     t.position.set(sx * 0.62, 0.70, -2.09);
@@ -574,16 +646,17 @@ function rx7Lights(parent) {
   }
 }
 
-/** Recycle pri výmene auta v garáži: len materiály (geometrie sú zdieľané). */
+/** Recycle pri výmene auta v garáži: zlúčené geometrie sú vlastnené autom. */
 export function disposeCarMesh(m) {
   m?.group?.traverse?.((o) => {
+    if (o.userData?.ownedGeo) o.geometry?.dispose?.();
     const mat = o.material;
-    if (mat && !mat.userData.shared) mat.dispose?.();
+    if (mat && mat.userData && !mat.userData.shared) mat.dispose?.();
   });
 }
 
 /** Spoločný sync: poloha + natočenie + točenie kolies. */
-export function syncMesh(m, x, y, z, h, speed, dt, pitch = 0, roll = 0) {
+export function syncMesh(m, x, y, z, h, speed, dt, pitch = 0, roll = 0, steer = 0) {
   m.group.position.set(x, y, z);
   m.group.rotation.y = h;
   // Karoséria sa nakláňa (dive/squat/roll) okolo svojho stredu, kolesá ostávajú
@@ -594,5 +667,18 @@ export function syncMesh(m, x, y, z, h, speed, dt, pitch = 0, roll = 0) {
     body.rotation.z = roll;
   }
   m.spin += speed * dt * 2.2;
-  for (const w of m.wheels) w.rotation.x = m.spin;
+  // Predné kolesá sa natáčajú podľa smeru jazdy (car.steer −1..1). Uhol je
+  // vizuálny (max ~28°), fyziku riadenia nemení. Zadné kolesá len točia.
+  // steer +1 = doľava a fyzika zvyšuje heading (forward sa stáča k +X) — kolesá
+  // musia ísť rovnakým smerom, preto kladné znamienko.
+  const steerAngle = steer * 0.49;
+  for (const w of m.wheels) {
+    if (w && w.g) {
+      w.g.rotation.y = w.front ? steerAngle : 0;
+      w.spin[0].rotation.x = m.spin;
+      w.spin[1].rotation.x = m.spin;
+    } else if (w) {
+      w.rotation.x = m.spin; // starý formát (keby niekto volal s plochým zoznamom)
+    }
+  }
 }

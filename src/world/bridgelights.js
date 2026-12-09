@@ -14,8 +14,11 @@ import { dayness } from './daynight.js';
 
 // ---------- KONFIG ----------
 const STEP_M = 6;          // rozostup svetiel pozdĺž zábradlia
-const LAT = 4.6;           // priečna pozícia pri zábradlí (stena 4.35, top +1.0)
-const LIGHT_Y = 1.18;      // výška nad mostovkou (tesne nad zábradlím)
+// B32: zábradlie je teraz oceľová rúra na stĺpoch (src/world/bridge.js) na
+// lat ±4,28 s rúčkou 1,10 m nad mostovkou. Dúhové gule sedí na nej — predtým
+// viseli vo vzduchu 25 cm za starou modrou stenou.
+const LAT = 4.28;          // priečna pozícia na zábradlí
+const LIGHT_Y = 1.30;      // stred gule nad rúčkou (gula má r 0,34)
 const NEAR2 = 110 * 110;   // "pri moste" — spustenie pesničky
 const NEAR_HYS2 = 128 * 128; // hysterezia pre vypnutie (nezapína/vypína pri chodení po okraji)
 const BULB_R = 0.34;
