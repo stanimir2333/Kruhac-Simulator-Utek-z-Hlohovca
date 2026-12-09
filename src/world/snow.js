@@ -13,6 +13,7 @@ const BOT = 12;        // pod kamerou sa recyklujú
 const FALL = 2.1;      // základná rýchlosť pádu (m/s)
 
 let points = null;
+let sceneRef = null;
 let n = 0;
 let px, py, pz, spd, ph;
 let seed = 20261224;
@@ -110,8 +111,11 @@ function flakeTexture() {
   return t;
 }
 
-export function initSnow(scene) {
+function ensurePoints(scene) {
   if (points) return;
+  sceneRef = scene || sceneRef;
+  if (!sceneRef) return;
+  scene = sceneRef;
   n = S.LOW_END ? 1600 : 4500;
   const pos = new Float32Array(n * 3);
   px = new Float32Array(n); py = new Float32Array(n); pz = new Float32Array(n);
@@ -142,8 +146,30 @@ export function initSnow(scene) {
   console.log('sneh: ' + n + ' vločiek');
 }
 
+// Sneh je opt-in (cheat ZIMA). Predtým bol natvrdo 0.85 celý rok, takže hra
+// začínala v bielej planine bez zelených stromov — to zabilo celú paletu.
+export function initSnow(scene) {
+  sceneRef = scene || sceneRef;
+  if (S.UNI.snow.value > 0.01) ensurePoints(sceneRef);
+}
+
+// Prepínač pokrývky + padajúcich vločiek za behu. Vracia novú hodnotu.
+export function setSnowAmount(v) {
+  const amt = Math.max(0, Math.min(1, Number(v) || 0));
+  S.UNI.snow.value = amt;
+  if (amt > 0.01) {
+    ensurePoints(sceneRef);
+    if (points) points.visible = true;
+  } else if (points) {
+    points.visible = false;
+  }
+  return amt;
+}
+
+export function getSnowAmount() { return S.UNI.snow.value; }
+
 export function updateSnow(dt, camera) {
-  if (!points) return;
+  if (!points || !points.visible || S.UNI.snow.value <= 0.01) return;
   const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
   const arr = points.geometry.attributes.position.array;
   const t = S.UNI.time.value;

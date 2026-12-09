@@ -8,6 +8,7 @@ import { nearestRoute } from '../ai/traffic.js';
 import { warpLandmark, warpCar, clearOfBuildings, toggleTurbo, LM_CASTLE, LM_URBAN, LM_STATION, WARP } from './missions.js';
 import { driveY } from '../world/height.js';
 import { setDayPhase, isDay, toggleTimeFreeze } from '../world/daynight.js';
+import { setSnowAmount, getSnowAmount } from '../world/snow.js';
 
 const CHEAT_DEFS = [
   { code: 'NOCLIP', name: 'GHOST CAM' },
@@ -26,6 +27,9 @@ const CHEAT_DEFS = [
   { code: 'DENNY', name: 'DEŇ' },
   { code: 'NOCNY', name: 'NOC' },
   { code: 'STOPCAS', name: 'ZASTAV ČAS' },
+  // Sezónna dekorácia: snehová pokrývka + padajúce vločky. Default je vypnutý,
+  // aby mesto nebolo celý rok biela planina.
+  { code: 'ZIMA', name: 'SNEH / ZIMA' },
 ];
 let CHEAT_MAX = 6;
 for (const d of CHEAT_DEFS) {
@@ -158,6 +162,12 @@ export function runCheat(i, api) {
       const fz = toggleTimeFreeze();
       toast?.(fz ? 'Čas ZASTAVENÝ — deň/noc mení len cheat (teraz ' + (isDay() ? 'deň' : 'noc') + ')'
                  : 'Čas beží ďalej');
+      break;
+    }
+    case 13: {
+      const on = getSnowAmount() <= 0.01;
+      setSnowAmount(on ? 0.85 : 0);
+      toast?.(on ? 'ZIMA: sneh zapnutý (pokrývka 85 %)' : 'ZIMA: sneh vypnutý — späť do neskorej jesene');
       break;
     }
   }

@@ -63,14 +63,16 @@ function apply() {
   const golden = Math.exp(-Math.abs(elev) * 4.5); // bump pri horizonte (východ/západ)
   // Slnko → mesiac: intenzita aj farba sa menia, pozícia ostáva (invariant tieňov).
   if (sun) {
-    const dayInt = lerp(2.5, 4.5, Math.min(1, d * 1.15));  // slop-newyork: silnejsie slnko
+    // Slnko nesmie prežiariť celú scénu (ACES potom vyblejskne horizont).
+    // 3,4 na poludnie + 0,9 hemisféra = kontrastný, ale stále čitateľný obraz.
+    const dayInt = lerp(2.0, 3.4, Math.min(1, d * 1.15));
     sun.intensity = lerp(NIGHT_SUN, dayInt, d) * (1 - 0.45 * gloom);
     _sunC.copy(C.nightSun).lerp(C.daySun, d);
     if (golden > 0.05) _sunC.lerp(C.golden, Math.min(0.85, golden));
     sun.color.copy(_sunC);
   }
-  if (fill) fill.intensity = lerp(NIGHT_FILL, 0.6, d);
-  if (hemi) hemi.intensity = lerp(0.3, 1.3, d) * (1 - 0.35 * gloom) + flash * 3;
+  if (fill) fill.intensity = lerp(NIGHT_FILL, 0.38, d);
+  if (hemi) hemi.intensity = lerp(0.22, 0.9, d) * (1 - 0.35 * gloom) + flash * 3;
   if (amb) {
     amb.color.copy(C.nightAmb);
     amb.intensity = (NIGHT_AMB + 0.12) * n + flash * 2.5;
@@ -84,7 +86,7 @@ function apply() {
       _fogC.copy(C.nightFog).lerp(C.dayFog, d);
       scene.fog.color.copy(_fogC).multiplyScalar(1 - 0.35 * gloom);
       // Noc = hustejšia hmla (svetlá lamp majú čo žiariť cez), búrka pridáva svoje.
-      scene.fog.density = 0.00022 * (1 + 0.75 * n) * (1 + 0.6 * gloom);  // slop-newyork: redsia hmla
+      scene.fog.density = 0.0003 * (1 + 0.75 * n) * (1 + 0.6 * gloom);
     }
   }
   NIGHT.value = n;

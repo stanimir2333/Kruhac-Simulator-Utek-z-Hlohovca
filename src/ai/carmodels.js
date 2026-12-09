@@ -1,377 +1,527 @@
-// src/ai/carmodels.js — geometrie TYPÓV AI áut (sedan / hatch / van / SUV).
-// GTA IV aesthetic: smooth curved bodies, proper fenders, recessed windows,
-// detailed grilles, light clusters, 3D wheel wells, roof rails, exhaust tips.
-// Vertex colors: 1.00=body paint (tinted), 0.10=dark trim, 0.38=mid-tone,
-// 0.80=chrome. Two groups per type: body (instanced color) + glass.
-// 4 types = 8 draw calls total. +Z forward, final geometry translated -0.62.
+// src/ai/carmodels.js — geometrie TYPOV AI áut (sedan / hatch / dodávka / SUV).
+// GTA IV aesthetic: hladké zaoblené karosérie z profilových loftov (nie krabice),
+// skosené čelné sklo, kabína so stĺpikmi a strechou, nadsadené blatníky, lemy
+// kolies, boky dverí, zrkadlá, mriežka, ŠPZ a svetlá. Vertex farby držia kontrast
+// (1.00 = lak, 0.10 = tmavý plast, 0.38 = stredný tón, 0.80 = chróm, červené
+// kryty svetiel). Dve groupy na typ: 0 = lak+detaily (inštančná farba), 1 = sklo.
+// 4 typy = 8 draw callov. +Z dopredu, geometria sa na konci posúva -0.62
+// (drawCars ju stavia 0.62 nad zemou, takže y v dieloch = výška nad zemou).
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const TONE_PAINT = 1.0, TONE_DARK = 0.10, TONE_MID = 0.38, TONE_CHR = 0.80;
+// Kryty svetiel: vertex farba sa násobí farbou inštancie, takže čistá biela sa
+// nedá — jasná zložka >1 aspoň prebijie lak a kryt svieti. Zadné kryty sú
+// červenkasté, takže aj na modrom aute zostanú tmavočervené.
+const TONE_LENS = [1.35, 1.32, 1.24];
+const TONE_TAIL = [0.95, 0.20, 0.16];
+const TONE_AMBER = [1.0, 0.55, 0.16];
 
-// Helper: create a smooth curved panel (extruded profile along Z)
-function curvedPanel(w, h, d, x, y, z, tone, frontTaper = 1.0, rearTaper = 1.0) {
-  // Use BoxGeometry with modified vertices for curved profile
-  const geo = new THREE.BoxGeometry(w, h, d, 6, 3, 16);
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const px = pos.getX(i);
-    const py = pos.getY(i);
-    const pz = pos.getZ(i);
-    const t = (pz + d/2) / d; // 0=front, 1=rear
-    let scaleX = 1.0;
-    if (t < 0.3) scaleX = frontTaper + (1 - frontTaper) * (t / 0.3);
-    else if (t > 0.7) scaleX = rearTaper + (1 - rearTaper) * ((1-t) / 0.3);
-    pos.setX(i, px * scaleX);
-    // Smooth side normals
-    if (Math.abs(px) > w/2 * 0.85) {
-      const nx = geo.attributes.normal.getX(i);
-      geo.attributes.normal.setX(i, Math.sign(px) * 0.5);
+// ---------- POMOCNÉ GEOMETRIE ----------
+// Farba dielu: číslo = šedý tón, pole = RGB. Vždy sa zapisuje atribút `color`,
+// lebo group 0 má material.vertexColors a inštančná farba ho násobí.
+function tint(geo, tone) {
+  const c = Array.isArray(tone) ? tone : [tone, tone, tone];
+  const n = geo.attributes.position.count;
+  const a = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    a[i * 3] = c[0]; a[i * 3 + 1] = c[1]; a[i * 3 + 2] = c[2];
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  return geo;
+}
+
+// Zaoblený kváder. seg=0 = obyčajný box (12 trojuholníkov) pre drobnosti,
+// seg=1 = 108 trojuholníkov s hladkým okrajom — len tam, kde je vidieť.
+function box(w, h, d, x, y, z, tone, r = 0.03, seg = 0) {
+  if (seg <= 0) { // RoundedBoxGeometry(seg=0) sa vráti pred skalovaním na w/h/d
+    const g = new THREE.BoxGeometry(w, h, d);
+    g.translate(x, y, z);
+    return tint(g, tone);
+  }
+  const rr = Math.max(0.004, Math.min(r, w / 2 - 0.01, h / 2 - 0.01, d / 2 - 0.01));
+  const g = new RoundedBoxGeometry(w, h, d, seg, rr);
+  g.translate(x, y, z);
+  return tint(g, tone);
+}
+
+// Valec s osou X/Y/Z (výfuk, anténa, hriadeľ).
+function cyl(x, y, z, len, rad, axis, tone, seg = 10) {
+  const g = new THREE.CylinderGeometry(rad, rad, len, seg, 1, false);
+  if (axis === 'x') g.rotateZ(Math.PI / 2);
+  else if (axis === 'z') g.rotateX(Math.PI / 2);
+  g.translate(x, y, z);
+  return tint(g, tone);
+}
+
+// Trám medzi dvoma bodmi: stĺpiky kabíny, zrkadlá. Lokálne Y = smer trámu,
+// lokálne Z = vonkajšia strana (aby zrkadlo/stĺpik neležal vnútri skla).
+function beam(ax, ay, az, bx, by, bz, w, d, tone, seg = 0) {
+  let dx = bx - ax, dy = by - ay, dz = bz - az;
+  const len = Math.hypot(dx, dy, dz) || 1;
+  dx /= len; dy /= len; dz /= len;
+  // vonkajší smer = od osi kabíny (X) a od stredu (Z)
+  let ox = (ax + bx) * 0.5, oz = (az + bz) * 0.5;
+  const olen = Math.hypot(ox, oz) || 1;
+  ox /= olen; oz /= olen;
+  const od = ox * dx + oz * dz;
+  ox -= dx * od; oz -= dz * od;
+  const on = Math.hypot(ox, oz) || 1;
+  ox /= on; oz /= on;
+  const sx = dy * oz, sy = dz * ox - dx * oz, sz = -dy * ox; // side = dir × out
+  const g = seg > 0
+    ? new RoundedBoxGeometry(w, len, d, seg, Math.min(w, d) * 0.3)
+    : new THREE.BoxGeometry(w, len, d);
+  const m = new THREE.Matrix4().makeBasis(
+    new THREE.Vector3(sx, sy, sz),
+    new THREE.Vector3(dx, dy, dz),
+    new THREE.Vector3(ox, 0, oz),
+  );
+  m.setPosition((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5);
+  g.applyMatrix4(m);
+  return tint(g, tone);
+}
+
+// Karoséria: loft prierezov pozdĺž Z. Každý rez [z, hw, yb, yt] je superelipsa
+// (p ≈ 0.42) — zaoblený obdĺžnik, teda hladké boky aj kapota, žiadne krabice.
+// Vrcholy sú zdieľané medzi rezmi, takže computeVertexNormals dá plynulý prechod.
+function hull(stations, n = 24, pw = 0.42) {
+  const pos = [], col = [], idx = [];
+  const rings = [];
+  for (let s = 0; s < stations.length; s++) {
+    const z = stations[s][0], hw = stations[s][1];
+    const yb = stations[s][2], yt = stations[s][3];
+    const cy = (yb + yt) * 0.5, hy = (yt - yb) * 0.5;
+    for (let i = 0; i < n; i++) {
+      const th = i / n * Math.PI * 2;
+      const cx = Math.cos(th), sy = Math.sin(th);
+      const x = hw * Math.sign(cx) * Math.abs(cx) ** pw;
+      const y = cy + hy * Math.sign(sy) * Math.abs(sy) ** pw;
+      rings.push(pos.length / 3);
+      pos.push(x, y, z);
+      // spodná obvodová línia stmavne (prah + podvozok v tieni)
+      const tone = (y - yb) < (yt - yb) * 0.10 ? TONE_MID : TONE_PAINT;
+      col.push(tone, tone, tone);
     }
   }
-  geo.computeVertexNormals();
-  if (x || y || z) geo.translate(x, y, z);
-  const n = pos.count;
-  const ca = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) { ca[i*3]=tone; ca[i*3+1]=tone; ca[i*3+2]=tone; }
-  geo.setAttribute('color', new THREE.BufferAttribute(ca, 3));
-  return geo;
-}
-
-// Helper: wheel well (inner fender liner)
-function wheelWell(x, y, z, tone) {
-  const geo = new THREE.CylinderGeometry(0.38, 0.38, 0.28, 12, 3, true);
-  geo.rotateX(Math.PI/2);
-  geo.translate(x, y, z);
-  const n = geo.attributes.position.count;
-  const ca = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) { ca[i*3]=tone; ca[i*3+1]=tone; ca[i*3+2]=tone; }
-  geo.setAttribute('color', new THREE.BufferAttribute(ca, 3));
-  return geo;
-}
-
-// Helper: grille mesh (horizontal bars)
-function grilleMesh(w, h, d, x, y, z, bars, tone) {
-  const parts = [];
-  for (let i = 0; i < bars; i++) {
-    const bar = new RoundedBoxGeometry(w, h, d, 1, 0.005);
-    bar.translate(x, y - i * (h + 0.008), z);
-    parts.push(bar);
+  for (let s = 0; s < stations.length - 1; s++) {
+    for (let i = 0; i < n; i++) {
+      const i2 = (i + 1) % n;
+      const a = rings[s * n + i], b = rings[s * n + i2];
+      const c = rings[(s + 1) * n + i2], d = rings[(s + 1) * n + i];
+      idx.push(a, b, c, a, c, d); // test: vonkajšia strana (pozri komentár nižšie)
+    }
   }
-  const geo = fuse(parts);
-  const n = geo.attributes.position.count;
-  const ca = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) { ca[i*3]=tone; ca[i*3+1]=tone; ca[i*3+2]=tone; }
-  geo.setAttribute('color', new THREE.BufferAttribute(ca, 3));
-  return geo;
-}
-
-// Helper: create part geometry
-function createPart(w, h, d, x, y, z, tone, rx, r, seg) {
-  const rr = Math.max(0.005, Math.min(r, w/2-0.01, h/2-0.01, d/2-0.01));
-  const g = new RoundedBoxGeometry(w, h, d, seg, rr);
-  if (rx) g.rotateX(rx);
-  g.translate(x, y, z);
-  const n = g.attributes.position.count;
-  const ca = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) { ca[i*3]=tone; ca[i*3+1]=tone; ca[i*3+2]=tone; }
-  g.setAttribute('color', new THREE.BufferAttribute(ca, 3));
+  // čelá: vejár z jedného stredu (predok +Z, zadok -Z)
+  const first = stations[0], last = stations[stations.length - 1];
+  const c0 = pos.length / 3;
+  pos.push(0, (first[2] + first[3]) * 0.5, first[0]);
+  col.push(TONE_PAINT, TONE_PAINT, TONE_PAINT);
+  const c1 = pos.length / 3;
+  pos.push(0, (last[2] + last[3]) * 0.5, last[0]);
+  col.push(TONE_PAINT, TONE_PAINT, TONE_PAINT);
+  for (let i = 0; i < n; i++) {
+    const i2 = (i + 1) % n;
+    // zadok (-Z) a predok (+Z): opačné poradie, aby normála vždy mierila von
+    idx.push(c0, rings[i2], rings[i]);
+    idx.push(c1, rings[(stations.length - 1) * n + i], rings[(stations.length - 1) * n + i2]);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3 * 2), 2));
   return g;
 }
 
-// Helper: detailed part with rounded box (backwards compatible). Vracia
-// geometriu — specy nižšie používajú aj tvar `part([], …)` priamo v poli,
-// takže bez returnu boli v CAR_TYPES.P undefined a buildTypeGeometry spadol.
-function part(list, w, h, d, x, y, z, tone, rx, r, seg) {
-  const g = createPart(w, h, d, x, y, z, tone, rx, r, seg);
+// Obrys kabíny v pôdoryse: zaoblený obdĺžnik, body zoradené z predu doprava
+// dozadu a po ľavej strane späť. Všetky rezy používajú rovnaký počet bodov,
+// takže index k je na každom reze rovnaké miesto (A/B/C stĺpiky, sklo).
+function planRing(z0, z1, hw, r, nS, nC) {
+  const rr = Math.min(r, hw * 0.9, (z1 - z0) * 0.45);
+  const pts = [];
+  const push = (x, z) => pts.push({ x, z });
+  const idx = {};
+  // predná hrana zľava doprava
+  for (let i = 0; i < nS; i++) push(-hw + rr + 2 * (hw - rr) * i / (nS - 1), z1);
+  idx.fr = pts.length;
+  for (let i = 0; i < nC; i++) { // predný pravý roh 90° -> 0°
+    const a = Math.PI / 2 * (1 - (i + 1) / (nC + 1));
+    push(hw - rr + Math.cos(a) * rr, z1 - rr + Math.sin(a) * rr);
+  }
+  idx.right = pts.length;
+  for (let i = 0; i < nS; i++) push(hw, z1 - rr - (z1 - z0 - 2 * rr) * i / (nS - 1));
+  idx.rr = pts.length;
+  for (let i = 0; i < nC; i++) { // zadný pravý roh 0° -> -90°
+    const a = -Math.PI / 2 * (i + 1) / (nC + 1);
+    push(hw - rr + Math.cos(a) * rr, z0 + rr + Math.sin(a) * rr);
+  }
+  for (let i = 0; i < nS; i++) push(hw - rr - 2 * (hw - rr) * i / (nS - 1), z0);
+  idx.rl = pts.length;
+  for (let i = 0; i < nC; i++) { // zadný ľavý roh -90° -> -180°
+    const a = -Math.PI / 2 - Math.PI / 2 * (i + 1) / (nC + 1);
+    push(-hw + rr + Math.cos(a) * rr, z0 + rr + Math.sin(a) * rr);
+  }
+  idx.left = pts.length;
+  for (let i = 0; i < nS; i++) push(-hw, z0 + rr + (z1 - z0 - 2 * rr) * i / (nS - 1));
+  idx.fl = pts.length;
+  for (let i = 0; i < nC; i++) { // predný ľavý roh 180° -> 90°
+    const a = Math.PI - Math.PI / 2 * (i + 1) / (nC + 1);
+    push(-hw + rr + Math.cos(a) * rr, z1 - rr + Math.sin(a) * rr);
+  }
+  return { pts, idx, n: pts.length, nS, nC };
+}
+
+// Kabína: sklenený pás medzi základným a horným obrysom. Stĺpiky sa kreslia
+// ako trámy na povrch; niektoré stĺpce môžu byť lak (dodávka = plné zadné boky).
+// quad dostane vonkajšiu orientáciu podľa smeru od stredu kabíny.
+function band(bottom, top, isGlass, paintList, glassList, trimY, trimTone) {
+  const n = bottom.pts.length;
+  let zmin = 1e9, zmax = -1e9;
+  for (const p of bottom.pts) { if (p.z < zmin) zmin = p.z; if (p.z > zmax) zmax = p.z; }
+  const zc = (zmin + zmax) * 0.5;
+  const f = trimY !== undefined ? (trimY - bottom.y) / (top.y - bottom.y) : 0;
+  for (let i = 0; i < n; i++) {
+    const i2 = (i + 1) % n;
+    const b0 = bottom.pts[i], b1 = bottom.pts[i2];
+    const t0 = top.pts[i], t1 = top.pts[i2];
+    const a = [b0.x, bottom.y, b0.z], b = [b1.x, bottom.y, b1.z];
+    const c = [t1.x, top.y, t1.z], d = [t0.x, top.y, t0.z];
+    // vonkajší smer v pôdoryse (od stredu kabíny)
+    const ox = (b0.x + b1.x + t0.x + t1.x) * 0.25;
+    const oz = (b0.z + b1.z + t0.z + t1.z) * 0.25 - zc;
+    // normála trojice (a,b,c); ak mieria dovnútra, prehoď poradie
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    const nx = uy * vz - uz * vy, nz = ux * vy - uy * vx;
+    const flip = (nx * ox + nz * oz) < 0;
+    let a2 = a, b2 = b;
+    if (f > 0) { // spodný tmavý lem skla (tesnenie) + sklo až nad ním
+      a2 = [a[0] + (d[0] - a[0]) * f, trimY, a[2] + (d[2] - a[2]) * f];
+      b2 = [b[0] + (c[0] - b[0]) * f, trimY, b[2] + (c[2] - b[2]) * f];
+      if (flip) pushQuad(paintList, a, a2, b2, b, trimTone);
+      else pushQuad(paintList, a, b, b2, a2, trimTone);
+    }
+    const list = isGlass(i) ? glassList : paintList;
+    if (flip) pushQuad(list, a2, d, c, b2); else pushQuad(list, a2, b2, c, d);
+  }
+}
+
+// Dve trojuholníky z 4 bodov (non-indexed), farbu doplní volajúci.
+function pushQuad(list, a, b, c, d, tone) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(
+    [...a, ...b, ...c, ...a, ...c, ...d], 3));
+  g.computeVertexNormals();
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(12), 2));
+  if (tone !== undefined) tint(g, tone);
   list.push(g);
+}
+
+// Strecha: kupola nad horným obrysom kabíny (3 medzikružia + stred).
+function roofCap(top, heights, scales) {
+  const pos = [], idx = [];
+  let cx = 0, cz = 0;
+  for (const p of top.pts) { cx += p.x / top.n; cz += p.z / top.n; }
+  const rings = [];
+  for (let r = 0; r < scales.length; r++) {
+    rings.push(pos.length / 3);
+    for (const p of top.pts) pos.push(cx + (p.x - cx) * scales[r], heights[r], cz + (p.z - cz) * scales[r]);
+  }
+  const n = top.n;
+  for (let r = 0; r < scales.length - 1; r++) {
+    for (let i = 0; i < n; i++) {
+      const i2 = (i + 1) % n;
+      const a = rings[r] + i, b = rings[r] + i2, c = rings[r + 1] + i2, d = rings[r + 1] + i;
+      idx.push(a, d, c, a, c, b);
+    }
+  }
+  const ctr = pos.length / 3;
+  pos.push(cx, heights[heights.length - 1], cz);
+  const last = rings[rings.length - 1];
+  for (let i = 0; i < n; i++) idx.push(ctr, last + i, last + (i + 1) % n);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3 * 2), 2));
   return g;
+}
+
+// Tmavý lem blatníka: polkruhový pás v rovine YZ okolo kolesa. Vonkajšia strana
+// dostane správnu orientáciu (zrkadlenie na ľavú stranu otáča winding).
+function arch(x, cz, cy, r0, r1, tone, seg = 10) {
+  const pos = [], idx = [];
+  const left = x < 0;
+  for (let i = 0; i <= seg; i++) {
+    const a = Math.PI * i / seg; // 0 = predok, PI = zadok
+    const c = Math.cos(a), s = Math.sin(a);
+    pos.push(x, cy + s * r0, cz + c * r0);
+    pos.push(x, cy + s * r1, cz + c * r1);
+  }
+  for (let i = 0; i < seg; i++) {
+    const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+    if (left) idx.push(a, b, c, b, d, c);
+    else idx.push(a, c, b, b, c, d);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3 * 2), 2));
+  return tint(g, tone);
+}
+
+// Tmavá polodisková priehlbeň za kolesom (vizuálne vyrezaný podbeh).
+function well(x, cy, cz, r, tone) {
+  const g = new THREE.CircleGeometry(r, 12, 0, Math.PI);
+  if (x > 0) g.rotateY(Math.PI / 2); else g.rotateY(-Math.PI / 2);
+  g.translate(x, cy, cz);
+  return tint(g, tone);
 }
 
 function fuse(list) {
-  // Zjednotiť indexáciu: RoundedBoxGeometry je non-indexed, BoxGeometry
-  // (curvedPanel) aj CylinderGeometry (wheelWell) indexované. mergeGeometries
-  // na miešanom poli vráti null a buildTypeGeometry spadne na `.translate`.
-  const flat = list.map((g) => (g.index ? g.toNonIndexed() : g));
+  // RoundedBoxGeometry je non-indexed, CylinderGeometry/loft indexované.
+  // mergeGeometries na miešanom poli vráti null, preto najprv zjednotiť.
+  // Atribúty musia sedieť na všetkých dieloch (color chýba pri sklenených
+  // quad-och a lakovaných stĺpcoch kabíny) — doplníme neutrálnu farbu.
+  const flat = list.map((g) => {
+    const n = g.index ? g.toNonIndexed() : g;
+    if (!n.attributes.color) tint(n, 1);
+    return n;
+  });
   const g = mergeGeometries(flat);
-  for (let i = 0; i < flat.length; i++) {
-    if (flat[i] !== list[i]) flat[i].dispose();
-  }
+  for (let i = 0; i < flat.length; i++) if (flat[i] !== list[i]) flat[i].dispose();
   for (let i = 0; i < list.length; i++) list[i].dispose();
   return g;
 }
 
 // ---------- SILUETY ----------
-// Každý typ: pole dielov [w,h,d,x,y,z,tone,rx,r,seg] pre karoséru (P) a sklo (G).
-// plus wp = nápravy (x,z), head/brake = svetlá (x,y,z od stredu), blob = tieň.
+// Každý typ: pole rezov karosérie (hull), kabína (base/top obrysy), nárazníky,
+// svetlá (head/brake = pozícia inštančných boxov z traffic.js), rázvor (wp)
+// a tieň (blob). Rozmery držia pôdorys kolízie 1.84 × 4.20 m, zrkadlá môžu
+// prevýšiť šírku o pár cm (ako reálne auto). y = výška nad zemou.
 
 const SEDAN = {
-  P: [
-    // Main body shell - smooth curved panels
-    ...(() => {
-      const parts = [];
-      // Lower body with subtle fender flares
-      parts.push(curvedPanel(1.80, 0.50, 4.20, 0, 0.62, 0, TONE_PAINT, 0.92, 0.92));
-      // Hood
-      parts.push(curvedPanel(1.72, 0.16, 1.30, 0, 0.90, 1.38, TONE_PAINT, 0.95, 1.0));
-      // Trunk
-      parts.push(curvedPanel(1.72, 0.16, 1.00, 0, 0.90, -1.52, TONE_PAINT, 1.0, 0.88));
-      // Roof
-      parts.push(curvedPanel(1.58, 0.12, 1.60, 0, 1.40, -0.10, TONE_PAINT, 1.0, 1.0));
-      return parts;
-    })(),
-    // Front fender flares
-    ...(() => {
-      const parts = [];
-      for (const sx of [-1, 1]) {
-        parts.push(curvedPanel(0.22, 0.35, 0.8, sx * 0.92, 0.75, 1.1, TONE_PAINT));
-        parts.push(wheelWell(sx * 0.85, 0.33, 1.35, TONE_DARK));
-        parts.push(curvedPanel(0.22, 0.35, 0.8, sx * 0.92, 0.75, -1.1, TONE_PAINT));
-        parts.push(wheelWell(sx * 0.85, 0.33, -1.35, TONE_DARK));
-      }
-      return parts;
-    })(),
-    // Pillars
-    part([], 0.07, 0.56, 0.10, 0.74, 1.18, 0.60, TONE_PAINT, -0.50, 0.03, 1),
-    part([], 0.07, 0.56, 0.10, -0.74, 1.18, 0.60, TONE_PAINT, -0.50, 0.03, 1),
-    part([], 0.07, 0.56, 0.10, 0.74, 1.18, -0.88, TONE_PAINT, 0.45, 0.03, 1),
-    part([], 0.07, 0.56, 0.10, -0.74, 1.18, -0.88, TONE_PAINT, 0.45, 0.03, 1),
-    part([], 0.05, 0.50, 0.07, 0.77, 1.16, -0.12, TONE_DARK, 0, 0.02, 1),
-    part([], 0.05, 0.50, 0.07, -0.77, 1.16, -0.12, TONE_DARK, 0, 0.02, 1),
-    // Bumpers
-    part([], 1.84, 0.24, 0.20, 0, 0.50, 2.04, TONE_PAINT, 0, 0.07, 1),
-    part([], 1.84, 0.24, 0.20, 0, 0.50, -2.04, TONE_PAINT, 0, 0.07, 1),
-    // Grille mesh (horizontal bars)
-    grilleMesh(1.6, 0.012, 0.05, 0, 0.68, 2.12, 12, TONE_DARK),
-    // Grille surround
-    part([], 0.80, 0.16, 0.06, 0, 0.68, 2.12, TONE_DARK, 0, 0.02, 1),
-    // Rear license plate strip
-    part([], 1.50, 0.10, 0.05, 0, 0.88, -2.11, TONE_DARK, 0, 0.02, 1),
-    // Rocker panels
-    part([], 1.86, 0.08, 2.40, 0, 0.38, 0, TONE_MID, 0, 0.03, 1),
-    // Mirrors
-    part([], 0.12, 0.05, 0.06, 0.90, 1.06, 0.52, TONE_DARK, 0, 0.015, 1),
-    part([], 0.12, 0.05, 0.06, -0.90, 1.06, 0.52, TONE_DARK, 0, 0.015, 1),
-    part([], 0.10, 0.13, 0.18, 0.985, 1.06, 0.52, TONE_DARK, 0, 0.03, 1),
-    part([], 0.10, 0.13, 0.18, -0.985, 1.06, 0.52, TONE_DARK, 0, 0.03, 1),
-    // Exhaust tip
-    part([], 0.14, 0.07, 0.06, 0.55, 0.36, -2.13, TONE_CHR, 0, 0.02, 1),
-    // Door handles
-    part([], 0.02, 0.04, 0.16, 0.905, 0.92, 0.35, TONE_CHR, 0, 0.012, 1),
-    part([], 0.02, 0.04, 0.16, -0.905, 0.92, 0.35, TONE_CHR, 0, 0.012, 1),
-    part([], 0.02, 0.04, 0.16, 0.905, 0.92, -0.55, TONE_CHR, 0, 0.012, 1),
-    part([], 0.02, 0.04, 0.16, -0.905, 0.92, -0.55, TONE_CHR, 0, 0.012, 1),
-    // Roof antenna
-    part([], 0.012, 0.30, 0.012, 0.45, 1.55, -0.65, TONE_CHR, 0, 0.006, 6),
+  // z, polovičná šírka, spodok, vrch (zadok -> predok)
+  hull: [
+    [-2.02, 0.72, 0.34, 0.72], [-1.92, 0.85, 0.27, 0.88],
+    [-1.70, 0.90, 0.24, 0.96], [-1.30, 0.905, 0.23, 1.00],
+    [-0.60, 0.905, 0.22, 1.005], [0.20, 0.905, 0.22, 1.00],
+    [0.60, 0.90, 0.23, 0.985], [1.05, 0.895, 0.24, 0.955],
+    [1.55, 0.885, 0.26, 0.925], [1.86, 0.855, 0.30, 0.86],
+    [1.98, 0.80, 0.33, 0.80], [2.02, 0.68, 0.38, 0.70],
   ],
-  G: [
-    [1.46, 0.045, 0.80, 0, 1.20, 0.58, 1, -0.50, 0.02, 1],   // čelné
-    [1.42, 0.045, 0.72, 0, 1.19, -0.86, 1, 0.45, 0.02, 1],   // zadné
-    [0.03, 0.46, 1.46, 0.775, 1.16, -0.14, 1, 0, 0.015, 1],  // bočné P
-    [0.03, 0.46, 1.46, -0.775, 1.16, -0.14, 1, 0, 0.015, 1], // bočné V
-  ],
-  wp: [[-0.85, 1.35], [0.85, 1.35], [-0.85, -1.35], [0.85, -1.35]],
-  head: [0.58, 0.70, 2.10], brake: [0.58, 0.78, -2.10], blob: [1.05, 2.25],
+  cabin: {
+    b0: -1.05, b1: 0.60, bh: 0.850, t0: -0.88, t1: 0.22, th: 0.755,
+    yb: 1.00, yt: 1.435, r: 0.22, bZ: -0.30,
+    roof: [0.0, 0.030, 0.050, 0.060], scales: [1.0, 0.97, 0.86, 0.62],
+  },
+  front: { z: 2.06, w: 1.78, y: 0.42, h: 0.30, d: 0.20, gw: 0.92, gh: 0.20, gy: 0.66, bars: 4, plate: true, py: 0.44 },
+  rear: { z: -2.05, w: 1.76, y: 0.42, h: 0.30, d: 0.20, plate: true, py: 0.50 },
+  head: [0.58, 0.70, 2.00], brake: [0.60, 0.68, -1.99],
+  wp: [[-0.785, 1.35], [0.785, 1.35], [-0.785, -1.35], [0.785, -1.35]],
+  archR: 0.43, mirrorZ: 0.50, handleZ: [0.28, -0.55], doorZ: [0.15, -0.62],
+  rails: false, antennaZ: -0.75, exhaustX: 0.52, blob: [1.05, 2.25],
 };
 
 const HATCH = {
-  P: [
-    // Main body shell - compact hatchback
-    ...(() => {
-      const parts = [];
-      // Lower body
-      parts.push(curvedPanel(1.78, 0.52, 3.95, 0, 0.64, 0, TONE_PAINT, 0.92, 0.88));
-      // Hood
-      parts.push(curvedPanel(1.70, 0.15, 1.15, 0, 0.93, 1.30, TONE_PAINT, 0.95, 1.0));
-      // Rear hatch (sloped)
-      parts.push(curvedPanel(1.60, 0.12, 1.90, 0, 1.46, -0.28, TONE_PAINT, 1.0, 0.75));
-      // Roof (higher rear for hatchback)
-      parts.push(curvedPanel(1.66, 0.50, 0.16, 0, 1.15, -1.88, TONE_PAINT, 1.0, 1.0));
-      return parts;
-    })(),
-    // Front fender flares
-    ...(() => {
-      const parts = [];
-      for (const sx of [-1, 1]) {
-        parts.push(curvedPanel(0.20, 0.35, 0.7, sx * 0.90, 0.75, 1.0, TONE_PAINT));
-        parts.push(wheelWell(sx * 0.83, 0.33, 1.20, TONE_DARK));
-        parts.push(curvedPanel(0.20, 0.35, 0.7, sx * 0.90, 0.75, -1.0, TONE_PAINT));
-        parts.push(wheelWell(sx * 0.83, 0.33, -1.28, TONE_DARK));
-      }
-      return parts;
-    })(),
-    // Pillars
-    part([], 0.07, 0.60, 0.10, 0.75, 1.24, 0.66, TONE_PAINT, -0.55, 0.03, 1),
-    part([], 0.07, 0.60, 0.10, -0.75, 1.24, 0.66, TONE_PAINT, -0.55, 0.03, 1),
-    part([], 0.07, 0.62, 0.10, 0.76, 1.24, -1.24, TONE_PAINT, 0.62, 0.03, 1),
-    part([], 0.07, 0.62, 0.10, -0.76, 1.24, -1.24, TONE_PAINT, 0.62, 0.03, 1),
-    part([], 0.05, 0.54, 0.07, 0.78, 1.22, -0.20, TONE_DARK, 0, 0.02, 1),
-    part([], 0.05, 0.54, 0.07, -0.78, 1.22, -0.20, TONE_DARK, 0, 0.02, 1),
-    // Bumpers
-    part([], 1.82, 0.24, 0.18, 0, 0.52, 1.92, TONE_PAINT, 0, 0.07, 1),
-    part([], 1.82, 0.24, 0.18, 0, 0.52, -1.94, TONE_PAINT, 0, 0.07, 1),
-    // Grille mesh
-    grilleMesh(1.5, 0.012, 0.05, 0, 0.70, 1.99, 10, TONE_DARK),
-    // Grille surround
-    part([], 0.78, 0.15, 0.06, 0, 0.70, 1.99, TONE_DARK, 0, 0.02, 1),
-    // Rear hatch strip
-    part([], 1.52, 0.12, 0.05, 0, 0.95, -2.00, TONE_DARK, 0, 0.02, 1),
-    // Rocker panels
-    part([], 1.84, 0.08, 2.20, 0, 0.40, 0, TONE_MID, 0, 0.03, 1),
-    // Mirrors
-    part([], 0.12, 0.05, 0.06, 0.89, 1.10, 0.56, TONE_DARK, 0, 0.015, 1),
-    part([], 0.12, 0.05, 0.06, -0.89, 1.10, 0.56, TONE_DARK, 0, 0.015, 1),
-    part([], 0.10, 0.13, 0.18, 0.975, 1.10, 0.56, TONE_DARK, 0, 0.03, 1),
-    part([], 0.10, 0.13, 0.18, -0.975, 1.10, 0.56, TONE_DARK, 0, 0.03, 1),
-    // Door handles
-    part([], 0.02, 0.04, 0.15, 0.895, 0.95, 0.40, TONE_CHR, 0, 0.012, 1),
-    part([], 0.02, 0.04, 0.15, -0.895, 0.95, 0.40, TONE_CHR, 0, 0.012, 1),
-    part([], 0.02, 0.04, 0.15, 0.895, 0.95, -0.45, TONE_CHR, 0, 0.012, 1),
-    part([], 0.02, 0.04, 0.15, -0.895, 0.95, -0.45, TONE_CHR, 0, 0.012, 1),
-    // Roof antenna
-    part([], 0.012, 0.30, 0.012, 0.45, 1.55, -0.65, TONE_CHR, 0, 0.006, 6),
+  hull: [
+    [-1.94, 0.70, 0.34, 0.74], [-1.86, 0.84, 0.27, 0.90],
+    [-1.65, 0.89, 0.24, 1.00], [-1.30, 0.895, 0.23, 1.00],
+    [-0.60, 0.895, 0.22, 1.00], [0.20, 0.895, 0.22, 1.00],
+    [0.55, 0.89, 0.23, 0.985], [1.00, 0.885, 0.24, 0.955],
+    [1.45, 0.875, 0.26, 0.93], [1.75, 0.845, 0.30, 0.86],
+    [1.90, 0.80, 0.33, 0.79], [1.95, 0.68, 0.38, 0.70],
   ],
-  G: [
-    [1.46, 0.045, 0.85, 0, 1.26, 0.60, 1, -0.58, 0.02, 1],
-    [1.40, 0.50, 0.04, 0, 1.22, -1.90, 1, 0.25, 0.02, 1],
-    [0.03, 0.50, 1.60, 0.78, 1.22, -0.30, 1, 0, 0.015, 1],
-    [0.03, 0.50, 1.60, -0.78, 1.22, -0.30, 1, 0, 0.015, 1],
-  ],
-  wp: [[-0.84, 1.20], [0.84, 1.20], [-0.84, -1.28], [0.84, -1.28]],
-  head: [0.56, 0.72, 1.96], brake: [0.56, 0.80, -1.97], blob: [1.02, 2.05],
+  cabin: {
+    b0: -1.78, b1: 0.55, bh: 0.845, t0: -1.62, t1: 0.18, th: 0.748,
+    yb: 1.00, yt: 1.505, r: 0.22, bZ: -0.28,
+    roof: [0.0, 0.030, 0.050, 0.058], scales: [1.0, 0.97, 0.86, 0.62],
+  },
+  front: { z: 1.99, w: 1.76, y: 0.42, h: 0.30, d: 0.18, gw: 0.88, gh: 0.18, gy: 0.68, bars: 3, plate: true, py: 0.44 },
+  rear: { z: -1.97, w: 1.74, y: 0.42, h: 0.30, d: 0.18, plate: true, py: 0.52 },
+  head: [0.56, 0.66, 1.94], brake: [0.58, 0.80, -1.90],
+  wp: [[-0.785, 1.20], [0.785, 1.20], [-0.785, -1.28], [0.785, -1.28]],
+  archR: 0.43, mirrorZ: 0.45, handleZ: [0.24, -0.50], doorZ: [0.12, -0.58],
+  rails: false, antennaZ: -0.70, exhaustX: 0.48, blob: [1.02, 2.05],
 };
 
 const VAN = {
-  P: [
-    // Main body shell - boxy van
-    ...(() => {
-      const parts = [];
-      // Cargo box
-      parts.push(curvedPanel(1.88, 1.30, 3.30, 0, 1.15, -0.50, TONE_PAINT, 1.0, 1.0));
-      // Cab floor
-      parts.push(curvedPanel(1.88, 0.50, 1.60, 0, 0.70, 1.45, TONE_PAINT, 1.0, 1.0));
-      // Short hood
-      parts.push(curvedPanel(1.84, 0.30, 0.75, 0, 0.98, 1.95, TONE_PAINT, 1.0, 1.0));
-      // Roof
-      parts.push(curvedPanel(1.80, 0.06, 3.20, 0, 1.83, -0.50, TONE_PAINT, 1.0, 1.0));
-      return parts;
-    })(),
-    // A-pillars
-    part([], 0.08, 0.75, 0.10, 0.80, 1.30, 1.28, TONE_PAINT, -0.60, 0.03, 1),
-    part([], 0.08, 0.75, 0.10, -0.80, 1.30, 1.28, TONE_PAINT, -0.60, 0.03, 1),
-    // Rear doors
-    part([], 1.80, 1.10, 0.08, 0, 1.20, -2.16, TONE_PAINT, 0, 0.05, 1),
-    // Bumpers
-    part([], 1.92, 0.30, 0.20, 0, 0.50, 2.28, TONE_PAINT, 0, 0.07, 1),
-    part([], 1.92, 0.30, 0.18, 0, 0.50, -2.24, TONE_PAINT, 0, 0.07, 1),
-    // Grille
-    part([], 1.05, 0.28, 0.06, 0, 0.90, 2.32, TONE_DARK, 0, 0.02, 1),
-    // Rocker panels
-    part([], 1.90, 0.10, 3.60, 0, 0.36, 0, TONE_MID, 0, 0.03, 1),
-    // Front fender flares & wheel wells
-    ...(() => {
-      const parts = [];
-      for (const sx of [-1, 1]) {
-        parts.push(curvedPanel(0.24, 0.45, 1.0, sx * 0.95, 0.85, 1.45, TONE_PAINT));
-        parts.push(wheelWell(sx * 0.88, 0.35, 1.55, TONE_DARK));
-        parts.push(curvedPanel(0.24, 0.45, 1.0, sx * 0.95, 0.85, -1.5, TONE_PAINT));
-        parts.push(wheelWell(sx * 0.88, 0.35, -1.60, TONE_DARK));
-      }
-      return parts;
-    })(),
-    // Mirrors (large)
-    part([], 0.14, 0.06, 0.08, 0.94, 1.30, 0.95, TONE_DARK, 0, 0.02, 1),
-    part([], 0.14, 0.06, 0.08, -0.94, 1.30, 0.95, TONE_DARK, 0, 0.02, 1),
-    part([], 0.10, 0.26, 0.20, 1.05, 1.30, 0.95, TONE_DARK, 0, 0.03, 1),
-    part([], 0.10, 0.26, 0.20, -1.05, 1.30, 0.95, TONE_DARK, 0, 0.03, 1),
-    // Door handles
-    part([], 0.02, 0.05, 0.18, 0.945, 1.00, 0.60, TONE_CHR, 0, 0.012, 1),
-    part([], 0.02, 0.05, 0.18, -0.945, 1.00, 0.60, TONE_CHR, 0, 0.012, 1),
-    part([], 0.02, 0.05, 0.18, 0.945, 1.00, -0.70, TONE_CHR, 0, 0.012, 1),
-    part([], 0.02, 0.05, 0.18, -0.945, 1.00, -0.70, TONE_CHR, 0, 0.012, 1),
-    // Roof rails
-    part([], 0.06, 0.06, 1.80, 0.70, 1.66, -0.20, TONE_DARK, 0, 0.025, 1),
-    part([], 0.06, 0.06, 1.80, -0.70, 1.66, -0.20, TONE_DARK, 0, 0.025, 1),
-    // Roof antenna
-    part([], 0.012, 0.30, 0.012, 0.45, 1.95, -0.65, TONE_CHR, 0, 0.006, 6),
+  hull: [
+    [-2.02, 0.76, 0.36, 0.86], [-1.94, 0.86, 0.28, 1.00],
+    [-1.75, 0.90, 0.25, 1.05], [-0.60, 0.905, 0.24, 1.05],
+    [0.40, 0.905, 0.23, 1.05], [0.95, 0.90, 0.24, 1.03],
+    [1.40, 0.89, 0.26, 1.00], [1.75, 0.865, 0.30, 0.94],
+    [1.95, 0.80, 0.34, 0.86], [2.02, 0.68, 0.40, 0.76],
   ],
-  G: [
-    [1.70, 0.045, 1.10, 0, 1.42, 1.05, 1, -0.65, 0.02, 1],
-    [0.03, 0.55, 0.95, 0.935, 1.25, 0.55, 1, 0, 0.015, 1],
-    [0.03, 0.55, 0.95, -0.935, 1.25, 0.55, 1, 0, 0.015, 1],
-  ],
-  wp: [[-0.92, 1.55], [0.92, 1.55], [-0.92, -1.60], [0.92, -1.60]],
-  head: [0.62, 0.95, 2.30], brake: [0.75, 1.10, -2.26], blob: [1.12, 2.50],
+  cabin: {
+    b0: -2.00, b1: 1.20, bh: 0.885, t0: -1.98, t1: 0.86, th: 0.815,
+    yb: 1.03, yt: 1.90, r: 0.18, bZ: 0.08,
+    // dodávka: plné zadné boky (náklad), sklo len predné dvere + predok/zadok
+    glass: (i, r) => {
+      if (i >= r.idx.right && i < r.idx.rr) return (i - r.idx.right) < 2;
+      if (i >= r.idx.left) return (r.n - i) <= 2;
+      return true;
+    },
+    roof: [0.0, 0.018, 0.032, 0.040], scales: [1.0, 0.99, 0.95, 0.75],
+  },
+  front: { z: 2.06, w: 1.82, y: 0.44, h: 0.32, d: 0.20, gw: 1.00, gh: 0.22, gy: 0.72, bars: 3, plate: true, py: 0.44 },
+  rear: { z: -2.05, w: 1.82, y: 0.44, h: 0.32, d: 0.20, plate: true, py: 0.46 },
+  head: [0.66, 0.78, 1.98], brake: [0.74, 1.15, -2.00],
+  wp: [[-0.80, 1.55], [0.80, 1.55], [-0.80, -1.60], [0.80, -1.60]],
+  archR: 0.46, mirrorZ: 0.95, handleZ: [0.35, -0.55], doorZ: [0.10, -1.30],
+  rails: true, antennaZ: -0.55, exhaustX: 0.58, blob: [1.10, 2.40],
 };
 
 const SUV = {
-  P: [
-    // Main body shell - taller SUV with roof rails
-    ...(() => {
-      const parts = [];
-      // Lower body
-      parts.push(curvedPanel(1.86, 0.62, 4.35, 0, 0.74, 0, TONE_PAINT, 0.90, 0.90));
-      // Hood (higher)
-      parts.push(curvedPanel(1.78, 0.16, 1.25, 0, 1.06, 1.40, TONE_PAINT, 0.95, 1.0));
-      // Rear body
-      parts.push(curvedPanel(1.68, 0.12, 2.00, 0, 1.56, -0.20, TONE_PAINT, 1.0, 0.88));
-      // Roof (higher)
-      parts.push(curvedPanel(1.72, 0.42, 0.16, 0, 1.32, -2.00, TONE_PAINT, 1.0, 1.0));
-      return parts;
-    })(),
-    // Front fender flares & wheel wells
-    ...(() => {
-      const parts = [];
-      for (const sx of [-1, 1]) {
-        parts.push(curvedPanel(0.25, 0.45, 1.0, sx * 0.95, 0.85, 1.2, TONE_PAINT));
-        parts.push(wheelWell(sx * 0.88, 0.38, 1.38, TONE_DARK));
-        parts.push(curvedPanel(0.25, 0.45, 1.0, sx * 0.95, 0.85, -1.2, TONE_PAINT));
-        parts.push(wheelWell(sx * 0.88, 0.38, -1.40, TONE_DARK));
-      }
-      return parts;
-    })(),
-    // Pillars
-    part([], 0.07, 0.60, 0.10, 0.78, 1.34, 0.70, TONE_PAINT, -0.48, 0.03, 1),
-    part([], 0.07, 0.60, 0.10, -0.78, 1.34, 0.70, TONE_PAINT, -0.48, 0.03, 1),
-    part([], 0.07, 0.60, 0.10, 0.79, 1.34, -1.15, TONE_PAINT, 0.38, 0.03, 1),
-    part([], 0.07, 0.60, 0.10, -0.79, 1.34, -1.15, TONE_PAINT, 0.38, 0.03, 1),
-    part([], 0.05, 0.55, 0.07, 0.80, 1.32, -0.25, TONE_DARK, 0, 0.02, 1),
-    part([], 0.05, 0.55, 0.07, -0.80, 1.32, -0.25, TONE_DARK, 0, 0.02, 1),
-    // Bumpers
-    part([], 1.90, 0.30, 0.20, 0, 0.56, 2.10, TONE_PAINT, 0, 0.07, 1),
-    part([], 1.90, 0.30, 0.20, 0, 0.56, -2.10, TONE_PAINT, 0, 0.07, 1),
-    // Grille
-    part([], 0.85, 0.22, 0.06, 0, 0.86, 2.18, TONE_DARK, 0, 0.02, 1),
-    // Rear license strip
-    part([], 1.55, 0.12, 0.05, 0, 1.02, -2.17, TONE_DARK, 0, 0.02, 1),
-    // Rocker panels (wider)
-    part([], 1.88, 0.09, 2.50, 0, 0.46, 0, TONE_MID, 0, 0.03, 1),
-    // Mirrors
-    part([], 0.12, 0.05, 0.06, 0.92, 1.20, 0.62, TONE_DARK, 0, 0.015, 1),
-    part([], 0.12, 0.05, 0.06, -0.92, 1.20, 0.62, TONE_DARK, 0, 0.015, 1),
-    part([], 0.11, 0.14, 0.18, 1.005, 1.20, 0.62, TONE_DARK, 0, 0.03, 1),
-    part([], 0.11, 0.14, 0.18, -1.005, 1.20, 0.62, TONE_DARK, 0, 0.03, 1),
-    // Door handles
-    part([], 0.02, 0.04, 0.16, 0.935, 1.02, 0.40, TONE_CHR, 0, 0.012, 1),
-    part([], 0.02, 0.04, 0.16, -0.935, 1.02, 0.40, TONE_CHR, 0, 0.012, 1),
-    part([], 0.02, 0.04, 0.16, 0.935, 1.02, -0.55, TONE_CHR, 0, 0.012, 1),
-    part([], 0.02, 0.04, 0.16, -0.935, 1.02, -0.55, TONE_CHR, 0, 0.012, 1),
-    // Roof rails
-    part([], 0.06, 0.06, 1.80, 0.70, 1.66, -0.20, TONE_DARK, 0, 0.025, 1),
-    part([], 0.06, 0.06, 1.80, -0.70, 1.66, -0.20, TONE_DARK, 0, 0.025, 1),
-    // Roof antenna
-    part([], 0.012, 0.30, 0.012, 0.45, 1.85, -0.65, TONE_CHR, 0, 0.006, 6),
+  hull: [
+    [-2.02, 0.74, 0.36, 0.86], [-1.94, 0.86, 0.28, 1.00],
+    [-1.72, 0.90, 0.25, 1.09], [-1.20, 0.905, 0.24, 1.10],
+    [-0.40, 0.905, 0.23, 1.10], [0.35, 0.90, 0.23, 1.09],
+    [0.65, 0.895, 0.24, 1.07], [1.10, 0.89, 0.26, 1.03],
+    [1.55, 0.88, 0.28, 1.00], [1.86, 0.85, 0.32, 0.94],
+    [1.98, 0.80, 0.35, 0.86], [2.02, 0.68, 0.40, 0.76],
   ],
-  G: [
-    [1.52, 0.045, 0.85, 0, 1.36, 0.66, 1, -0.50, 0.02, 1],
-    [1.48, 0.045, 0.80, 0, 1.34, -1.22, 1, 0.42, 0.02, 1],
-    [0.03, 0.52, 1.70, 0.81, 1.32, -0.28, 1, 0, 0.015, 1],
-    [0.03, 0.52, 1.70, -0.81, 1.32, -0.28, 1, 0, 0.015, 1],
-  ],
-  wp: [[-0.93, 1.40], [0.93, 1.40], [-0.93, -1.40], [0.93, -1.40]],
-  head: [0.60, 0.90, 2.14], brake: [0.60, 0.98, -2.12], blob: [1.10, 2.35],
+  cabin: {
+    b0: -1.92, b1: 0.62, bh: 0.860, t0: -1.78, t1: 0.25, th: 0.780,
+    yb: 1.10, yt: 1.66, r: 0.20, bZ: -0.28,
+    roof: [0.0, 0.026, 0.042, 0.050], scales: [1.0, 0.98, 0.90, 0.66],
+  },
+  front: { z: 2.07, w: 1.80, y: 0.46, h: 0.32, d: 0.20, gw: 0.94, gh: 0.20, gy: 0.76, bars: 4, plate: true, py: 0.46 },
+  rear: { z: -2.06, w: 1.80, y: 0.46, h: 0.32, d: 0.20, plate: true, py: 0.54 },
+  head: [0.60, 0.80, 2.00], brake: [0.62, 0.88, -1.99],
+  wp: [[-0.80, 1.40], [0.80, 1.40], [-0.80, -1.40], [0.80, -1.40]],
+  archR: 0.47, mirrorZ: 0.52, handleZ: [0.30, -0.52], doorZ: [0.15, -0.60],
+  rails: true, antennaZ: -0.80, exhaustX: 0.55, blob: [1.10, 2.35],
 };
+
+// ---------- STAVBA TYPU ----------
+// Najbližší bod pravého/ľavého boku k cieľovému z (B stĺpik).
+function nearestSide(ring, start, count, z) {
+  let best = start, bd = 1e9;
+  for (let i = 0; i < count; i++) {
+    const d = Math.abs(ring.pts[start + i].z - z);
+    if (d < bd) { bd = d; best = start + i; }
+  }
+  return best;
+}
+
+// Nárazník + mriežka/ŠPZ/svetlá. dir=1 predok, dir=-1 zadok; L = head/brake
+// pozícia inštančného emissive boxu (kreslí ho traffic.js).
+function endCap(paint, o, dir, L) {
+  const zc = o.z - dir * o.d * 0.5;
+  paint.push(box(o.w, o.h, o.d, 0, o.y, zc, TONE_PAINT, 0.07, 1));
+  paint.push(box(o.w * 0.97, o.h * 0.46, o.d * 0.97, 0, o.y - o.h * 0.55,
+    zc + dir * 0.004, TONE_MID, 0.03, 0));
+  if (o.gw) { // mriežka: tmavá vložka + chrómové lišty
+    const gz = o.z - dir * 0.055;
+    paint.push(box(o.gw, o.gh, 0.06, 0, o.gy, gz, TONE_DARK, 0.02, 0));
+    const bars = o.bars || 3;
+    for (let i = 0; i < bars; i++) {
+      const y = o.gy - o.gh * 0.34 + i * (o.gh * 0.68 / Math.max(1, bars - 1));
+      paint.push(box(o.gw - 0.10, 0.014, 0.024, 0, y, gz + dir * 0.034, TONE_CHR, 0.005, 0));
+    }
+  }
+  for (const sx of [-1, 1]) {
+    // tmavý kryt svetla + jasný rám (emissive box je pred ním)
+    paint.push(box(0.54, 0.30, 0.12, sx * L[0], L[1], L[2] - dir * 0.03, TONE_DARK, 0.025, 0));
+    paint.push(box(0.48, 0.25, 0.02, sx * L[0], L[1], L[2] + dir * 0.032,
+      dir > 0 ? TONE_LENS : TONE_TAIL, 0.01, 0));
+  }
+  if (o.plate) { // ŠPZ: tmavá priehlbeň + svetlý štítok
+    paint.push(box(0.56, 0.19, 0.03, 0, o.py, o.z + dir * 0.01, TONE_DARK, 0.01, 0));
+    paint.push(box(0.50, 0.13, 0.02, 0, o.py, o.z + dir * 0.035, 0.55, 0.006, 0));
+  }
+  if (dir > 0) { // hmlovky
+    for (const sx of [-1, 1]) paint.push(box(0.15, 0.06, 0.02, sx * 0.62,
+      o.y - o.h * 0.55, o.z + dir * 0.006, TONE_LENS, 0.005, 0));
+  } else { // zadné odrazky
+    for (const sx of [-1, 1]) paint.push(box(0.13, 0.05, 0.02, sx * 0.66,
+      o.y - o.h * 0.55, o.z + dir * 0.006, TONE_TAIL, 0.005, 0));
+  }
+}
+
+export function buildCar(cfg) {
+  const paint = [], glass = [];
+  const cb = cfg.cabin;
+  // karoséria: hladký loft (boky, kapota, kufor, prahy v jednom kuse)
+  paint.push(hull(cfg.hull, 26, 0.42));
+
+  // kabína: sklenený pás so skoseným čelným/zadným sklom, strecha-kupola
+  const br = planRing(cb.b0, cb.b1, cb.bh, cb.r, 7, 3);
+  const tr = planRing(cb.t0, cb.t1, cb.th, cb.r * 0.85, 7, 3);
+  const isGlass = cb.glass ? (i) => cb.glass(i, br) : () => true;
+  band({ pts: br.pts, y: cb.yb }, { pts: tr.pts, y: cb.yt }, isGlass,
+    paint, glass, cb.yb + 0.034, TONE_DARK); // spodný tmavý lem skla
+  paint.push(roofCap(tr, cb.roof.map((d) => cb.yt + d), cb.scales));
+
+  // A/C stĺpiky na hranách obrysu (body v strede zaobleného rohu)
+  const corners = [br.idx.fr, br.idx.rr, br.idx.rl, br.idx.fl];
+  for (let c = 0; c < 4; c++) {
+    const bi = corners[c] + 1;
+    const b = br.pts[bi], t = tr.pts[bi];
+    paint.push(beam(b.x, cb.yb, b.z, t.x, cb.yt, t.z, 0.088, 0.05, TONE_PAINT));
+  }
+  // B stĺpiky na oboch bokoch (delia predné/zadné okno)
+  const bcols = [nearestSide(br, br.idx.right, 7, cb.bZ), nearestSide(br, br.idx.left, 7, cb.bZ)];
+  for (const bi of bcols) {
+    const b = br.pts[bi], t = tr.pts[bi];
+    paint.push(beam(b.x, cb.yb, b.z, t.x, cb.yt, t.z, 0.078, 0.045, TONE_PAINT));
+  }
+
+  // cowl pred čelným sklom + stierače
+  const cowlZ = cb.b1 - 0.01;
+  paint.push(box(cb.bh * 1.82, 0.026, 0.09, 0, cb.yb - 0.012, cowlZ, TONE_DARK, 0.008, 0));
+  for (const sx of [-0.30, 0.30]) {
+    paint.push(box(0.30, 0.012, 0.02, sx, cb.yb + 0.004, cowlZ + 0.02, TONE_DARK, 0.004, 0));
+  }
+
+  // boky: zrkadlá, kľučky, gumená lišta, švy dverí, prahy
+  const zf = cfg.wp[0][1], zr = cfg.wp[2][1];
+  const sillLen = Math.abs(zf - zr) - 2 * (cfg.archR + 0.07);
+  for (const sx of [-1, 1]) {
+    const mz = cfg.mirrorZ, my = cb.yb + 0.02;
+    paint.push(beam(sx * (cb.bh - 0.02), my - 0.02, mz + 0.06,
+      sx * (cb.bh + 0.075), my, mz, 0.045, 0.035, TONE_DARK));
+    paint.push(box(0.10, 0.10, 0.17, sx * (cb.bh + 0.105), my + 0.01, mz - 0.01, TONE_DARK, 0.03, 1));
+    for (const z of cfg.handleZ) {
+      paint.push(box(0.026, 0.038, 0.14, sx * 0.886, cb.yb - 0.14, z, TONE_CHR, 0.008, 0));
+    }
+    paint.push(box(0.014, 0.03, 1.55, sx * 0.906, 0.60, -0.05, TONE_DARK, 0.006, 0));
+    for (const z of cfg.doorZ) {
+      paint.push(beam(sx * 0.888, 0.38, z, sx * 0.901, 0.72, z, 0.012, 0.012, TONE_DARK));
+    }
+    paint.push(box(0.05, 0.09, sillLen, sx * 0.884, 0.205, (zf + zr) * 0.5, TONE_DARK, 0.02, 0));
+  }
+
+  // kolesové podbehy: tmavá priehlbeň (za kolesom) + lakovaný lem blatníka
+  for (const w of cfg.wp) {
+    const sx = Math.sign(w[0]);
+    paint.push(well(sx * 0.907, 0.33, w[1], cfg.archR + 0.012, TONE_DARK));
+    paint.push(arch(sx * 0.918, w[1], 0.33, cfg.archR, cfg.archR + 0.055, TONE_PAINT));
+  }
+
+  // nárazníky: predný (mriežka, ŠPZ, svetlá) a zadný (kryty, ŠPZ)
+  endCap(paint, cfg.front, 1, cfg.head);
+  endCap(paint, cfg.rear, -1, cfg.brake);
+
+  // strešné lišty (SUV/dodávka) + anténa
+  if (cfg.rails) {
+    const rz = (cb.t0 + cb.t1) * 0.5, rl = (cb.t1 - cb.t0) - 0.30;
+    for (const sx of [-1, 1]) {
+      paint.push(box(0.05, 0.045, rl, sx * 0.66, cb.yt + 0.085, rz, TONE_DARK, 0.02, 1));
+    }
+  }
+  paint.push(cyl(0.38, cb.yt + 0.14, cfg.antennaZ, 0.22, 0.008, 'y', TONE_DARK, 6));
+
+  // koncovka výfuku
+  paint.push(cyl(cfg.exhaustX, 0.235, cfg.rear.z + 0.04, 0.13, 0.045, 'z', TONE_CHR, 8));
+
+  return { paint, glass };
+}
 
 export const CAR_TYPES = [SEDAN, HATCH, VAN, SUV];
 
@@ -392,17 +542,15 @@ export function nextVt(seq) { return VT_SEQ[seq % VT_SEQ.length]; }
 // vyskladá geometriu typu: group0 = lak+tmavé detaily (vertexColors),
 // group1 = sklo. Anchor je (0,0,0) v bode, kam kreslí drawCars (y=0.62 nad zemou).
 export function buildTypeGeometry(t) {
-  const spec = CAR_TYPES[t];
-  const paint = [], glass = [];
-  for (const p of spec.P) {
-    if (p instanceof THREE.BufferGeometry) paint.push(p);
-    else part(paint, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9]);
-  }
-  for (const g of spec.G) {
-    if (g instanceof THREE.BufferGeometry) glass.push(g);
-    else part(glass, g[0], g[1], g[2], g[3], g[4], g[5], 1, g[7], g[8], g[9]);
-  }
-  const fused = mergeGeometries([fuse(paint), fuse(glass)], true); // 2 groupy
+  const { paint, glass } = buildCar(CAR_TYPES[t]);
+  // Skupina skla musí mať rovnaké atribúty ako lak (mergeGeometries ich
+  // porovnáva); sklo farbu nepoužíva, ale atribút `color` tam musí byť.
+  const pg = fuse(paint);
+  const gg = fuse(glass);
+  if (!gg.attributes.color) tint(gg, 1);
+  const fused = mergeGeometries([pg, gg], true); // 2 groupy
   fused.translate(0, -0.62, 0);
   return fused;
 }
+
+

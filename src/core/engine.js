@@ -43,18 +43,19 @@ export function createEngine(container) {
   const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.5, 4000);
   camera.position.set(0, 8, -14);
 
-  const sun = new THREE.DirectionalLight(0xfff5e8, 4.0);
+  const sun = new THREE.DirectionalLight(0xfff0d8, 3.2);
   sun.position.set(-400, 500, 200);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   // FILL SVETLO (obloha z opačnej strany): slnko je jediné tieniace svetlo,
   // takže strany budov a áut odvrátené od neho padali do takmer čiernej.
   // Studený fill nemá tiene (castShadow = false), takže nekoštuje tieňový
-  // priechod a je zadarmo — dvihne tieto tmavé tváre nad terén.
-  const fill = new THREE.DirectionalLight(0xa8c4e8, 0.6);
+  // priechod a je zadarmo — dvihne tieto tmavé tváre nad terén. Je slabší než
+  // slnko, aby kontrast nezmizol (GTA IV má tvrdšie tiene, nie ploché svetlo).
+  const fill = new THREE.DirectionalLight(0x9db8d8, 0.38);
   fill.position.set(300, 260, -240);
   fill.castShadow = false;
-  scene.add(sun, fill, new THREE.HemisphereLight(0xaad2ff, 0xb89678, 1.2));
+  scene.add(sun, fill, new THREE.HemisphereLight(0xa8c6ea, 0x8b7a64, 0.78));
 
   const onResize = () => {
     camera.aspect = innerWidth / innerHeight;

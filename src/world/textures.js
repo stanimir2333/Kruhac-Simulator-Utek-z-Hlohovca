@@ -1259,21 +1259,25 @@ export function texReport(quiet){
 
 export function makeLabel(text, scale){
   const c = document.createElement("canvas");
-  c.width = 512; c.height = 128;
+  // 1024×256 + Arial: pri veľkosti na obrazovke je text ostrý a nepôsobí ako
+  // starý pixelový štítok. Predtým 512×128 Courier s obrysom 5 px.
+  c.width = 1024; c.height = 256;
   const g = c.getContext("2d");
   // Prázdne pixely sú priesvitné; výplň ani rámik neprekrývajú scénu.
   // Jemný tmavý obrys drží text čitateľný aj na svetlom pozadí.
-  const fs = text.length > 10 ? Math.max(30, Math.floor(620/text.length)) : 52;
-  g.font = "bold " + fs + "px Courier"; g.textAlign = "center";
-  g.lineWidth = 5; g.strokeStyle = "rgba(8,6,2,0.72)"; g.strokeText(text, 256, 84);
-  g.fillStyle = "#ffb000";
-  g.fillText(text, 256, 84);
+  const fs = Math.max(40, Math.min(96, Math.floor(1024 / (text.length * 0.60))));
+  g.font = "bold " + fs + 'px "Arial Narrow", Arial, sans-serif'; g.textAlign = "center";
+  g.lineWidth = 7; g.strokeStyle = "rgba(6,8,12,0.82)"; g.strokeText(text, 512, 170);
+  g.fillStyle = "#f2eee4";
+  g.fillText(text, 512, 170);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;   // štítky sú farebné, nie lineárne dáta
   const m = new THREE.SpriteMaterial({ map: t, fog: false, transparent: true, depthTest: true, depthWrite: false });
   const sp = new THREE.Sprite(m);
+  // 24 m široký štítok bol pri Petrovi cez polovicu obrazovky. GTA IV drží
+  // značky malé a diskrétne: základ 3,2 m × 0,8 m, dlhší text sa roztiahne.
   const wf = text.length > 8 ? text.length/8 : 1;
-  sp.scale.set(24*scale*wf, 6*scale, 1);
+  sp.scale.set(3.2*scale*wf, 0.8*scale, 1);
   S.TEX["lbl_"+text] = t; S.MAT["lbl_"+text] = m;
   return sp;
 }

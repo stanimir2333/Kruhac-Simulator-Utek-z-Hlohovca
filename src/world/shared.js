@@ -32,10 +32,12 @@ export const S = {
   SUN_OFF: { x:170, y:120, z:-95 }, // <- legacy @3637
   IS_MOBILE: (typeof window !== "undefined" && typeof window.matchMedia === "function") && window.matchMedia("(pointer: coarse)").matches, // <- legacy @3762
   LABEL_MAX: 40, // <- legacy @3779 (hodnota sa dopočíta nižšie — S nesmie čítať samo seba v literáli!)
-  SKY_ZENITH: 0x225ea8, // slop-newyork midday skyTop // GTA V: hlbšia modrá obloha (aktualizované)
-  SKY_HORIZON: 0xc8dff5, // slop-newyork midday skyHorizon // teplý bledý opar na obzore
-  SKY_FOG: 0xc6dcf2, // slop-newyork midday fogColor // mierne teplá hmla
-  SKY_SUN: 0xfff5e8, // slop-newyork midday lightColor // teplé slnko
+  // GTA IV paleta: obloha je menej sýta a viac došeda, horizont nie je
+  // vypálený do biela. Hmla má rovnaký chladný nádych, inak diaľka svieti.
+  SKY_ZENITH: 0x2e639a, // hlbšia modrá nad hlavou
+  SKY_HORIZON: 0xb4c6d6, // chladný opar na obzore
+  SKY_FOG: 0xb2c3d2, // hmla zladená s horizontom
+  SKY_SUN: 0xfff0d8, // teplé denné slnko
   _v1: new THREE.Vector3(), // <- legacy @3832
   _hWrap: { v: 0 }, // <- legacy @3837
   GEO: {}, // <- legacy @3843
@@ -46,7 +48,9 @@ export const S = {
   // (src/world/nature.js), `wet` mokrosť povrchov (src/world/surface.js —
   // kaluže na asfalte). Obidve sa aktualizujú raz za snímok, nie raz za
   // materiál ani za inštanciu.
-  UNI: { time: { value: 0 }, wet: { value: 0 }, snow: { value: 0.85 } },
+  // Sneh je opt-in (cheat ZIMA): Hlohovec sa nehrá v mrazivej bielej planine.
+  // Materiály čítajú tento uniform naživo, takže prepnutie je okamžité.
+  UNI: { time: { value: 0 }, wet: { value: 0 }, snow: { value: 0 } },
   ROUTE_N: 1600, // <- legacy @3855
   routeX: null, // <- legacy @3856 (alokuje sa nižšie — S nesmie čítať S.ROUTE_N v literáli!)
   routeZ: null, // <- legacy @3857

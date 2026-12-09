@@ -92,13 +92,17 @@ async function boot(mapId, radioManifest) {
   // Vernosť legacy vzhľadu: ACES + sRGB + tiene + hmla
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
+  // GTA IV expozícia: nebo nesmie byť vypálené do biela. 1,12 držalo horizont
+  // na 1,0 aj s hmly a celý obraz pôsobil vyblednuto.
+  renderer.toneMappingExposure = 1.0;
   // Anizotropia 16x je na mobilných GPU drahá a pri 1.5x DPR už nie je vidieť
 // rozdiel voči 4x. Desktop ostáva na maxime (až 16x) pre ostré cesty v diaľke.
 S.TEX_ANISO = Math.max(1, Math.min(S.LOW_END ? 2 : 16, renderer.capabilities.getMaxAnisotropy()));
   scene.background = new THREE.Color(S.SKY_HORIZON);
-  scene.fog = new THREE.FogExp2(S.SKY_FOG, 0.00022);
-  scene.environmentIntensity = 0.55;  // slop-newyork: IBL sila
+  // Hustejšia vzdušná perspektíva: diaľkové budovy sa strácajú v opare, ale
+  // ulica do ~150 m zostáva ostrá (GTA IV drží čitateľný stred scény).
+  scene.fog = new THREE.FogExp2(S.SKY_FOG, 0.0003);
+  scene.environmentIntensity = 0.5;  // IBL: menej plošného svetla z oblohy
   // near 0.1 (nie 0.5): v prvej osobe je zbraň "viewmodel" 30 cm od očí —
   // pri near 0.5 by sa orezala. 24-bit depth buffer to znesie bez šumenia.
   camera.fov = 68; camera.near = 0.1; camera.far = 5000; camera.updateProjectionMatrix();
@@ -775,8 +779,10 @@ S.TEX_ANISO = Math.max(1, Math.min(S.LOW_END ? 2 : 16, renderer.capabilities.get
   // Diagnostický hák (len na čítanie, nič v hre ho nepoužíva): z konzoly sa dá
   // prepnúť bloom/tiene/voda a zmerať renderer.info bez reloadu — bez toho je
   // každá ďalšia optimalizácia odhad. `__kruhac.stats()` vráti čísla snímku.
+  // Debug hook pre Playwright/konzolu: stav sveta, kamery a AI (bez vplyvu na beh).
   globalThis.__kruhac = {
-    renderer, scene, camera, sun, engine, S, bloom, settings, osm,
+    renderer, scene, camera, sun, engine, S, bloom, settings, osm, state,
+    onfoot, traffic,
     water: { setQuality: setWaterQuality },
     setDynScale,
     stats() {
