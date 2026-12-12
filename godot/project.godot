@@ -1,0 +1,38 @@
+; Kruháč Simulator: Útek z Hlohovca — Godot 4 (.NET) port
+; Engine configuration. Jeden svet = jeden meter, X/Z z OSM projekcie, Y nahor.
+
+config_version=5
+
+[application]
+
+config/name="Kruháč Simulator: Útek z Hlohovca"
+config/description="GTA-style jazda Hlohovcom 1:1 z OSM dát. Godot 4 .NET port."
+run/main_scene="res://Scenes/Main.tscn"
+config/features=PackedStringArray("4.7", "C#", "Forward Plus")
+config/icon="res://icon.svg"
+
+[dotnet]
+
+project/assembly_name="KruhacSimulator"
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=900
+window/stretch/mode="canvas_items"
+
+[rendering]
+
+renderer/rendering_method="forward_plus"
+anti_aliasing/quality/msaa_3d=2
+lights_and_shadows/directional_shadow/size=4096
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
+environment/defaults/default_clear_color=Color(0.55, 0.68, 0.8, 1)
+
+[audio]
+
+buses/default_bus_layout=""
+
+[physics]
+
+common/physics_ticks_per_second=60

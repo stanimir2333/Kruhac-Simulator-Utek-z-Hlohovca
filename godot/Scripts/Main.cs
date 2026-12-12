@@ -1,0 +1,549 @@
+using Godot;
+
+namespace Kruhac;
+
+/// <summary>
+/// Vstupný bod Godot portu. Postaví svet z pôvodných OSM dát, hráča, Petra,
+/// dopravu, misie, cheaty, rádio, SFX a HUD, a riadi herný loop.
+/// </summary>
+public partial class Main : Node3D
+{
+    public HeightField Heights;
+    public RoutePath Route;
+    public WorldData World;
+
+    private PlayerVehicle _player;
+    private Passenger _peter;
+    private TrafficSystem _traffic;
+    private MissionSystem _missions;
+    private CheatSystem _cheats;
+    private CheatSystem.Api _cheatApi;
+    private RadioSystem _radio;
+    private SfxSystem _sfx;
+    private Hud _hud;
+    private Camera3D _camera;
+    private PedestrianSystem _peds;
+    private WeaponSystem _weapons;
+    private OnFoot _onfoot;
+    private Garage _garage;
+    private SettingsPanel _settings;
+    private WeatherFx _weather;
+    private BridgeLights _bridgeLights;
+    private ShaderMaterial _terrainMat;
+    private DirectionalLight3D _sun;
+    private Godot.Environment _env;
+    private ProceduralSkyMaterial _skyMat;
+    private AudioStreamPlayer _thunder;
+
+    private Vector3 _camPos;
+    private bool _started, _paused, _muted, _timeFreeze, _isDay = true, _storm;
+    private float _dayTime;
+    private int _bloomIdx = 1;
+    private float _stormT;
+    private readonly RandomNumberGenerator _rng = new() { Seed = 513 };
+    private bool _shotMode;
+    private int _shotKind;
+    private int _shotFrames;
+    private float _shotTime;
+
+    public override void _Ready()
+    {
+        GD.Print("Kruháč Simulator: Útek z Hlohovca · Godot port");
+
+        // ---------- svet z pôvodných dát ----------
+        World = MapLoader.Load();
+        var map = World.Map;
+        Route = new RoutePath(map.Route, map.RouteLength, map.Bridge, map.Streets, map.Roundabouts);
+        Heights = new HeightField(map, Route);
+        Heights.BuildTerrainGrid();
+
+        (_sun, _env) = SkyEnvironment.Build(this);
+        _skyMat = (ProceduralSkyMaterial)_env.Sky.SkyMaterial;
+        var terrainMesh = TerrainBuilder.Build(Heights, this);
+        _terrainMat = terrainMesh?.MaterialOverride as ShaderMaterial;
+        RoadBuilder.Build(Heights, map, Route, this);
+        WaterBuilder.Build(Heights, map, this);
+        BuildingBuilder.Build(Heights, map, Route, this);
+        VegetationBuilder.Build(Heights, World, Route, this);
+        Labels.Build(Heights, map, Route, this);
+
+        // ---------- hráč ----------
+        _player = new PlayerVehicle();
+        AddChild(_player);
+        _player.BindWorld(Heights);
+        _player.SetColliders(BuildingBuilder.Colliders);
+        Vector2 start = Route.Pose(8, GameConfig.LaneOffset, out float sh);
+        _player.Init(start.X, start.Y, Heights.WheelGroundY(start.X, start.Y, 8, GameConfig.LaneOffset), sh);
+        _player.ControlsEnabled = false;
+
+        // ---------- Peter ----------
+        _peter = new Passenger();
+        AddChild(_peter);
+        _peter.Build(Heights, Route);
+
+        // ---------- doprava ----------
+        _traffic = new TrafficSystem();
+        AddChild(_traffic);
+        _traffic.Init(Heights, map, this);
+
+        // ---------- misie + cheaty ----------
+        _missions = new MissionSystem();
+        AddChild(_missions);
+        _cheats = new CheatSystem();
+        AddChild(_cheats);
+        _cheatApi = new CheatSystem.Api
+        {
+            Car = _player,
+            Peter = _peter,
+            Hf = Heights,
+            Route = Route,
+            Toast = OnCheatToast,
+            Playing = () => _started && !_paused,
+            OnWarp = () => { },
+            SetDay = SetDay,
+            IsDay = () => _isDay,
+            ToggleTimeFreeze = ToggleTimeFreeze,
+            ToggleSnow = ToggleSnow,
+            ToggleStorm = ToggleStorm,
+        };
+
+        // ---------- audio ----------
+        _radio = new RadioSystem();
+        AddChild(_radio);
+        _radio.Init(this);
+        _sfx = new SfxSystem();
+        AddChild(_sfx);
+        _sfx.Init(this);
+        _thunder = new AudioStreamPlayer();
+        AddChild(_thunder);
+        if (FileAccess.FileExists("res://Audio/thunder-1.mp3"))
+            _thunder.Stream = new AudioStreamMP3 { Data = FileAccess.GetFileAsBytes("res://Audio/thunder-1.mp3") };
+
+        // ---------- HUD ----------
+        _hud = new Hud();
+        AddChild(_hud);
+        _hud.Build();
+        _hud.Minimap.Configure(Heights, map, Route, _player, _traffic, _missions, _peter);
+        _hud.BigMap.Configure(Heights, map, Route, _player, _traffic, _missions, _peter);
+        _hud.ShowMenu(true);
+
+        // ---------- kamera ----------
+        _camera = new Camera3D { Fov = 70, Near = 0.15f, Far = 9000 };
+        AddChild(_camera);
+        _camera.MakeCurrent();
+        Vector3 fwd = new(Mathf.Sin(sh), 0, Mathf.Cos(sh));
+        _camPos = new Vector3(start.X, _player.Y, start.Y) - fwd * 9 + Vector3.Up * 3.5f;
+        _camera.Position = _camPos;
+
+        // ---------- pešo, zbrane, chodci, garáž, nastavenia, počasie, most ----------
+        _peds = new PedestrianSystem();
+        AddChild(_peds);
+        _peds.Init(Heights, map, this);
+        _weapons = new WeaponSystem();
+        AddChild(_weapons);
+        _weapons.Init(_camera, _peds, _hud, _sfx, this);
+        _settings = new SettingsPanel();
+        AddChild(_settings);
+        _settings.Init(CycleBloom);
+        _onfoot = new OnFoot();
+        AddChild(_onfoot);
+        _onfoot.Init(_player, Heights, Route, _camera, _peds, _weapons, _hud, () => _settings.Sensitivity);
+        _garage = new Garage();
+        AddChild(_garage);
+        _garage.Init(_player, _hud);
+        _weather = new WeatherFx();
+        AddChild(_weather);
+        _weather.Init(this, _terrainMat, _env);
+        _bridgeLights = new BridgeLights();
+        AddChild(_bridgeLights);
+        _bridgeLights.Init(Heights, Route, this);
+
+        GD.Print($"[svet] blds {map.Buildings.Count} · stromy {World.Trees.Count} · trasa {Route.Length:F0} m");
+        GD.Print("[boot] pripravený · ENTER = štart");
+
+        // Headless verifikácia: `godot --headless -- --autoplay` spustí hru bez menu.
+        foreach (string arg in OS.GetCmdlineUserArgs())
+        {
+            if (arg == "--autoplay") StartGame();
+            if (arg == "--shot") { _shotMode = true; _shotKind = 1; StartGame(); }
+            if (arg == "--shot2") { _shotMode = true; _shotKind = 2; StartGame(); }
+            if (arg == "--shot3") { _shotMode = true; _shotKind = 3; StartGame(); }
+            if (arg == "--shot4") { _shotMode = true; _shotKind = 4; StartGame(); WarpToS((Route.BridgeS0 + Route.BridgeS1) * 0.5f); }
+            if (arg == "--shot5")
+            {
+                _shotMode = true; _shotKind = 5; StartGame();
+                WarpToS(Route.NearestS(new Vector2(0, 0)));
+            }
+            if (arg == "--shotfoot")
+            {
+                _shotMode = true; _shotKind = 6; StartGame();
+                _onfoot.ExitCar();
+                _weapons.DebugFire();
+            }
+            if (arg == "--drive")
+            {
+                _player.DebugDrive = true;
+                _player.DebugThrottle = 1f;
+                _player.DebugSteer = 0.25f;
+            }
+            if (arg == "--selftest") RunSelfTest();
+        }
+    }
+
+    private void WarpToS(float s)
+    {
+        Vector2 q = Route.Pose(s, 0, out float h);
+        _player.ResetTo(q.X, q.Y, Heights.WheelGroundY(q.X, q.Y, s, 0), h);
+        GD.Print($"[warp] s={s:F1} -> {q.X:F1},{q.Y:F1} h={h:F2}");
+    }
+
+    /// <summary>Headless kontrola kľúčových herných ciest (misie, cheaty, rádio, HUD).</summary>
+    private void RunSelfTest()
+    {
+        StartGame();
+        _peter.Interact(_player, _missions, _hud);
+        _missions.StartMission(0, _player);
+        _missions.StartMission(1, _player);
+        _missions.Cancel();
+        foreach (char c in "WARPBRIDGE") _cheats.Key(c, _cheatApi);
+        foreach (char c in "FIXCAR") _cheats.Key(c, _cheatApi);
+        foreach (char c in "TURBO") _cheats.Key(c, _cheatApi);
+        foreach (char c in "NOCLIP") _cheats.Key(c, _cheatApi);
+        _cheats.Key('n', _cheatApi);
+        _radio.Next();
+        _radio.Prev();
+        _garage.OpenGarage();
+        _garage.ApplyIndex(1);
+        _garage.Close();
+        _settings.OpenPanel();
+        _settings.Close();
+        _weapons.SetEnabled(true);
+        _weapons.Select(2);
+        _weapons.SetEnabled(false);
+        _weather.SetSnow(0.5f);
+        _weather.SetSnow(0f);
+        _weather.SetRain(true);
+        _weather.SetRain(false);
+        _bridgeLights.Update(0.016f, true);
+        _peds.SetActive(true);
+        _peds.Update(0.016f, _camera.GlobalPosition);
+        _peds.SetActive(false);
+        _onfoot.ExitCar();
+        _onfoot.Update(0.016f);
+        _onfoot.EnterCar();
+        _hud.Toast("selftest");
+        _hud.PeterSay("selftest");
+        _hud.CheatToast("SELFTEST");
+        GD.Print("[selftest] OK · misie, cheaty, rádio, HUD");
+        GetTree().Quit();
+    }
+
+    // ---------- herný loop ----------
+    public override void _Process(double delta)
+    {
+        float dt = Mathf.Min((float)delta, 0.05f);
+        if (_started && !_paused)
+        {
+            _traffic.Update(dt, _player);
+            _missions.UpdateMission(dt, _player, Route, _hud);
+            _peter.UpdatePeter(dt, _player, _missions, _hud);
+            _onfoot?.Update(dt);
+            _peds?.Update(dt, _camera.GlobalPosition);
+            UpdateDayNight(dt);
+            if (_storm) UpdateStorm(dt);
+            _sfx.UpdateEngine(_player.Rpm, _player.Throttle, _player.Drifting, _player.TurboOn, _player.Handbrake && _player.Kmh > 20);
+        }
+        _weather?.Update(dt, _camera.GlobalPosition);
+        _bridgeLights?.Update(dt, !_isDay);
+        UpdateCamera(dt);
+        _hud.UpdateHud(dt, _player, _missions, _radio);
+
+        if (_shotMode)
+        {
+            _shotFrames++;
+            _shotTime += dt;
+            if (_shotKind == 2)
+            {
+                _hud.Visible = false;
+                _camera.Position = new Vector3(_player.X, _player.Y + 260, _player.Z + 40);
+                _camera.LookAt(new Vector3(_player.X, _player.Y, _player.Z));
+                _camera.Fov = 60;
+            }
+            if (_shotKind == 3)
+            {
+                _hud.Visible = false;
+                _env.FogEnabled = false;
+                _env.VolumetricFogEnabled = false;
+                Vector3 back = new(-Mathf.Sin(_player.Heading), 0, -Mathf.Cos(_player.Heading));
+                _camera.Position = new Vector3(_player.X, _player.Y + 8, _player.Z) + back * 16;
+                _camera.LookAt(new Vector3(_player.X, _player.Y + 1, _player.Z));
+                _camera.Fov = 60;
+            }
+            if (_shotTime >= 4f)
+            {
+                GD.Print($"[shot] hráč {_player.X:F1},{_player.Y:F1},{_player.Z:F1} heading {_player.Heading:F2} · rýchlosť {_player.Kmh:F1} km/h · kolízie {_player.CollisionHits} · kamera {_camera.Position}");
+                var img = GetViewport().GetTexture().GetImage();
+                string file = _shotKind switch
+                {
+                    2 => "/tmp/opencode/kruhac_shot2.png",
+                    3 => "/tmp/opencode/kruhac_shot3.png",
+                    4 => "/tmp/opencode/kruhac_shot4.png",
+                    5 => "/tmp/opencode/kruhac_shot5.png",
+                    6 => "/tmp/opencode/kruhac_shot6.png",
+                    _ => "/tmp/opencode/kruhac_shot.png",
+                };
+                img.SavePng(file);
+                GD.Print("[shot] uložené");
+                GetTree().Quit();
+            }
+        }
+    }
+
+    private void UpdateCamera(float dt)
+    {
+        if (_player == null || _camera == null) return;
+        if (_onfoot != null && _onfoot.Active) return; // kameru drží peší režim
+        Vector3 carPos = new(_player.X, _player.Y, _player.Z);
+        Vector3 fwd = new(Mathf.Sin(_player.Heading), 0, Mathf.Cos(_player.Heading));
+        float dist = _player.Noclip ? 13f : Mathf.Lerp(8.5f, 11.5f, Mathf.Clamp(_player.Kmh / 260f, 0, 1));
+        float height = _player.Noclip ? 6.5f : 3.6f;
+        Vector3 desired = carPos - fwd * dist + Vector3.Up * height;
+        _camPos = _camPos.Lerp(desired, 1 - Mathf.Exp(-7f * dt));
+        _camera.Position = _camPos;
+        _camera.LookAt(carPos + fwd * 7f + Vector3.Up * 1.4f);
+        _camera.Fov = Mathf.Lerp(68f, 84f, Mathf.Clamp(_player.Kmh / 240f, 0, 1));
+    }
+
+    // ---------- vstup ----------
+    public override void _UnhandledKeyInput(InputEvent @event)
+    {
+        if (@event is not InputEventKey k || !k.Pressed || k.Echo) return;
+        Key code = k.PhysicalKeycode != Key.None ? k.PhysicalKeycode : k.Keycode;
+
+        // cheat buffer: písmená a–z (WASD jazdia ďalej, buffer ich neruší)
+        char c = KeyToChar(code);
+        bool cheatMatched = false;
+        if (c != '\0' && _cheats != null)
+        {
+            _cheats.Key(c, _cheatApi);
+            cheatMatched = _cheats.LastMatched;
+        }
+        else if (_cheats != null) _cheats.Cancel();
+        if (cheatMatched) return;
+
+        bool typing = _cheats?.Locked ?? false;
+
+        // ---------- modálne okná: garáž / nastavenia ----------
+        if (_garage != null && _garage.Open)
+        {
+            if (code == Key.Escape || code == Key.G) { _garage.Close(); SetPaused(false); }
+            else if (code == Key.Key1) _garage.ApplyIndex(0);
+            else if (code == Key.Key2) _garage.ApplyIndex(1);
+            return;
+        }
+        if (_settings != null && _settings.Open)
+        {
+            if (code == Key.Escape) { _settings.Close(); SetPaused(false); }
+            return;
+        }
+
+        switch (code)
+        {
+            case Key.Enter:
+            case Key.KpEnter:
+                if (!_started || _hud.MenuVisible) StartGame();
+                else if (!_paused) _onfoot.Toggle();
+                break;
+            case Key.Escape:
+                if (_started) ToggleSettingsOrMap();
+                break;
+        }
+        if (typing || !_started || _paused) return;
+
+        switch (code)
+        {
+            case Key.F: _peter.Interact(_player, _missions, _hud); break;
+            case Key.Q: _radio.Prev(); break;
+            case Key.E: if (!_player.Noclip) _radio.Next(); break;
+            case Key.X: ToggleMute(); break;
+            case Key.M: ToggleBigMap(); break;
+            case Key.F3: CycleBloom(); break;
+            case Key.G:
+                _garage.OpenGarage();
+                SetPaused(true);
+                break;
+            case Key.B: ToggleStorm(); break;
+            case Key.T:
+                if (_onfoot.Active) break;
+                _player.ToggleTurbo();
+                _hud.Toast(_player.TurboOn ? "TURBO ZAPNUTÉ" : "TURBO VYPNUTÉ");
+                break;
+            case Key.H:
+                if (_onfoot.Active) break;
+                _player.Horn(); _sfx.Horn(); _hud.Toast("Klaksón · stres uvoľnený", 1.2f);
+                break;
+            case Key.R:
+                if (_onfoot.Active) break; // R pešo = prebiť zbraň
+                Restart();
+                break;
+        }
+    }
+
+    private static char KeyToChar(Key k)
+    {
+        if (k >= Key.A && k <= Key.Z) return (char)('a' + (k - Key.A));
+        return '\0';
+    }
+
+    private void StartGame()
+    {
+        _started = true;
+        _garage?.Close();
+        _settings?.Close();
+        SetPaused(false);
+        _hud.ShowMenu(false);
+        _radio.Play();
+        _hud.Toast("ŠTART · Peter pri krajnici ti dá misiu [F]", 3f);
+    }
+
+    private void SetPaused(bool on)
+    {
+        _paused = on;
+        _player.ControlsEnabled = !on && !(_onfoot?.Active ?? false);
+        if (on) Input.MouseMode = Input.MouseModeEnum.Visible;
+        else if (_onfoot?.Active ?? false) Input.MouseMode = Input.MouseModeEnum.Captured;
+        else Input.MouseMode = Input.MouseModeEnum.Visible;
+    }
+
+    private void ToggleSettingsOrMap()
+    {
+        if (_hud.BigMapVisible)
+        {
+            _hud.ToggleBigMap();
+            SetPaused(false);
+            return;
+        }
+        if (_settings.Open)
+        {
+            _settings.Close();
+            SetPaused(false);
+            _hud.Toast("JAZDA", 1.2f);
+        }
+        else
+        {
+            _settings.OpenPanel();
+            SetPaused(true);
+            _hud.Toast("NASTAVENIA · Esc pokračuje", 1.6f);
+        }
+    }
+
+    private void ToggleBigMap()
+    {
+        _hud.ToggleBigMap();
+        SetPaused(_hud.BigMapVisible);
+        if (_hud.BigMapVisible) _hud.Toast("MAPA TRASY · M zavrieť", 1.6f);
+    }
+
+    private void Restart()
+    {
+        Vector2 start = Route.Pose(8, GameConfig.LaneOffset, out float sh);
+        _player.ResetTo(start.X, start.Y, Heights.WheelGroundY(start.X, start.Y, 8, GameConfig.LaneOffset), sh);
+        _player.Repair();
+        _missions.Cancel();
+        _hud.Toast("Reštart na štarte kolóny. Nádrž dotankovaná.");
+    }
+
+    private void ToggleMute()
+    {
+        _muted = !_muted;
+        AudioServer.SetBusMute(0, _muted);
+        _radio.MasterMuted = _muted;
+        _sfx.SetMuted(_muted);
+        _hud.Toast(_muted ? "ZVUK VYPNUTÝ · X" : "ZVUK ZAPNUTÝ · X", 1.4f);
+    }
+
+    private void CycleBloom()
+    {
+        _bloomIdx = (_bloomIdx + 1) % 3;
+        float[] intensity = { 0f, 0.38f, 0.85f };
+        _env.GlowEnabled = _bloomIdx != 0;
+        _env.GlowIntensity = intensity[_bloomIdx];
+        _hud.Toast("Bloom: " + new[] { "VYP.", "SLABÝ", "JASNÝ" }[_bloomIdx], 1.4f);
+    }
+
+    // ---------- deň / noc ----------
+    private void UpdateDayNight(float dt)
+    {
+        if (!_timeFreeze)
+        {
+            _dayTime = Mathf.PosMod(_dayTime + dt / 480f, 1f);
+            ApplyDayPhase(_dayTime);
+        }
+    }
+
+    private void ApplyDayPhase(float t)
+    {
+        float elev = Mathf.Cos(t * Mathf.Tau);          // 1 = poludnie, -1 = polnoc
+        _sun.RotationDegrees = new Vector3(-90f * elev, 138f + t * 360f, 0);
+        _sun.LightEnergy = Mathf.Max(0, elev) * 1.25f + 0.05f;
+        _env.AmbientLightEnergy = 0.18f + Mathf.Max(0, elev) * 0.75f;
+        _env.BackgroundEnergyMultiplier = 0.08f + Mathf.Clamp(elev + 0.2f, 0, 1) * 0.92f;
+        Color dayFog = new(0.66f, 0.74f, 0.82f), nightFog = new(0.03f, 0.05f, 0.10f);
+        _env.FogLightColor = nightFog.Lerp(dayFog, Mathf.Clamp(elev + 0.15f, 0, 1));
+        if (_skyMat != null)
+        {
+            _skyMat.SkyTopColor = new Color(0.02f, 0.03f, 0.09f).Lerp(new Color(0.26f, 0.45f, 0.72f), Mathf.Clamp(elev + 0.1f, 0, 1));
+            _skyMat.SkyHorizonColor = new Color(0.05f, 0.07f, 0.14f).Lerp(new Color(0.72f, 0.80f, 0.88f), Mathf.Clamp(elev + 0.15f, 0, 1));
+        }
+        _isDay = elev > 0;
+    }
+
+    private void SetDay(bool day)
+    {
+        _isDay = day;
+        _dayTime = day ? 0f : 0.5f;
+        ApplyDayPhase(_dayTime);
+    }
+
+    private void ToggleTimeFreeze()
+    {
+        _timeFreeze = !_timeFreeze;
+        _hud.Toast(_timeFreeze ? "ČAS ZASTAVENÝ" : "Čas beží ďalej");
+    }
+
+    // ---------- búrka / zima ----------
+    private void ToggleStorm()
+    {
+        _storm = !_storm;
+        _weather?.SetRain(_storm);
+        _hud.Toast(_storm ? "BÚRKA: ZAP. · dážď, blesky a hrom" : "BÚRKA: VYP. · cesty schnú");
+    }
+
+    private void ToggleSnow()
+    {
+        bool on = (_weather?.SnowAmount ?? 0f) <= 0.01f;
+        _weather?.SetSnow(on ? 0.85f : 0f);
+        _hud.Toast(on ? "ZIMA: sneh zapnutý (pokrývka 85 %)" : "ZIMA: sneh vypnutý");
+    }
+
+    private void UpdateStorm(float dt)
+    {
+        _stormT -= dt;
+        if (_stormT > 0) return;
+        _stormT = _rng.RandfRange(4f, 12f);
+        _thunder?.Play();
+        float baseEnergy = _sun.LightEnergy;
+        _sun.LightEnergy = 4.0f;
+        _env.AmbientLightEnergy = 2.2f;
+        var tw = CreateTween();
+        tw.TweenProperty(_sun, "light_energy", baseEnergy, 0.4f);
+        tw.Parallel().TweenProperty(_env, "ambient_light_energy", 0.25f, 0.5f);
+    }
+
+    private void OnCheatToast(string msg)
+    {
+        if (_hud == null) return;
+        if (msg.StartsWith("CHEAT: ")) _hud.CheatToast(msg[7..]);
+        else _hud.Toast(msg);
+    }
+}

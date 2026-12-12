@@ -1,0 +1,312 @@
+using System.Collections.Generic;
+using Godot;
+
+namespace Kruhac;
+
+/// <summary>
+/// Civilná doprava: 44 áut v jednom MultiMesh draw calle. Autá jazdia po
+/// cestnej sieti z OSM, brzdia pred hráčom aj pred sebou, a v kruháčoch
+/// prepnú na kruhovú dráhu a dávajú prednosť. Port src/ai/traffic.js (zjednodušený).
+/// </summary>
+public partial class TrafficSystem : Node3D
+{
+    private sealed class Car
+    {
+        public int Road;
+        public float T;
+        public int Dir;
+        public float Speed = 10;
+        public float Lat = 1.75f;
+        public int Mode;       // 0 = cesta, 1 = kruháč
+        public int Round;
+        public float Angle;
+        public float ExitAngle;
+        public float Turn;
+        public float Scale = 1;
+    }
+
+    private List<RoadLine> _roads = new();
+    private List<Car> _cars = new();
+    private MultiMesh _mm;
+    private HeightField _hf;
+    private OsmMap _map;
+    private readonly RandomNumberGenerator _rng = new() { Seed = 20260927 };
+
+    public void Init(HeightField hf, OsmMap map, Node3D parent)
+    {
+        _hf = hf;
+        _map = map;
+        _roads.Clear();
+        for (int i = 0; i < map.Roads.Count; i++)
+        {
+            var r = map.Roads[i];
+            if (r.Points.Count >= 2 && r.Width >= 2.2f)
+            {
+                _roads.Add(r);
+            }
+        }
+        if (_roads.Count == 0) return;
+
+        BuildNextTable();
+
+        var mmi = new MultiMeshInstance3D
+        {
+            Name = "Doprava",
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
+        };
+        _mm = new MultiMesh
+        {
+            TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+            UseColors = true,
+            Mesh = BuildCarMesh(),
+            InstanceCount = 44,
+        };
+        mmi.Multimesh = _mm;
+        mmi.MaterialOverride = new StandardMaterial3D
+        {
+            VertexColorUseAsAlbedo = true,
+            Metallic = 0.35f,
+            Roughness = 0.38f,
+        };
+        parent.AddChild(mmi);
+
+        var colors = new[]
+        {
+            new Color(0.75f, 0.12f, 0.10f), new Color(0.16f, 0.30f, 0.62f),
+            new Color(0.85f, 0.85f, 0.83f), new Color(0.12f, 0.12f, 0.13f),
+            new Color(0.55f, 0.56f, 0.58f), new Color(0.20f, 0.45f, 0.25f),
+            new Color(0.86f, 0.62f, 0.08f), new Color(0.45f, 0.18f, 0.52f),
+        };
+        for (int i = 0; i < 44; i++)
+        {
+            int ri = _rng.RandiRange(0, _roads.Count - 1);
+            var car = new Car
+            {
+                Road = ri,
+                T = _rng.RandfRange(0, _roads[ri].Points.Count - 1.01f),
+                Dir = _rng.Randf() < 0.5f ? 1 : -1,
+                Speed = _rng.RandfRange(7, 14),
+                Lat = 1.6f + _rng.Randf() * 0.5f,
+                Scale = 0.92f + _rng.Randf() * 0.2f,
+            };
+            _cars.Add(car);
+            _mm.SetInstanceColor(i, colors[i % colors.Length]);
+        }
+        GD.Print($"[doprava] {_cars.Count} áut na {_roads.Count} cestách");
+    }
+
+    private void BuildNextTable()
+    {
+        // _nextAtEnd[road*2 + (dir>0?0:1)] = najbližšia nadväzujúca cesta
+        int n = _roads.Count;
+        var table = new int[n * 2];
+        for (int i = 0; i < n; i++)
+        {
+            var pts = _roads[i].Points;
+            Vector2 endF = pts[^1], endB = pts[0];
+            for (int dir = 0; dir < 2; dir++)
+            {
+                Vector2 e = dir == 0 ? endF : endB;
+                int best = -1;
+                float bd = 70f * 70f;
+                for (int j = 0; j < n; j++)
+                {
+                    if (j == i) continue;
+                    var q = _roads[j].Points;
+                    float d0 = e.DistanceSquaredTo(q[0]);
+                    float d1 = e.DistanceSquaredTo(q[^1]);
+                    if (d0 < bd) { bd = d0; best = j * 2; }
+                    if (d1 < bd) { bd = d1; best = j * 2 + 1; }
+                }
+                table[i * 2 + dir] = best;
+            }
+        }
+        _nextTable = table;
+    }
+
+    private int[] _nextTable = System.Array.Empty<int>();
+    public readonly List<Vector2> Positions = new();
+
+    public void Update(float dt, PlayerVehicle player)
+    {
+        if (_mm == null) return;
+        Positions.Clear();
+        Vector2 pp = new(player.X, player.Z);
+        for (int ci = 0; ci < _cars.Count; ci++)
+        {
+            var car = _cars[ci];
+            var pts = _roads[car.Road].Points;
+            Vector2 pos = Sample(pts, car.T);
+            Vector2 fwd = Forward(pts, car.T, car.Dir);
+            float target = 13f;
+
+            // prednosť hráčovi
+            Vector2 toPlayer = pp - pos;
+            float dp = toPlayer.Length();
+            if (dp < 18 && toPlayer.Normalized().Dot(fwd) > 0.45f) target = 0;
+            if (dp < 7) target = 0;
+
+            // brzdi za iným autom
+            for (int oi = 0; oi < _cars.Count; oi++)
+            {
+                if (oi == ci) continue;
+                var o = _cars[oi];
+                if (o.Mode != car.Mode) continue;
+                Vector2 op = Sample(_roads[o.Road].Points, o.T);
+                Vector2 d = op - pos;
+                if (d.LengthSquared() < 100 && d.Normalized().Dot(fwd) > 0.6f)
+                    target = Mathf.Min(target, o.Speed * 0.7f);
+            }
+
+            if (car.Mode == 0)
+            {
+                // vjazd do kruháča
+                for (int r = 0; r < _map.Rounds.Count; r++)
+                {
+                    var rb = _map.Rounds[r];
+                    if (pos.DistanceTo(rb.Center) < rb.Radius + 26)
+                    {
+                        car.Mode = 1;
+                        car.Round = r;
+                        car.Angle = Mathf.Atan2(pos.Y - rb.Center.Y, pos.X - rb.Center.X);
+                        car.Turn = _rng.Randf() < 0.5f ? 1 : -1;
+                        car.ExitAngle = car.Angle + car.Turn * Mathf.Pi * 0.8f;
+                        break;
+                    }
+                }
+                car.T += car.Dir * car.Speed * dt / Mathf.Max(1f, SegmentLen(pts, car.T));
+                if (car.T <= 0.02f || car.T >= pts.Count - 1.02f)
+                {
+                    int dirIdx = car.T >= pts.Count - 1.02f ? 0 : 1;
+                    int next = _nextTable[car.Road * 2 + dirIdx];
+                    if (next >= 0)
+                    {
+                        car.Road = next / 2;
+                        car.Dir = (next & 1) == 0 ? 1 : -1;
+                        car.T = car.Dir > 0 ? 0.02f : _roads[car.Road].Points.Count - 1.02f;
+                    }
+                    else
+                    {
+                        car.Road = _rng.RandiRange(0, _roads.Count - 1);
+                        car.T = _rng.RandfRange(0, _roads[car.Road].Points.Count - 1.01f);
+                        car.Dir = 1;
+                    }
+                    pts = _roads[car.Road].Points;
+                }
+            }
+            else
+            {
+                var rb = _map.Rounds[car.Round];
+                // daj prednosť autám v kruháči
+                for (int oi = 0; oi < _cars.Count; oi++)
+                {
+                    if (oi == ci || _cars[oi].Mode != 1 || _cars[oi].Round != car.Round) continue;
+                    float da = Mathf.Wrap(_cars[oi].Angle - car.Angle, 0, Mathf.Tau);
+                    if (da < 0.7f) target = Mathf.Min(target, 5f);
+                }
+                target = Mathf.Max(target, 4f);
+                car.Angle += car.Turn * car.Speed * dt / Mathf.Max(6f, rb.Radius + 4);
+                Vector2 cp = rb.Center + new Vector2(Mathf.Cos(car.Angle), Mathf.Sin(car.Angle)) * (rb.Radius + 4);
+                // výjazd
+                if (Mathf.Wrap((car.Angle - car.ExitAngle) * car.Turn, 0, Mathf.Tau) < 0.25f)
+                {
+                    int best = -1;
+                    float bd = 40f * 40f;
+                    for (int j = 0; j < _roads.Count; j++)
+                    {
+                        var q = _roads[j].Points;
+                        for (int k = 0; k < q.Count; k += 8)
+                        {
+                            float d = cp.DistanceSquaredTo(q[k]);
+                            if (d < bd) { bd = d; best = j; }
+                        }
+                    }
+                    if (best >= 0)
+                    {
+                        car.Mode = 0;
+                        car.Road = best;
+                        float bt = 0, bdd = float.MaxValue;
+                        var q = _roads[best].Points;
+                        for (int k = 0; k < q.Count; k++)
+                        {
+                            float d = cp.DistanceSquaredTo(q[k]);
+                            if (d < bdd) { bdd = d; bt = k; }
+                        }
+                        car.T = Mathf.Clamp(bt, 0.02f, q.Count - 1.02f);
+                        car.Dir = 1;
+                    }
+                }
+                pos = cp;
+                fwd = new Vector2(Mathf.Cos(car.Angle + car.Turn * Mathf.Pi * 0.5f), Mathf.Sin(car.Angle + car.Turn * Mathf.Pi * 0.5f));
+            }
+
+            car.Speed = Mathf.MoveToward(car.Speed, target, (target < car.Speed ? 9f : 3.5f) * dt);
+            Vector2 finalPos = car.Mode == 0 ? Sample(_roads[car.Road].Points, car.T) : pos;
+            Positions.Add(finalPos);
+            float y = _hf.GetHeight(finalPos.X, finalPos.Y) + 0.52f;
+            float heading = Mathf.Atan2(fwd.X, fwd.Y);
+            var basis = new Basis(Vector3.Up, heading).Scaled(Vector3.One * car.Scale);
+            _mm.SetInstanceTransform(ci, new Transform3D(basis, new Vector3(finalPos.X, y, finalPos.Y)));
+        }
+    }
+
+    private static Vector2 Sample(List<Vector2> pts, float t)
+    {
+        int i = Mathf.Clamp((int)t, 0, pts.Count - 2);
+        float f = Mathf.Clamp(t - i, 0, 1);
+        return pts[i].Lerp(pts[i + 1], f);
+    }
+
+    private static Vector2 Forward(List<Vector2> pts, float t, int dir)
+    {
+        int i = Mathf.Clamp((int)t, 0, pts.Count - 2);
+        Vector2 d = (pts[i + 1] - pts[i]).Normalized();
+        return dir > 0 ? d : -d;
+    }
+
+    private static float SegmentLen(List<Vector2> pts, float t)
+    {
+        int i = Mathf.Clamp((int)t, 0, pts.Count - 2);
+        return Mathf.Max(0.5f, pts[i].DistanceTo(pts[i + 1]));
+    }
+
+    private static ArrayMesh BuildCarMesh()
+    {
+        var st = new SurfaceTool();
+        st.Begin(Mesh.PrimitiveType.Triangles);
+        AddBox(st, new Vector3(1.72f, 0.52f, 3.9f), new Vector3(0, 0.52f, 0), Colors.White);
+        AddBox(st, new Vector3(1.5f, 0.44f, 1.8f), new Vector3(0, 0.98f, -0.15f), new Color(0.18f, 0.2f, 0.24f));
+        AddBox(st, new Vector3(1.5f, 0.06f, 0.3f), new Vector3(0, 0.5f, 1.98f), new Color(0.9f, 0.9f, 0.82f));
+        AddBox(st, new Vector3(0.35f, 0.1f, 0.08f), new Vector3(0, 0.62f, -1.97f), new Color(0.7f, 0.06f, 0.06f));
+        return st.Commit();
+    }
+
+    private static void AddBox(SurfaceTool st, Vector3 size, Vector3 center, Color color)
+    {
+        Vector3 h = size * 0.5f;
+        // 8 rohov
+        Vector3[] c =
+        {
+            center + new Vector3(-h.X, -h.Y, -h.Z), center + new Vector3(h.X, -h.Y, -h.Z),
+            center + new Vector3(h.X, -h.Y, h.Z), center + new Vector3(-h.X, -h.Y, h.Z),
+            center + new Vector3(-h.X, h.Y, -h.Z), center + new Vector3(h.X, h.Y, -h.Z),
+            center + new Vector3(h.X, h.Y, h.Z), center + new Vector3(-h.X, h.Y, h.Z),
+        };
+        void Q(int a, int b, int cc, int d, Vector3 n)
+        {
+            V(st, c[a], n, color); V(st, c[b], n, color); V(st, c[cc], n, color);
+            V(st, c[a], n, color); V(st, c[cc], n, color); V(st, c[d], n, color);
+        }
+        Q(0, 1, 2, 3, Vector3.Down);
+        Q(4, 7, 6, 5, Vector3.Up);
+        Q(0, 4, 5, 1, Vector3.Forward);
+        Q(3, 2, 6, 7, Vector3.Back);
+        Q(0, 3, 7, 4, Vector3.Left);
+        Q(1, 5, 6, 2, Vector3.Right);
+    }
+
+    private static void V(SurfaceTool st, Vector3 p, Vector3 n, Color c)
+    {
+        st.SetNormal(n); st.SetColor(c); st.AddVertex(p);
+    }
+}

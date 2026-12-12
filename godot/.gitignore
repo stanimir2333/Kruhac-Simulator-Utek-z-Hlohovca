@@ -1,0 +1,6 @@
+# Godot .NET build artefacts
+.godot/
+bin/
+obj/
+*.user
+*.suo

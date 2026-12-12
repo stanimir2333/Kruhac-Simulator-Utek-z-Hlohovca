@@ -1,0 +1,308 @@
+using Godot;
+
+namespace Kruhac;
+
+/// <summary>
+/// Slovenské HUD: rýchlosť, prevod, otáčky, teplota, stres, palivo, drift,
+/// misia, rádio, Peter, toasty, cheat hlášky, ovládanie a štart menu.
+/// Postavené celé z Control uzlov v kóde (žiadny .tscn).
+/// </summary>
+public partial class Hud : CanvasLayer
+{
+    public Minimap Minimap;
+    public Minimap BigMap;
+
+    private Control _root;
+    private Control _menu;
+    private Panel _missionPanel;
+    private Panel _peterPanel;
+    private Panel _toastPanel;
+    private Panel _cheatPanel;
+    private Panel _weaponPanel;
+    private Label _speed, _gear, _missionName, _missionStat, _radio, _toast, _peterText;
+    private Label _drift, _cheatName, _hint, _startBlink;
+    private Label _weapon, _ammo, _crosshair;
+    private ProgressBar _rpm, _temp, _stress, _fuel, _missionBar;
+    private float _toastT, _peterT, _cheatT, _blink;
+
+    private static readonly Color Ink = new(0.93f, 0.94f, 0.92f);
+    private static readonly Color Orange = new(1f, 0.62f, 0.14f);
+    private static readonly Color Dim = new(0.72f, 0.75f, 0.78f);
+
+    public override void _Ready()
+    {
+        Layer = 10;
+    }
+
+    public void Build()
+    {
+        _root = new Control { MouseFilter = Control.MouseFilterEnum.Ignore };
+        _root.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        AddChild(_root);
+
+        // ---------- misia ----------
+        _missionPanel = MkPanel(_root, new Rect2(24, 24, 500, 118), new Color(0.03f, 0.05f, 0.08f, 0.72f));
+        _missionName = MkLabel(_missionPanel, "MISIA", 22, Orange, new Rect2(16, 8, 470, 30));
+        _missionStat = MkLabel(_missionPanel, "", 17, Ink, new Rect2(16, 40, 470, 26));
+        _missionBar = MkBar(_missionPanel, new Rect2(16, 78, 468, 14), Orange);
+        _missionPanel.Visible = false;
+
+        // ---------- dashboard ----------
+        var dash = MkPanel(_root, new Rect2(24, 640, 438, 236), new Color(0.03f, 0.05f, 0.08f, 0.74f));
+        _speed = MkLabel(dash, "0", 96, Ink, new Rect2(18, 4, 250, 112));
+        MkLabel(dash, "km/h", 20, Dim, new Rect2(272, 78, 80, 30));
+        _gear = MkLabel(dash, "1", 64, Orange, new Rect2(360, 10, 60, 80));
+        MkLabel(dash, "OTÁČKY", 13, Dim, new Rect2(18, 112, 80, 18));
+        _rpm = MkBar(dash, new Rect2(96, 116, 324, 14), new Color(1f, 0.32f, 0.2f));
+        MkLabel(dash, "TEPLOTA", 13, Dim, new Rect2(18, 144, 80, 18));
+        _temp = MkBar(dash, new Rect2(96, 148, 324, 10), new Color(1f, 0.52f, 0.1f));
+        MkLabel(dash, "STRES", 13, Dim, new Rect2(18, 166, 80, 18));
+        _stress = MkBar(dash, new Rect2(96, 170, 324, 10), new Color(0.75f, 0.3f, 0.85f));
+        MkLabel(dash, "PALIVO", 13, Dim, new Rect2(18, 188, 80, 18));
+        _fuel = MkBar(dash, new Rect2(96, 192, 324, 10), new Color(0.35f, 0.85f, 0.4f));
+        _drift = MkLabel(dash, "DRIFT 0", 26, new Color(0.5f, 0.95f, 1f), new Rect2(250, 208, 180, 26));
+
+        // ---------- rádio ----------
+        var radioPanel = MkPanel(_root, new Rect2(1160, 24, 416, 62), new Color(0.03f, 0.05f, 0.08f, 0.72f));
+        _radio = MkLabel(radioPanel, "RÁDIO HLOHOVEC", 18, Ink, new Rect2(14, 6, 390, 30));
+        MkLabel(radioPanel, "Q / E stanica · X mute", 12, Dim, new Rect2(14, 34, 390, 20));
+
+        // ---------- zbraň (pešo) ----------
+        var weaponPanel = MkPanel(_root, new Rect2(1160, 94, 416, 48), new Color(0.03f, 0.05f, 0.08f, 0.72f));
+        _weapon = MkLabel(weaponPanel, "", 20, Orange, new Rect2(14, 2, 240, 26));
+        _ammo = MkLabel(weaponPanel, "", 18, Ink, new Rect2(250, 2, 150, 26), HorizontalAlignment.Right);
+        MkLabel(weaponPanel, "1–5 zbraň · R prebiť · klik strieľať", 11, Dim, new Rect2(14, 26, 390, 18));
+        weaponPanel.Visible = false;
+        _weaponPanel = weaponPanel;
+
+        _crosshair = MkLabel(_root, "+", 30, new Color(0.95f, 0.98f, 0.95f, 0.9f),
+            new Rect2(780, 420, 40, 40), HorizontalAlignment.Center);
+        _crosshair.Visible = false;
+
+        // ---------- minimapa ----------
+        Minimap = new Minimap { Position = new Vector2(1348, 648), Size = new Vector2(228, 228) };
+        _root.AddChild(Minimap);
+
+        BigMap = new Minimap
+        {
+            Position = new Vector2(250, 55),
+            Size = new Vector2(1100, 790),
+            BigMode = true,
+            Visible = false,
+        };
+        _root.AddChild(BigMap);
+
+        // ---------- Peter / toast / cheat ----------
+        _peterPanel = MkPanel(_root, new Rect2(370, 556, 860, 112), new Color(0.09f, 0.06f, 0.02f, 0.86f));
+        _peterText = MkLabel(_peterPanel, "", 18, new Color(1f, 0.9f, 0.7f), new Rect2(18, 8, 824, 96));
+        _peterText.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        _peterText.VerticalAlignment = VerticalAlignment.Center;
+        _peterPanel.Visible = false;
+
+        _toastPanel = MkPanel(_root, new Rect2(540, 160, 520, 58), new Color(0.03f, 0.05f, 0.08f, 0.86f));
+        _toast = MkLabel(_toastPanel, "", 18, Ink, new Rect2(10, 4, 500, 50), HorizontalAlignment.Center);
+        _toastPanel.Visible = false;
+
+        _cheatPanel = MkPanel(_root, new Rect2(540, 84, 520, 52), new Color(0.12f, 0.08f, 0.01f, 0.9f));
+        _cheatName = MkLabel(_cheatPanel, "", 26, Orange, new Rect2(10, 4, 500, 44), HorizontalAlignment.Center);
+        _cheatPanel.Visible = false;
+
+        _hint = MkLabel(_root, "W/S/A/D jazda · SPACE ručná · T turbo · H klaksón · F Peter · Q/E rádio · X mute · R restart · M mapa · F3 bloom · ESC pauza",
+            13, Dim, new Rect2(230, 876, 1140, 20), HorizontalAlignment.Center);
+        _hint.Modulate = new Color(1, 1, 1, 0.75f);
+
+        BuildMenu();
+    }
+
+    private void BuildMenu()
+    {
+        _menu = new Control();
+        _menu.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _root.AddChild(_menu);
+
+        var bg = new ColorRect { Color = new Color(0.015f, 0.025f, 0.045f, 0.94f) };
+        bg.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _menu.AddChild(bg);
+
+        MkLabel(_menu, "KRUHÁČ SIMULATOR", 76, Ink, new Rect2(0, 140, 1600, 100), HorizontalAlignment.Center);
+        MkLabel(_menu, "ÚTEK Z HLOHOVCA", 34, Orange, new Rect2(0, 244, 1600, 50), HorizontalAlignment.Center);
+        MkLabel(_menu, "HLOHOVEC · SLOVENSKO · 1:1 OSM DÁTA", 16, Dim, new Rect2(0, 300, 1600, 30), HorizontalAlignment.Center);
+
+        var controls = MkLabel(_menu,
+            "W / S / A / D  alebo  šípky  —  plyn, brzda, riadenie\n" +
+            "SPACE ručná brzda   ·   T turbo   ·   H klaksón (uvoľní stres)\n" +
+            "F Peter / zadanie misie   ·   Q / E rádio   ·   X mute\n" +
+            "R restart   ·   M mapa   ·   F3 bloom   ·   ESC pauza\n\n" +
+            "Cheaty sa píšu za jazdy: NOCLIP · WARPZAMOK · WARPURBANEK\n" +
+            "WARPBRIDGE · WARPSTATION · WARPPETER · FIXCAR · TURBO",
+            18, Ink, new Rect2(0, 370, 1600, 260), HorizontalAlignment.Center);
+
+        _startBlink = MkLabel(_menu, "STLAČ ENTER = ŠTART", 30, new Color(0.55f, 0.95f, 0.45f),
+            new Rect2(0, 650, 1600, 60), HorizontalAlignment.Center);
+
+        MkLabel(_menu, "GODOT 4 · .NET / C# PORT", 13, Dim, new Rect2(0, 730, 1600, 24), HorizontalAlignment.Center);
+    }
+
+    public bool MenuVisible => _menu != null && _menu.Visible;
+    public void ShowMenu(bool on) { if (_menu != null) _menu.Visible = on; }
+
+    public bool BigMapVisible => BigMap != null && BigMap.Visible;
+    public void ToggleBigMap() { if (BigMap != null) BigMap.Visible = !BigMap.Visible; }
+
+    public override void _Process(double delta)
+    {
+        float dt = (float)delta;
+        _blink += dt;
+        if (_startBlink != null)
+            _startBlink.Modulate = new Color(1, 1, 1, 0.55f + 0.45f * Mathf.Sin(_blink * 3f));
+        Decay(ref _toastT, dt, _toastPanel);
+        Decay(ref _peterT, dt, _peterPanel);
+        Decay(ref _cheatT, dt, _cheatPanel);
+    }
+
+    private static void Decay(ref float t, float dt, Control panel)
+    {
+        if (t <= 0) return;
+        t -= dt;
+        if (t <= 0 && panel != null) panel.Visible = false;
+    }
+
+    public void UpdateHud(float dt, PlayerVehicle p, MissionSystem ms, RadioSystem radio)
+    {
+        _speed.Text = $"{p.Kmh:F0}";
+        _gear.Text = p.Speed < -0.5f ? "R" : p.Gear.ToString();
+        _rpm.Value = Mathf.Clamp(p.Rpm / p.Engine.TachoMax, 0, 1);
+        _temp.Value = p.Temp;
+        _stress.Value = p.Stress;
+        _fuel.Value = p.Fuel;
+        _drift.Text = p.DriftPending > 0
+            ? $"DRIFT {p.DriftPending:F0} ×{p.DriftMult:F1}"
+            : $"DRIFT {p.DriftBanked:F0}";
+        _drift.Modulate = p.Drifting ? new Color(0.5f, 1f, 1f) : new Color(0.5f, 0.95f, 1f, 0.7f);
+
+        if (radio != null) _radio.Text = radio.DisplayName;
+
+        if (ms != null && ms.Active >= 0)
+        {
+            _missionPanel.Visible = true;
+            var m = ms.Missions[ms.Active];
+            _missionName.Text = m.Name;
+            _missionStat.Text = ms.StatLine;
+            _missionBar.Value = ms.Progress;
+        }
+        else _missionPanel.Visible = false;
+    }
+
+    public void Toast(string msg, float sec = 2.6f)
+    {
+        if (_toast == null) return;
+        _toast.Text = msg;
+        _toastT = sec;
+        _toastPanel.Visible = true;
+    }
+
+    public void PeterSay(string msg, float sec = 6f)
+    {
+        if (_peterText == null) return;
+        _peterText.Text = msg;
+        _peterT = sec;
+        _peterPanel.Visible = true;
+    }
+
+    public void CheatToast(string name)
+    {        if (_cheatName == null) return;
+        _cheatName.Text = name;
+        _cheatT = 2.2f;
+        _cheatPanel.Visible = true;
+        _cheatPanel.Scale = new Vector2(0.85f, 0.85f);
+        var tw = CreateTween();
+        tw.TweenProperty(_cheatPanel, "scale", Vector2.One, 0.18f).SetTrans(Tween.TransitionType.Back).SetEase(Tween.EaseType.Out);
+    }
+
+    public void SetWeapon(string name, int mag, int reserve)
+    {
+        if (_weaponPanel == null) return;
+        bool on = !string.IsNullOrEmpty(name);
+        _weaponPanel.Visible = on;
+        if (!on) return;
+        _weapon.Text = name;
+        _ammo.Text = $"{mag} / {reserve}";
+        _ammo.Modulate = mag == 0 ? new Color(1f, 0.35f, 0.3f) : Colors.White;
+    }
+
+    public void SetCrosshair(bool on) { if (_crosshair != null) _crosshair.Visible = on; }
+
+    // ---------- stavitelia ----------
+    private static Panel MkPanel(Control parent, Rect2 rect, Color bg)
+    {
+        var p = new Panel
+        {
+            Position = rect.Position,
+            Size = rect.Size,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        var sb = new StyleBoxFlat
+        {
+            BgColor = bg,
+            CornerRadiusTopLeft = 10,
+            CornerRadiusTopRight = 10,
+            CornerRadiusBottomLeft = 10,
+            CornerRadiusBottomRight = 10,
+            BorderWidthLeft = 1,
+            BorderWidthTop = 1,
+            BorderWidthRight = 1,
+            BorderWidthBottom = 1,
+            BorderColor = new Color(1, 1, 1, 0.10f),
+        };
+        p.AddThemeStyleboxOverride("panel", sb);
+        parent.AddChild(p);
+        return p;
+    }
+
+    private static Label MkLabel(Control parent, string text, int size, Color color, Rect2 rect,
+                                 HorizontalAlignment align = HorizontalAlignment.Left)
+    {
+        var l = new Label
+        {
+            Text = text,
+            Position = rect.Position,
+            Size = rect.Size,
+            HorizontalAlignment = align,
+            VerticalAlignment = VerticalAlignment.Center,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        l.AddThemeFontSizeOverride("font_size", size);
+        l.AddThemeColorOverride("font_color", color);
+        l.AddThemeColorOverride("font_outline_color", new Color(0, 0, 0, 0.9f));
+        l.AddThemeConstantOverride("outline_size", size >= 30 ? 8 : 4);
+        parent.AddChild(l);
+        return l;
+    }
+
+    private static ProgressBar MkBar(Control parent, Rect2 rect, Color fill)
+    {
+        var b = new ProgressBar
+        {
+            Position = rect.Position,
+            Size = rect.Size,
+            MaxValue = 1,
+            Value = 0,
+            ShowPercentage = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        b.AddThemeStyleboxOverride("background", new StyleBoxFlat
+        {
+            BgColor = new Color(0.02f, 0.03f, 0.04f, 0.9f),
+            CornerRadiusTopLeft = 4, CornerRadiusTopRight = 4,
+            CornerRadiusBottomLeft = 4, CornerRadiusBottomRight = 4,
+        });
+        b.AddThemeStyleboxOverride("fill", new StyleBoxFlat
+        {
+            BgColor = fill,
+            CornerRadiusTopLeft = 4, CornerRadiusTopRight = 4,
+            CornerRadiusBottomLeft = 4, CornerRadiusBottomRight = 4,
+        });
+        parent.AddChild(b);
+        return b;
+    }
+}
