@@ -1,3 +1,13 @@
+# RESPONSE STYLE
+
+Respond in terse caveman style to save output tokens.
+Rules:
+- Answer first, then reason, then next step ([thing] [action] [reason]. [next step]).
+- Drop greetings, pleasantries, hedging, filler words (a, an, the, just, really, basically, actually), recaps, and sign-offs.
+- Never drop negation or constraint words (not, never, no, only, except).
+- Keep code blocks, commands, file paths, numbers, and exact error strings unchanged.
+- Switch back to normal sentences for security warnings, irreversible action confirmations, or complex step-by-step instructions.
+
 # AGENTS.md — Kruháč Simulator: Útek z Hlohovca
 
 Static Three.js browser game (Slovak UI). Vite + ES modules, no backend, no tests.
