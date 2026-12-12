@@ -17,6 +17,7 @@ import { getTerrainHeight } from './height.js';
 import { roadDist2, routePose } from './roads.js';
 import { vegInBld, vegWet } from './nature.js';
 import { NIGHT } from '../fx/night.js';
+import { instanceSlot } from './assetLoader.js';
 
 const CHUNK = 500;            // m — veľkosť chunku s propmi
 const ROAD_CLEAR = 4.2;       // m od osi inej cesty: na asfalt sa nič nesmie
@@ -225,6 +226,16 @@ function placeProp(x, z, rot, lift){
 // Poloha hlavy sa zapisuje do lampPools — nočné svetelné škvrny pod lampou.
 const lampPools = [];   // { x, z, y } — jeden InstancedMesh v flushChunks
 
+// ---------- 3D MODELOVÝ MOBILIÁR (public/models) ----------
+// Lampa, lavička a kôš majú reálny GLB model. Keď je načítaný, ich primitívy
+// sa NEzapisujú do chunkových košov — namiesto toho sa zbierajú sem a na konci
+// buildProps() z nich vznikne jeden InstancedMesh na model (0 DC navyše).
+// Bez modelu (file://) sa použije pôvodná geometria, aby mesto nebolo prázdne.
+const modelInst = { streetlamp: [], bench: [], bin: [] };
+function hasModel(key){
+  return !!(S.MODELS && typeof S.MODELS.has === 'function' && S.MODELS.has(key));
+}
+
 // Lampy tras 513 (nature.js buildLampsTrees) si pridávajú škvrny cez tento API —
 // obe skupiny sa zlúčia do JEDNEHO InstancedMeshu v flushChunks.
 export function addLampPool(x, z, y){
@@ -232,6 +243,15 @@ export function addLampPool(x, z, y){
 }
 function addLamp(x, z, rot){
   const p = placeProp(x, z, rot);
+  // Model lampy má rameno na +Z; otočenie o 180° ho dostane nad vozovku
+  // (rovnaký smer, ktorý používa pôvodná geometria a škvrna addLampPool).
+  if(hasModel('streetlamp')){
+    modelInst.streetlamp.push({ x:x, y:p.y, z:z, rot:rot + Math.PI });
+    const arm = lx2(x, z, 0, -2.35, rot); // rameno 1,75 m × mierka 1,44
+    addLampPool(arm[0], arm[1], getTerrainHeight(arm[0], arm[1]) + 0.22);
+    contact(p.ch.b.matte, x, p.y, z, 0.36, 0.36);
+    return;
+  }
   const M = p.ch.b.metal, G = p.ch.b.glow;
   cyl(M, x, p.y + 0.28, z, 0.24, 0.56, C_METAL_D, 8);
   cyl(M, x, p.y + 3.05, z, 0.10, 6.10, C_METAL_D, 6);
@@ -249,6 +269,11 @@ function addLamp(x, z, rot){
 // Lavička: drevené sedlo + operadlo, kovové nohy a podpera.
 function addBench(x, z, rot){
   const p = placeProp(x, z, rot);
+  if(hasModel('bench')){
+    modelInst.bench.push({ x:x, y:p.y, z:z, rot:rot + Math.PI });
+    contact(p.ch.b.matte, x, p.y, z, 0.95, 0.32);
+    return;
+  }
   const W = p.ch.b.wood, M = p.ch.b.metal;
   box(W, x, p.y + 0.45, z, 1.70, 0.07, 0.46, rot, C_BENCH, 1.6);
   const bk = lx2(x, z, 0, -0.21, rot);
@@ -268,6 +293,11 @@ function addBench(x, z, rot){
 // Kôš na odpadky: teleso + viko + podstavec.
 function addBin(x, z, rot){
   const p = placeProp(x, z, rot);
+  if(hasModel('bin')){
+    modelInst.bin.push({ x:x, y:p.y, z:z, rot:rot });
+    contact(p.ch.b.matte, x, p.y, z, 0.34, 0.34);
+    return;
+  }
   const M = p.ch.b.metal;
   cyl(M, x, p.y + 0.44, z, 0.28, 0.80, C_METAL_L, 8);
   cyl(M, x, p.y + 0.86, z, 0.31, 0.06, C_METAL_D, 8);
@@ -888,6 +918,25 @@ function flushChunks(){
 }
 
 // ---------- VEREJNÉ API ----------
+// Mobiliár z GLB: každý druh = jeden InstancedMesh na diel modelu (lampa má
+// telo + sklo, ostatné po jednom) — draw calls nezávisia od počtu kusov.
+function buildModelProps(){
+  if(!S.MODELS) return;
+  let dc = 0, n = 0;
+  const keys = ['streetlamp', 'bench', 'bin'];
+  for(let i=0;i<keys.length;i++){
+    const key = keys[i];
+    const list = modelInst[key];
+    const slot = S.MODELS.get ? S.MODELS.get(key) : null;
+    if(!slot || !list.length) continue;
+    const g = instanceSlot(slot, list, { castShadow: true });
+    if(!g.children.length) continue;
+    S.scene.add(g);
+    dc += g.children.length; n += list.length;
+  }
+  if(n) console.log('[MODELY] mobiliár: ' + n + ' kusov v ' + dc + ' instanciách');
+}
+
 export function buildProps(){
   if(chunks.size) return;                 // idempotentné
   matOf = { metal: S.MAT.propMetal, matte: S.MAT.propMatte, wood: S.MAT.propWood,
@@ -898,5 +947,6 @@ export function buildProps(){
   placeSquareProps(rnd);
   placeRouteProps();
   flushChunks();
+  buildModelProps();
   buildSignFaces();
 }

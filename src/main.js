@@ -9,6 +9,9 @@ import { nextFrame } from './core/loader.js';
 import { loadWorld, assertMapShape } from './world/mapData.js';
 import { S } from './world/shared.js';
 import { buildTextures, buildShared } from './world/textures.js';
+// 3D modely (GLB): auto, stromy, lampy, lavičky, koše. Načítajú sa raz na
+// začiatku bootu — buildery nižšie ich čítajú cez S.MODELS.
+import { preloadModels } from './world/assetLoader.js';
 import {
   buildWaterSamples, buildElevModel, buildRoadProfiles, buildRoundHeights,
   buildRouteSub, driveY, setHeightmap, pruneWaterLines, LANE_OFF,
@@ -23,7 +26,7 @@ import { buildBridgeDetails } from './world/bridge.js';
 import { buildBuildings, photoPreload } from './world/buildings.js';
 import { buildVegInstanced, buildLampsTrees, snapVegetationToTerrain } from './world/nature.js';
 import { buildShrubs } from './world/shrubs.js';
-import { buildTireMarks, buildCrosswalks } from './world/decals.js';
+import { buildTireMarks, buildCrosswalks, initDynamicSkids, updateSkidMarks } from './world/decals.js';
 import { applySurfaces, updateSurfaceWet, updatePuddleTime } from './world/surface.js';
 import { buildProps, updateLampGlow } from './world/props.js';
 import { initLeaves, updateLeaves } from './world/leaves.js';
@@ -33,8 +36,9 @@ import { initDayNight, updateDayNight } from './world/daynight.js';
 import { buildBridgeLights, updateBridgeLights } from './world/bridgelights.js';
 import { cullLabels } from './world/labels.js';
 import {
-  buildPlayerMesh, syncMesh, disposeCarMesh, preloadCarModels,
+  buildPlayerMesh, syncMesh, disposeCarMesh, preloadCarModels, updatePlayerLights,
 } from './world/cars.js';
+import { NIGHT } from './fx/night.js';
 import {
   createVehicle, updateVehicle, vehicleTelemetry, collideWorld, KMH_PER_MPS,
   setEngine as setPhysEngine, engineDef,
@@ -49,7 +53,7 @@ import { updateSunShadow } from './fx/sunshadow.js';
 import { settings, shadowTierR, setShadowDiag, saveSettings, syncSettingsUI, toggleSettings, wireMenuRTX, setDynScale, getDynScale, applyViewDist } from './ui/settings.js';
 import { cheatKey, cheatCancel, cheatLocked, cheatTyping, isNoclip, updateNoclip } from './game/cheats.js';
 import { wireSettingsUI } from './ui/settings.js';
-import { updateDrift, updateDriftHUD, buildParticles, updateParticles, emitDriftSmoke, emitSparks, updateExhaustFlames, loadDriftBest, resetDrift, DR } from './game/drift.js';
+import { updateDrift, updateDriftHUD, buildParticles, updateParticles, emitDriftSmoke, emitSparks, updateExhaustFlames, updateExhaustSmoke, loadDriftBest, resetDrift, DR } from './game/drift.js';
 import {
   buildCheckpoints, missionReset, updateMissions, updateMissionHUD,
   updateBoostHUD, updateTurbo, toggleTurbo, turboActive, TURBO_TQ,
@@ -257,6 +261,9 @@ S.TEX_ANISO = Math.max(1, Math.min(S.LOW_END ? 2 : 16, renderer.capabilities.get
   const beat = (name) => { const n = _now(); console.log("[boot] " + name + " " + (n - _bt).toFixed(0) + " ms"); _bt = n; };
   await step(0.32, 'textúry…');       buildTextures(); beat('textúry');
   await step(0.40, 'materiály…');     buildShared(); beat('materiály');
+  // Modely musia byť hotové skôr, než sa začne stavať vegetácia a mobiliár.
+  // Chýbajúci .glb (file://) nespadne — slot sa vykreslí ako drôtený box.
+  await step(0.41, '3D modely…');     await preloadModels(); beat('3D modely');
   // S.GB MUSÍ byť známy pred všetkým, čo si staví vlastnú priestorovú mriežku.
   // Bolo to poradie chybné a nikto si to nevšimol, lebo zlyhanie je tiché:
   //   buildWaterSamples() -> S.WGRID.nx = ceil(0/cs) = 0  => riverCarveAt()
@@ -276,7 +283,7 @@ S.TEX_ANISO = Math.max(1, Math.min(S.LOW_END ? 2 : 16, renderer.capabilities.get
   // potrebuje S.DECK_Y z buildElevModel a trasu z buildRoute, obe už existujú.
   await step(0.685, 'most…');         buildBridgeDetails(scene); beat('most');
   await step(0.69, 'decality: tire marks + crosswalks…');
-  buildTireMarks(); buildCrosswalks(); beat('decality');
+  buildTireMarks(); buildCrosswalks(); initDynamicSkids(); beat('decality');
   await step(0.71, 'kruháče…');       buildRoundabouts(); beat('kruháče');
   await step(0.73, 'Váh…');           buildRiver(); beat('Váh');
   await step(0.75, 'koľaje + zeleň…'); buildRails(); buildGreens(); buildCemetery(); beat('koľaje + zeleň');
@@ -624,6 +631,11 @@ S.TEX_ANISO = Math.max(1, Math.min(S.LOW_END ? 2 : 16, renderer.capabilities.get
       // — drift + častice —
       updateDrift(dt, car, input);
       if (tel.drifting) emitDriftSmoke(car);
+      // Dynamické gumové stopy: drift, ručná brzda alebo tvrdé brzdenie.
+      if (!isNoclip()) {
+        updateSkidMarks(car, tel.drifting ||
+          (Math.abs(car.speed) > 4 && (input.handbrake() || input.brake() > 0.5)));
+      }
       Object.assign(state.player, {
         x: car.x, y: car.y, z: car.z, h: car.h, speed: car.speed,
         temp: car.temp, stress: car.stress, rpm: car.rpm, gear: car.gear,
@@ -688,6 +700,8 @@ S.TEX_ANISO = Math.max(1, Math.min(S.LOW_END ? 2 : 16, renderer.capabilities.get
       // wankel strieľa výraznejšie).
       if (!isNoclip()) {
         updateExhaustFlames(dt, car, input.throttle(), rpm01, engineDef().id === 'wankel' ? 1.7 : 1);
+        // Sivý dym z výfuku: pri plyne hustejší, v kolóne jemný obláčik.
+        updateExhaustSmoke(dt, car, input.throttle(), Math.abs(car.speed));
       }
     }
 
@@ -696,6 +710,10 @@ S.TEX_ANISO = Math.max(1, Math.min(S.LOW_END ? 2 : 16, renderer.capabilities.get
       playerMesh.bodyMat.color.setHex(state.player.color);
     }
     syncMesh(playerMesh, car.x, car.y, car.z, car.h, car.speed, dt, car.pitch, car.roll, car.steer);
+    // Reflektory (kužele) + žiara brzdoviek/spätných svetiel — noc aj deň.
+    const brakingViz = !walking &&
+      (input.brake() > 0.05 || (Math.abs(car.speed) > 0.5 && input.throttle() < 0.06));
+    updatePlayerLights(playerMesh, NIGHT.value, brakingViz, !walking && car.speed < -0.3, camera.position);
     drawCars(); // všetky AI autá naraz (instancie + brzdové svetlá)
     updateLampGlow(); // jantárové škvrny pod lampami — len v noci (fx/night.js)
 

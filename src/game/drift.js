@@ -239,10 +239,11 @@ export function buildParticles(sceneParam) {
   g.setAttribute('color', new THREE.BufferAttribute(PS.col, 3).setUsage(THREE.DynamicDrawUsage));
   S.DYN_GEO.push(g);
   S.MAT.smoke = new THREE.PointsMaterial({
+    map: S.TEX.smoke, // mäkký kotúč namiesto štvorcov bodového defaultu
     size: 1.1,
     vertexColors: true,
     transparent: true,
-    opacity: 0.85,
+    opacity: 0.8,
     depthWrite: false,
     sizeAttenuation: true,
   });
@@ -317,6 +318,52 @@ export function emitDriftSmoke(car = {}) {
       0,
     );
   }
+}
+
+// ---------- DYM Z VÝFUKU (hráč aj AI) ----------
+// Jemný sivý obláčik pri akcelerácii a na voľnobehu. Používa ten istý Points
+// bazén ako driftový dym — nulový draw call navyše. Hráč emituje plynule,
+// AI len občas a len v blízkosti (c.d2), aby mesto nebolo zahmlené.
+let EXH_ACC = 0;
+export function updateExhaustSmoke(dt, car = {}, throttle = 0, speedAbs = 0){
+  if (!PS.n) return;
+  const th = throttle > 1 ? 1 : (throttle < 0 ? 0 : throttle);
+  const moving = speedAbs > 1;
+  EXH_ACC += dt * (th > 0.15 ? 11 : (moving ? 4 : 1.6));
+  if (EXH_ACC < 1) return;
+  EXH_ACC = 0;
+  const h = typeof car?.h === 'number' ? car.h : 0;
+  const fx = Math.sin(h), fz = Math.cos(h);
+  const cx = car?.x ?? 0, cy = car?.y ?? 0, cz = car?.z ?? 0;
+  const tx = cx + EXH_X * fz + EXH_Z * fx;
+  const tz = cz - EXH_X * fx + EXH_Z * fz;
+  const sh = 0.42 + psRnd() * 0.16;
+  psEmit(
+    tx + (psRnd() - 0.5) * 0.10,
+    cy + EXH_Y,
+    tz + (psRnd() - 0.5) * 0.10,
+    fx * (speedAbs * 0.55) + (psRnd() - 0.5) * 0.7,
+    0.35 + psRnd() * 0.5,
+    fz * (speedAbs * 0.55) + (psRnd() - 0.5) * 0.7,
+    0.55 + psRnd() * 0.45,
+    sh, sh, sh * 0.98,
+    0,
+  );
+}
+// Jeden obláčik pre AI auto (volá traffic.drawCars; žiadny nový systém).
+export function emitExhaustPuff(x, y, z, h, speed, scale = 1){
+  if (!PS.n) return;
+  const fx = Math.sin(h), fz = Math.cos(h);
+  const sh = 0.40 + psRnd() * 0.12;
+  psEmit(
+    x, y, z,
+    fx * (speed * 0.5) + (psRnd() - 0.5) * 0.5,
+    0.30 + psRnd() * 0.35,
+    fz * (speed * 0.5) + (psRnd() - 0.5) * 0.5,
+    0.45 + psRnd() * 0.30,
+    sh, sh, sh * 0.98 * scale,
+    0,
+  );
 }
 
 // ---------- PLAMENE Z VÝFUKU: straight pipe strieľa pri pustení plynu ----------

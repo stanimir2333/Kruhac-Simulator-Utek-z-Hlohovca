@@ -28,6 +28,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PERF } from '../core/config.js';
 import { S } from '../world/shared.js';
 import { routePose } from '../world/roads.js';
+import { NIGHT } from '../fx/night.js';
+import { emitExhaustPuff } from '../game/drift.js';
 // B32: civilisti už nie sú jeden common rounded-box — 4 typy siluiet (sedan/
 // hatch/dodávka/SUV) z carmodels.js, každá ako ONE merged geometry s vertex color
 // (lak + tmavé detaily) a sklenenou groupou. Draw calls: 4 IM × 2 groupy = 8.
@@ -214,8 +216,42 @@ export function buildCarMeshes() {
   IM.head = new THREE.InstancedMesh(S.GEO.light, S.MAT.head, MAXC * 2);
   IM.brake = new THREE.InstancedMesh(S.GEO.light, new THREE.MeshBasicMaterial({ color: 0xffffff }), MAXC * 2);
   IM.blob = new THREE.InstancedMesh(S.GEO.blob, S.MAT.blob, MAXC);
+  // Svetelná škvrna pred autom: jedna plocha s radiálnou žiarou, aditívna,
+  // viditeľná len v noci. Jeden InstancedMesh = 1 draw call pre všetky autá.
+  const hpG = new THREE.PlaneGeometry(1, 1);
+  hpG.rotateX(-Math.PI / 2);
+  S.DYN_GEO.push(hpG);
+  IM.headPoolMat = new THREE.MeshBasicMaterial({
+    map: S.TEX.glow, color: 0xffe2b0, transparent: true, opacity: 0,
+    // Škvrna leží 6 cm nad cestou — na stúpaní/priečnom sklone by ju asfalt
+    // prekryl. S depthTest=false svieti vždy ako projekcia reflektora.
+    depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, fog: true,
+  });
+  IM.headPoolMat.userData.shared = true;
+  IM.headPool = new THREE.InstancedMesh(hpG, IM.headPoolMat, MAXC);
+  IM.headPool.frustumCulled = false;
+  IM.headPool.renderOrder = 3;
+  IM.headPool.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  S.scene.add(IM.headPool);
+  S.DYN_IM.push(IM.headPool);
+  // Žiarivé brzdové/spätné svetlá: body s aditívnou textúrou. Jeden draw call,
+  // farba sa mení podľa c.braking (červená) — bez ďalších materiálov.
+  const bg = new THREE.BufferGeometry();
+  const bp = new Float32Array(MAXC * 2 * 3);
+  const bc = new Float32Array(MAXC * 2 * 3);
+  for (let i = 0; i < bp.length; i += 3) { bp[i + 1] = -999; }
+  bg.setAttribute('position', new THREE.BufferAttribute(bp, 3).setUsage(THREE.DynamicDrawUsage));
+  bg.setAttribute('color', new THREE.BufferAttribute(bc, 3).setUsage(THREE.DynamicDrawUsage));
+  IM.brakeGlowMat = new THREE.PointsMaterial({
+    map: S.TEX.glow, size: 0.58, sizeAttenuation: true, vertexColors: true,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  });
+  IM.brakeGlow = new THREE.Points(bg, IM.brakeGlowMat);
+  IM.brakeGlow.frustumCulled = false;
+  IM.brakeGlow.renderOrder = 4;
+  S.scene.add(IM.brakeGlow);
   for (const k in IM) {
-    if (k === 'car') continue;
+    if (k === 'car' || k === 'brakeGlow' || k === 'headPoolMat' || k === 'brakeGlowMat' || k === 'headPool') continue;
     IM[k].frustumCulled = false; // instancie: jeden draw call cez celú mapu
     IM[k].instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     S.scene.add(IM[k]);
@@ -252,6 +288,12 @@ export function drawCars() {
   const bt = [0, 0, 0, 0];
   let wi = 0, hi = 0, gi = 0;
   let mDirty = false, cDirty = false;
+  const bgPos = IM.brakeGlow.geometry.attributes.position;
+  const bgCol = IM.brakeGlow.geometry.attributes.color;
+  const nv = NIGHT.value;
+  IM.headPoolMat.opacity = nv * 0.55;
+  IM.headPool.visible = nv > 0.02;
+  IM.brakeGlow.visible = nv > 0.02;
   for (let k = 0; k < ALL_CARS.length; k++) {
     const c = ALL_CARS[k];
     const T = CAR_TYPES[c.vt];
@@ -262,6 +304,20 @@ export function drawCars() {
         && c.dbrake === c.braking && c.dhidden === c.hidden) {
       // rovnaká matica = rovnaké sloty (karoséria/blob + 4 kolesá + 2 svetlá)
       bt[c.vt]++; wi += 4; hi += 2; gi++;
+      // Stojace auto (semafor/kolóna) sa nehýbe, matice sa neprepisujú — ale
+      // žiara brzdoviek sa musí objaviť aj jemu, keď padne noc.
+      if (nv > 0.02) {
+        const fx2 = Math.sin(c.h), fz2 = Math.cos(c.h);
+        const T2 = CAR_TYPES[c.vt];
+        const bx2 = T2.brake[0], by2 = T2.brake[1], bz2 = T2.brake[2];
+        const on2 = c.braking ? 1 : 0.22;
+        for (let s2 = -1; s2 <= 1; s2 += 2) {
+          const idx = hi - 2 + (s2 + 1) / 2;
+          bgPos.setXYZ(idx, c.x + (s2 * bx2) * fz2 + bz2 * fx2, by2 + c.y + 0.02,
+            c.z + (-(s2 * bx2) * fx2 + bz2 * fz2));
+          bgCol.setXYZ(idx, on2, on2 * 0.055, on2 * 0.030);
+        }
+      }
       continue;
     }
     if (c.hidden) { // LOD freeze >350 m: nulová matica (indexy inštancií ostávajú stabilné)
@@ -272,10 +328,13 @@ export function drawCars() {
       IM.car[c.vt].setMatrixAt(bt[c.vt]++, dummy.matrix);
       for (let w = 0; w < 4; w++) { IM.wheel.setMatrixAt(wi, dummy.matrix); IM.rim.setMatrixAt(wi++, dummy.matrix); }
       IM.head.setMatrixAt(hi, dummy.matrix);
-      IM.brake.setMatrixAt(hi, dummy.matrix); hi++;
+      IM.brake.setMatrixAt(hi, dummy.matrix);
+      if (nv > 0.02) bgPos.setXYZ(hi, 0, -999, 0); hi++;
       IM.head.setMatrixAt(hi, dummy.matrix);
-      IM.brake.setMatrixAt(hi, dummy.matrix); hi++;
-      IM.blob.setMatrixAt(gi++, dummy.matrix);
+      IM.brake.setMatrixAt(hi, dummy.matrix);
+      if (nv > 0.02) bgPos.setXYZ(hi, 0, -999, 0); hi++;
+      IM.blob.setMatrixAt(gi, dummy.matrix);
+      IM.headPool.setMatrixAt(gi++, dummy.matrix);
     } else {
       const fx = Math.sin(c.h), fz = Math.cos(c.h);
       // karoséria + sklo v JEDNEJ matici (sklo je groupa 1 tej istej geometrie,
@@ -307,13 +366,33 @@ export function drawCars() {
         dummy.updateMatrix();
         IM.brake.setMatrixAt(hi, dummy.matrix);
         if (c.dbrake !== c.braking) IM.brake.setColorAt(hi, c.braking ? BRAKE_ON : BRAKE_OFF);
+        // Žiarivý bod brzdovky (aditívny sprite) — v noci červená, cez deň
+        // takmer neviditeľná. Susedné auto v kolóne tak vidí brzdiť.
+        if (nv > 0.02) {
+          bgPos.setXYZ(hi, c.x + (s2 * bx) * fz + bz * fx, by + c.y + 0.02,
+            c.z + (-(s2 * bx) * fx + bz * fz));
+          const on = c.braking ? 1 : 0.22;
+          bgCol.setXYZ(hi, on, on * 0.055, on * 0.030);
+        }
         hi++;
       }
       dummy.position.set(c.x, 0.16 + c.y, c.z);
       dummy.rotation.set(0, c.h, 0);
       dummy.scale.set(T.blob[0], 1, T.blob[1]);
       dummy.updateMatrix();
-      IM.blob.setMatrixAt(gi++, dummy.matrix);
+      IM.blob.setMatrixAt(gi, dummy.matrix);
+      // Svetelná škvrna na vozovke pred autom (len noc, opacity v headPoolMat).
+      dummy.position.set(c.x + 8.5 * fx, 0.055, c.z + 8.5 * fz);
+      dummy.rotation.set(0, c.h, 0);
+      dummy.scale.set(6.2, 1, 13.5);
+      dummy.updateMatrix();
+      IM.headPool.setMatrixAt(gi++, dummy.matrix);
+      // Výfukový dym — len blízke autá, aby mesto nebolo zahmlené.
+      if (c.d2 !== undefined && c.d2 < 80 * 80 && Math.random() < 0.008) {
+        emitExhaustPuff(
+          c.x + bx * fz + (bz - 0.10) * fx, c.y + by - 0.34, c.z - bx * fx + (bz - 0.10) * fz,
+          c.h, Math.abs(c.speed || 0), 0.9);
+      }
     }
     // --- zapíš cache ---
     c.drawOn = true;
@@ -327,6 +406,7 @@ export function drawCars() {
   for (let t = 0; t < IM.car.length; t++) IM.car[t].count = bt[t];
   IM.blob.count = gi;
   IM.wheel.count = wi; IM.rim.count = wi; IM.head.count = hi; IM.brake.count = hi;
+  IM.headPool.count = gi;
   if (mDirty) {
     for (let t = 0; t < IM.car.length; t++) IM.car[t].instanceMatrix.needsUpdate = true;
     IM.wheel.instanceMatrix.needsUpdate = true;
@@ -334,8 +414,13 @@ export function drawCars() {
     IM.head.instanceMatrix.needsUpdate = true;
     IM.brake.instanceMatrix.needsUpdate = true;
     IM.blob.instanceMatrix.needsUpdate = true;
+    IM.headPool.instanceMatrix.needsUpdate = true;
   }
   if (cDirty) IM.brake.instanceColor.needsUpdate = true;
+  if (nv > 0.02) {
+    bgPos.needsUpdate = true;
+    bgCol.needsUpdate = true;
+  }
 }
 
 // ---------- POOL-INICIALIZÁCIA (verbatim legacy buildTraffic js 6872–6896, len S.* sed) ----------

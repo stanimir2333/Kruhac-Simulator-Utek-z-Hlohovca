@@ -195,13 +195,19 @@ function carPaint(color) {
 function carGlass() {
   return new THREE.MeshPhysicalMaterial({
     color: 0x142638, roughness: 0.08, metalness: 0.08, clearcoat: 0.65,
-    clearcoatRoughness: 0.04, envMapIntensity: 1.6, transparent: true, opacity: 0.72,
+    clearcoatRoughness: 0.04, envMapIntensity: 1.6, transparent: true, opacity: 0.62,
     depthWrite: false,
   });
 }
 
 function addInterior(parent, sport = false) {
-  const upholstery = std(sport ? 0x171a1d : 0x303236, 0.88, 0.02);
+  // Svetlejšia látka (nielen čierna): cez tónované sklo musí byť vidieť, že
+  // kabína má sedadlá — inak je zo zadu len čierna diera.
+  const upholstery = std(sport ? 0x1c1f22 : 0x3d3a35, 0.88, 0.02);
+  // Kabína nemá vlastné svetlo a cez tónované sklo je v tieni takmer čierna.
+  // Slabý emissive na látke (nie na palubovke) udrží sedadlá čitateľné.
+  upholstery.emissive.setHex(0x241d17);
+  upholstery.emissiveIntensity = 0.45;
   const dash = std(0x15191d, 0.62, 0.08);
   const trim = std(sport ? 0xa9afb6 : 0x777d84, 0.30, 0.60);
   const z = sport ? -0.20 : -0.28;
@@ -539,6 +545,113 @@ function buildSkodaMesh(color) {
   return { group: g, body: rig.body, bodyMat, wheels: wh, spin: 0 };
 }
 
+// ---------- SVETLÁ HRÁČA: reálne kužele + žiarivé šmuhy ----------
+// Dva SpotLighty sú dieťaťom skupiny auta (aj s cieľom), takže sa pohybujú
+// s autom bez jediného zápisu v ticku. Cieľ je 15 m pred nárazníkom, kužeľ
+// 0,52 rad a penumbra 0,6 = mäkký okraj ako u reflektora. Tiene sa nepočítajú
+// (drahé a v noci ich nahradí žiara na vozovke).
+function addPlayerEffects(g){
+  const spots = [];
+  for (const sx of [-1, 1]) {
+    // 0,52 rad = širší kužeľ (osvetlí aj krajnicu), 1,25 = mäkký fyzikálny
+    // útlm. 2400 cd dá na asfalt 10 m pred autom čitateľnú škvrnu — pri 550
+    // bola vozovka v noci takmer čierna.
+    const sp = new THREE.SpotLight(0xfff0cc, 0, 48, 0.52, 0.62, 1.25);
+    sp.position.set(sx * 0.70, 0.79, 2.02);
+    sp.target.position.set(sx * 0.48, -1.2, 15);
+    sp.castShadow = false;
+    g.add(sp);
+    g.add(sp.target);
+    spots.push(sp);
+  }
+  // Body so žiarou: 2 brzdové (červené) + 2 spätné (biele) + 2 reflektory.
+  // Jeden draw call, aditívna textúra S.TEX.glow; farby sa menia podľa stavu
+  // v updatePlayerLights. Reflektory svietia aj cez deň (denné svietenie).
+  const N = 6;
+  const pos = new Float32Array(N * 3), col = new Float32Array(N * 3);
+  pos[0] = -0.71; pos[1] = 0.80; pos[2] = -2.14;
+  pos[3] =  0.71; pos[4] = 0.80; pos[5] = -2.14;
+  pos[6] = -0.30; pos[7] = 0.74; pos[8] = -2.14;
+  pos[9] =  0.30; pos[10] = 0.74; pos[11] = -2.14;
+  pos[12] = -0.71; pos[13] = 0.78; pos[14] = 2.15;
+  pos[15] =  0.71; pos[16] = 0.78; pos[17] = 2.15;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3).setUsage(THREE.DynamicDrawUsage));
+  const mat = new THREE.PointsMaterial({
+    map: S.TEX.glow, size: 0.68, sizeAttenuation: true, vertexColors: true,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    opacity: 1,
+  });
+  const glow = new THREE.Points(geo, mat);
+  glow.frustumCulled = false;
+  glow.renderOrder = 4;
+  g.add(glow);
+  // Svetelná škvrna na vozovke pred autom: z pohľadu tretej osoby je to
+  // najviditeľnejšia časť reflektora (kužele svietia dopredu, kamera je vzadu).
+  const hpG = new THREE.PlaneGeometry(1, 1);
+  hpG.rotateX(-Math.PI / 2);
+  S.DYN_GEO.push(hpG);
+  const hpMat = new THREE.MeshBasicMaterial({
+    map: S.TEX.glow, color: 0xffe8c0, transparent: true, opacity: 0,
+    // depthTest=false: škvrna je len 6 cm nad vozovkou a na stúpaní by sa
+    // spodok roviny zahrabal pod asfalt (v noci potom reflektory "nesvietia").
+    depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, fog: false,
+  });
+  hpMat.userData.shared = true;
+  const hp = new THREE.Mesh(hpG, hpMat);
+  hp.position.set(0, 0.06, 9.0);
+  hp.scale.set(6.4, 1, 14.0);
+  hp.frustumCulled = false;
+  hp.renderOrder = 3;
+  g.add(hp);
+  return { headlightSpots: spots, tailGlow: glow, headPool: hp, headPoolMat: hpMat };
+}
+
+// Volá main každý snímok. night = 0..1 (fx/night.js); braking/reversing sú
+// booly. Cez deň sú šmuhy takmer neviditeľné, v noci brzdy svietia do červena
+// a spätné do biela; samotné reflektory svietia len od súmraku.
+export function updatePlayerLights(m, night, braking, reversing, camPos){
+  if (!m) return;
+  const n = night < 0 ? 0 : (night > 1 ? 1 : night);
+  const spots = m.headlightSpots;
+  if (spots) {
+    // Fyzikálne jednotky r160 (candela): 2400 cd dá na asfalt 10 m pred autom
+    // jasnú škvrnu, ale neprežiari hmlu ani bielu karosériu v protismere.
+    const inten = n * 2400;
+    for (let i = 0; i < spots.length; i++) {
+      spots[i].intensity = inten;
+      spots[i].visible = n > 0.02;
+    }
+  }
+  const pool = m.headPoolMat;
+  if (pool) pool.opacity = n * 0.72;
+  const glow = m.tailGlow;
+  if (!glow) return;
+  const col = glow.geometry.attributes.color;
+  const br = braking ? 1 : 0.10;
+  const rv = reversing ? 1 : 0.06;
+  const tail = br * (0.18 + 0.82 * n);
+  const rev = rv * (0.25 + 0.75 * n);
+  col.setXYZ(0, tail, tail * 0.045, tail * 0.030);
+  col.setXYZ(1, tail, tail * 0.045, tail * 0.030);
+  col.setXYZ(2, rev, rev * 0.94, rev * 0.78);
+  col.setXYZ(3, rev, rev * 0.94, rev * 0.78);
+  // Reflektory: v noci plná biela, cez deň jemné denné svietenie. Žiaru
+  // zobrazujeme len z prednej polovice — inak ju z kamery za autom vidno
+  // cez zadné sklo ako dve veľké žlté škvrny v kabíne.
+  let front = 1;
+  if (camPos && m.group) {
+    const e = m.group.matrixWorld.elements;
+    const dot = (camPos.x - e[12]) * e[8] + (camPos.z - e[14]) * e[10];
+    if (dot < 0) front = 0;
+  }
+  const hl = (0.22 + 0.78 * n) * front;
+  col.setXYZ(4, hl, hl * 0.95, hl * 0.80);
+  col.setXYZ(5, hl, hl * 0.95, hl * 0.80);
+  col.needsUpdate = true;
+}
+
 export function buildPlayerMesh(color = 0xffb000, carId = 'octavia') {
   const g = new THREE.Group();
   // Kontaktný tieň pod autom: rovnaký blob ako majú AI autá (traffic.js IM.blob)
@@ -556,7 +669,8 @@ export function buildPlayerMesh(color = 0xffb000, carId = 'octavia') {
     rx7Lights(rig.shell);
     const wh = wheels(g, rig.shell, 1.38, -1.38, 0x6a6f74); // tmavé športové ráfika
     mergeCarMeshes(rig.shell);
-    return { group: g, body: rig.body, bodyMat, wheels: wh, spin: 0 };
+    const fx = addPlayerEffects(g);
+    return { group: g, body: rig.body, bodyMat, wheels: wh, spin: 0, ...fx };
   }
   // OBJ model Octavie (skoda_*.obj) mal problémy s orientáciou/škálovaním a
   // blikajúci čierny štvorec — používame stabilný procedurálny model, ktorý
@@ -570,7 +684,8 @@ export function buildPlayerMesh(color = 0xffb000, carId = 'octavia') {
   lights(rig.shell, 0.76, 2.11);
   const wh = wheels(g, rig.shell);
   mergeCarMeshes(rig.shell);
-  return { group: g, body: rig.body, bodyMat, wheels: wh, spin: 0 };
+  const fx = addPlayerEffects(g);
+  return { group: g, body: rig.body, bodyMat, wheels: wh, spin: 0, ...fx };
 }
 
 /** RX-7 FD: dlhá nízka kapota, fastback zadok + krídlo — boxový štýl ako Octavia. */

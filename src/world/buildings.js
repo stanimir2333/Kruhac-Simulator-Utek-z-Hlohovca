@@ -872,6 +872,56 @@ function pushShutters(dst, E, h, wv, seed){
   }
 }
 
+// ŽALÚZIE / ZÁCLONY za sklom: každé okno dostane deterministicky inú výplň,
+// takže ulica nie je mriežka rovnakých čiernych dier. Rolovacia žalúzia je
+// stiahnutá z vrchu (0–70 %), záclony sú dva zvislé pásy po bokoch. Všetko
+// ide do trimu, ktorý je v chunku už zlúčený — nula draw callov navyše.
+function pushWindowDressing(dst, E, h, T, wv, seed){
+  if(h.kind !== 'win') return;
+  const pick = (h.col*17 + h.row*29 + E.ri*13 + seed*7) % 100;
+  const u0 = h.u0 + 0.045, u1 = h.u1 - 0.045;
+  const y0 = h.y0 + 0.05, y1 = h.y1 - 0.04;
+  const d = -(T - 0.005);              // 2,5 cm ZA sklom (sklo je na -(T-0.03))
+  if(pick < 46){
+    // rolovacia žalúzia: svetlá látka, tmavá lišta na spodku
+    const drop = 0.22 + ((pick * 7) % 11) / 18;     // 22–83 % výšky okna
+    const yb = y1 - (y1 - y0) * Math.min(0.86, drop);
+    const tone = pick % 3 === 0 ? [0.74, 0.71, 0.61] : (pick % 3 === 1 ? [0.62, 0.66, 0.63] : [0.80, 0.77, 0.66]);
+    emitFrontQuad(dst, E, u0, u1, yb, y1, d, tone[0], tone[1], tone[2]);
+    emitFrontQuad(dst, E, u0, u1, yb, yb + 0.035, d - 0.004,
+      tone[0]*0.55, tone[1]*0.55, tone[2]*0.55);
+  } else if(pick < 72){
+    // záclony: dva zvislé pásy, teplá krémová látka
+    const cw = (u1 - u0) * (0.15 + ((pick % 5) * 0.02));
+    emitFrontQuad(dst, E, u0, u0 + cw, y0, y1, d, 0.78, 0.72, 0.61);
+    emitFrontQuad(dst, E, u1 - cw, u1, y0, y1, d, 0.78, 0.72, 0.61);
+  } else if(pick < 82){
+    // tmavá látka / tienenie (presvitá len obrys)
+    emitFrontQuad(dst, E, u0, u1, y0, y1, d, 0.22, 0.24, 0.26);
+  }
+}
+
+// PANELOVÉ ŠKÁRY: panelák nie je hladká stena — zvislé styčné škáry po ~2,8 m
+// a jemný reliéf. Idú do trimu (rovnaký materiál ako rímsy), takže chunk ostáva
+// jeden mesh. Hĺbka 2 cm drží tieň aj pri nízkom slnku.
+function pushPanelSeams(dst, E, k, topY, wv){
+  if(E.L < 5.5) return;
+  const rot = Math.atan2(-E.uz, E.ux);
+  const cr = wv[0]*0.70, cg = wv[1]*0.70, cb = wv[2]*0.70;
+  for(let u = 2.8; u < E.L - 1.2; u += 2.8){
+    // Škára nesmie preťať okno — panel je medzi otvormi, nie cez sklo.
+    let inHole = false;
+    for(let hi = 0; hi < E.holes.length; hi++){
+      const h = E.holes[hi];
+      if(u > h.u0 - 0.12 && u < h.u1 + 0.12){ inHole = true; break; }
+    }
+    if(inHole) continue;
+    const px = E.ax + E.ux*u + E.nx*0.012;
+    const pz = E.az + E.uz*u + E.nz*0.012;
+    bldBox(dst, px, k.baseY + 0.1, pz, 0.045, k.h - 0.2, 0.035, rot, cr, cg, cb);
+  }
+}
+
 // MARKÍZA nad výkladom: striedavé pruhy látky + zvesená valanca. Pruhy idú
 // po šírke výkladu, hĺbka 0,62 m. Do trimu = žiadny draw call navyše.
 function pushShopAwning(dst, E, h, wv){
@@ -939,6 +989,8 @@ function pushFacadeWalls(dstWall, dstTrim, dstGlass, plan, k, wv, baseY, yb){
       emitFrame(dstTrim, E, h, T, wv);
       const j = ((E.ri*7 + h.col*11 + h.row*5) % 9) / 100;
       emitGlass(dstGlass, E, h, T, 0.40 + j, 0.54 + j, 0.64 + j);
+      // Žalúzie/záclony za sklom — deterministicky podľa okna a budovy.
+      pushWindowDressing(dstTrim, E, h, T, wv, ((k.x*13 + k.z*7) | 0) & 1023);
       if(h.kind === 'door'){
         emitDoorLeaf(dstTrim, dstGlass, E, h, T, wv);
         pushEntranceDetails(dstTrim, E, h, k, wv);
@@ -951,6 +1003,8 @@ function pushFacadeWalls(dstWall, dstTrim, dstGlass, plan, k, wv, baseY, yb){
           (k.zone === 3 ? 1 : 0));
       }
     }
+    // Panelák: zvislé styčné škáry prefabrikovaných panelov.
+    if(k.zone === 1) pushPanelSeams(dstTrim, E, k, topY, wv);
   }
 }
 
@@ -2026,27 +2080,61 @@ export function buildBuildings(){
     staticDone(mouth, false, false);
   }
   regLabel("KOMÍNY MANCKOVIČOVA", 0.8, -1695.1, getTerrainHeight(-1695.1, -341.6)+66, -341.6, true);
-  let chIdx = 0;
+  // ---------- GLOBÁLNE ZLÚČENIE BUDOV PODĽA MATERIÁLU (<10 DC) ----------
+  // Predtým mal každý 250 m chunk až 6 meshov (omietka, plech, dve strechy,
+  // trim, sklo) — na mape to bolo 100+ draw callov a CPU ich každý snímok
+  // triedil. Všetky statické budovy sú nemenné, takže ich teraz zlepíme do
+  // JEDNÉHO meshu na materiál: 6 draw callov pre celé mesto. Collision boxy
+  // (S.BX/S.BF/S.BGRID) ostávajú nezmenené — fyzika sa nedotkne.
+  // Vertex/index polia chunkov sa skopírujú do typed array bez alokácie
+  // medziľahlých JS polí (3 109 budov = státisíce vrcholov).
+  const BSPEC = [
+    ['wPlaster', S.MAT.houseWall, true, true],
+    ['wInd', S.MAT.indWall, true, true],
+    ['rPitch', S.MAT.pitchedRoof, true, true],
+    ['rFlat', S.MAT.flatRoof, true, true],
+    ['wTrim', S.MAT.trim, true, true],
+    ['wGlass', S.MAT.buildingGlass, false, true],
+  ];
+  const agg = BSPEC.map(function(){ return { v:0, ic:0 }; });
   cells.forEach(function(ch){
-    chIdx++;
-    let cx = 0, cz = 0;
-    for(let i=0;i<ch.items.length;i++){ cx += ch.items[i].x; cz += ch.items[i].z; }
-    cx /= ch.items.length; cz /= ch.items.length;
-    let r = 0;
-    for(let i=0;i<ch.items.length;i++){
-      const d = Math.sqrt((ch.items[i].x-cx)*(ch.items[i].x-cx)+(ch.items[i].z-cz)*(ch.items[i].z-cz)) + ch.items[i].hd;
-      if(d > r) r = d;
+    for(let s=0;s<BSPEC.length;s++){
+      const src = ch[BSPEC[s][0]];
+      agg[s].v += src.v; agg[s].ic += src.i.length;
     }
-    const parts = [];
-    // Všetky meshe budov: castShadow + receiveShadow (mäkké tiene na terén aj zástavbu).
-    if(ch.wPlaster.i.length){ const m = new THREE.Mesh(finishGeo(ch.wPlaster), S.MAT.houseWall); S.scene.add(m); m.castShadow = true; m.receiveShadow = true; staticDone(m, true, true); parts.push(m); }
-    if(ch.wInd.i.length){ const m = new THREE.Mesh(finishGeo(ch.wInd), S.MAT.indWall); S.scene.add(m); m.castShadow = true; m.receiveShadow = true; staticDone(m, true, true); parts.push(m); }
-    if(ch.rPitch.i.length){ const m = new THREE.Mesh(finishGeo(ch.rPitch), S.MAT.pitchedRoof); S.scene.add(m); m.castShadow = true; m.receiveShadow = true; staticDone(m, true, true); parts.push(m); }
-    if(ch.rFlat.i.length){ const m = new THREE.Mesh(finishGeo(ch.rFlat), S.MAT.flatRoof); S.scene.add(m); m.castShadow = true; m.receiveShadow = true; staticDone(m, true, true); parts.push(m); }
-    if(ch.wTrim.i.length){ const m = new THREE.Mesh(finishGeo(ch.wTrim), S.MAT.trim); S.scene.add(m); m.castShadow = true; m.receiveShadow = true; staticDone(m, true, true); parts.push(m); }
-    if(ch.wGlass.i.length){ const m = new THREE.Mesh(finishGeo(ch.wGlass), S.MAT.buildingGlass); S.scene.add(m); m.castShadow = false; m.receiveShadow = true; staticDone(m, false, true); parts.push(m); }
-    S.CHUNKS.push({ x:cx, z:cz, r:r, ms:parts, vis:true });
   });
+  for(let s=0;s<BSPEC.length;s++){
+    const A = agg[s];
+    if(!A.v || !A.ic) continue;
+    const key = BSPEC[s][0];
+    const pos = new Float32Array(A.v*3), nor = new Float32Array(A.v*3);
+    const uv = new Float32Array(A.v*2), col = new Float32Array(A.v*3);
+    const idx = new Uint32Array(A.ic);
+    let vo = 0, io = 0;
+    cells.forEach(function(ch){
+      const src = ch[key];
+      if(!src.v) return;
+      pos.set(src.p, vo*3); nor.set(src.n, vo*3);
+      uv.set(src.u, vo*2); col.set(src.c, vo*3);
+      for(let k=0;k<src.i.length;k++) idx[io++] = src.i[k] + vo;
+      vo += src.v;
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    g.computeBoundingSphere();
+    S.DYN_GEO.push(g);
+    const m = new THREE.Mesh(g, BSPEC[s][1]);
+    S.scene.add(m);
+    staticDone(m, BSPEC[s][2], BSPEC[s][3]);
+    // Budovy sú jeden veľký mesh, takže distance culling chunkov sa na ne už
+    // nevzťahuje (frustum culling nechá mesh, kým je v zábere).
+  }
+  console.info('[budovy] zlúčené do ' + BSPEC.length + ' materiálových meshov ('
+    + kept.length + ' budov)');
   // kolízne dáta budov do mriežky + exaktné footprinty (dvor test)
   const n = kept.length;
   S.BX.x = new Float32Array(n); S.BX.z = new Float32Array(n);

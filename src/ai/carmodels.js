@@ -325,6 +325,7 @@ const SEDAN = {
   wp: [[-0.785, 1.35], [0.785, 1.35], [-0.785, -1.35], [0.785, -1.35]],
   archR: 0.43, mirrorZ: 0.50, handleZ: [0.28, -0.55], doorZ: [0.15, -0.62],
   rails: false, antennaZ: -0.75, exhaustX: 0.52, blob: [1.05, 2.25],
+  spoiler: 'lip',
 };
 
 const HATCH = {
@@ -347,6 +348,7 @@ const HATCH = {
   wp: [[-0.785, 1.20], [0.785, 1.20], [-0.785, -1.28], [0.785, -1.28]],
   archR: 0.43, mirrorZ: 0.45, handleZ: [0.24, -0.50], doorZ: [0.12, -0.58],
   rails: false, antennaZ: -0.70, exhaustX: 0.48, blob: [1.02, 2.05],
+  spoiler: 'hatch',
 };
 
 const VAN = {
@@ -444,6 +446,49 @@ function endCap(paint, o, dir, L) {
   }
 }
 
+// ---------- INTERIÉR KABÍNY ----------
+// Cez tónované sklo musí byť vidieť, že auto nie je prázdna vaňa: palubovka,
+// dva predné sedadlá, zadná lavica, volant so stĺpikom a tmavý strop. Všetko
+// ide do groupy laku s veľmi tmavými vertex tónmi (inštančná farba karosérie
+// ich takmer neovplyvní), takže 0 draw callov navyše. Rozmery sa odvodzujú
+// z kabíny typu — dodávka má vysoký strop, sedan nízky.
+function addInterior(paint, cfg){
+  const cb = cfg.cabin;
+  const room = Math.max(0.30, cb.yt - cb.yb);
+  const frontZ = cb.b1 - 0.55;
+  const rearZ = cb.b0 + 0.55;
+  const seatW = Math.min(0.54, cb.bh * 0.62);
+  const baseY = cb.yb + 0.10;
+  const backH = Math.min(0.44, room * 0.64);
+  // palubovka + prístrojový štít + stredový tunel
+  paint.push(box(cb.bh * 1.54, 0.17, 0.36, 0, cb.yb + 0.17, cb.b1 - 0.26, [0.075, 0.080, 0.085], 0.03, 0));
+  paint.push(box(0.46, 0.15, 0.12, -0.36, cb.yb + 0.30, cb.b1 - 0.34, [0.05, 0.05, 0.055], 0.02, 0));
+  paint.push(box(0.24, 0.13, 0.62, 0, cb.yb + 0.08, frontZ - 0.18, [0.07, 0.07, 0.075], 0.02, 0));
+  // predné sedadlá (o niečo svetlejšie, aby cez tónované sklo vidieť látku)
+  for (const sx of [-1, 1]) {
+    paint.push(box(seatW, 0.13, 0.52, sx * cb.bh * 0.48, baseY, frontZ, [0.26, 0.22, 0.19], 0.04, 0));
+    paint.push(box(seatW, backH, 0.13, sx * cb.bh * 0.48, baseY + 0.06 + backH * 0.5,
+      frontZ - 0.25, [0.23, 0.19, 0.16], 0.04, 0));
+    // opierka hlavy
+    paint.push(box(seatW * 0.55, 0.13, 0.10, sx * cb.bh * 0.48, baseY + 0.10 + backH,
+      frontZ - 0.26, [0.21, 0.18, 0.16], 0.03, 0));
+  }
+  // zadná lavica (dodávka ju má širšiu)
+  const rearW = cb.bh * 1.18;
+  paint.push(box(rearW, 0.13, 0.48, 0, baseY, rearZ, [0.22, 0.19, 0.16], 0.04, 0));
+  paint.push(box(rearW, backH * 0.92, 0.12, 0, baseY + 0.06 + backH * 0.46,
+    rearZ - 0.22, [0.21, 0.18, 0.15], 0.04, 0));
+  // volant: veniec + stĺpik (sedí pred vodičom vľavo)
+  const sw = new THREE.TorusGeometry(0.115, 0.017, 6, 14);
+  sw.rotateX(0.32);
+  sw.translate(-0.36, cb.yb + 0.30, cb.b1 - 0.42);
+  paint.push(tint(sw, [0.20, 0.20, 0.21]));
+  paint.push(cyl(-0.36, cb.yb + 0.24, cb.b1 - 0.46, 0.16, 0.018, 'z', [0.08, 0.08, 0.09], 6));
+  // tmavý strop kabíny (podstrešie) — cez sklo pôsobí ako uzavretý interiér
+  paint.push(box(cb.bh * 1.62, 0.025, Math.max(0.3, cb.t1 - cb.t0 - 0.18),
+    0, cb.yt - 0.035, (cb.t0 + cb.t1) * 0.5, [0.055, 0.058, 0.062], 0, 0));
+}
+
 export function buildCar(cfg) {
   const paint = [], glass = [];
   const cb = cfg.cabin;
@@ -457,6 +502,8 @@ export function buildCar(cfg) {
   band({ pts: br.pts, y: cb.yb }, { pts: tr.pts, y: cb.yt }, isGlass,
     paint, glass, cb.yb + 0.034, TONE_DARK); // spodný tmavý lem skla
   paint.push(roofCap(tr, cb.roof.map((d) => cb.yt + d), cb.scales));
+  // Interiér (palubovka, sedadlá, volant) — viditeľný cez tónované sklo.
+  addInterior(paint, cfg);
 
   // A/C stĺpiky na hranách obrysu (body v strede zaobleného rohu)
   const corners = [br.idx.fr, br.idx.rr, br.idx.rl, br.idx.fl];
@@ -520,6 +567,17 @@ export function buildCar(cfg) {
   // koncovka výfuku
   paint.push(cyl(cfg.exhaustX, 0.235, cfg.rear.z + 0.04, 0.13, 0.045, 'z', TONE_CHR, 8));
 
+  // LIP / STREŠNÝ SPOILER: sedan má krátke krídlo na kufri, hatch na hrane
+  // strechy. Tenký box + dve nožičky = 6 trojuholníkov, draw call 0.
+  if (cfg.spoiler === 'lip') {
+    for (const sx of [-1, 1]) {
+      paint.push(box(0.05, 0.07, 0.10, sx * 0.52, 0.935, -1.80, TONE_DARK, 0.01, 0));
+    }
+    paint.push(box(1.30, 0.045, 0.17, 0, 0.975, -1.83, TONE_PAINT, 0.015, 1));
+  } else if (cfg.spoiler === 'hatch') {
+    paint.push(box(1.02, 0.05, 0.22, 0, cb.yt + 0.035, cb.b0 + 0.10, TONE_PAINT, 0.02, 1));
+  }
+
   return { paint, glass };
 }
 
@@ -529,9 +587,13 @@ export const CAR_TYPES = [SEDAN, HATCH, VAN, SUV];
 // obloha ho vypaluje do biela a kabína vyzerá ako otvorená vaňa). Auto-sklo je
 // tmavý, mierne drsný laminát: silueta drží, odraz je rozmazaný a tlmený.
 export function makeCarGlassMaterial() {
+  // Priesvitné tónované sklo: interiér (sedadlá/volant) je vidieť, ale sklo
+  // zostáva tmavé a lesklé. depthWrite=false — sklo nikdy nezakryje vlastnú
+  // karosériu; triedenie je per instančný mesh, takže je to lacné a stabilné.
   return new THREE.MeshPhysicalMaterial({
-    color: 0x141c26, roughness: 0.18, metalness: 0.0,
-    clearcoat: 0.9, clearcoatRoughness: 0.12, envMapIntensity: 0.5,
+    color: 0x141c26, roughness: 0.16, metalness: 0.0,
+    clearcoat: 0.9, clearcoatRoughness: 0.10, envMapIntensity: 0.55,
+    transparent: true, opacity: 0.55, depthWrite: false,
   });
 }
 

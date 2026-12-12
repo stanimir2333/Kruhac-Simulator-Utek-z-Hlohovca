@@ -242,6 +242,31 @@ export function ensureVegShapes(){
   for(let i=0;i<cp.count;i++){ cuv[i*2] = cp.getX(i)*0.5+0.5; cuv[i*2+1] = cp.getY(i)*0.5+0.5; }
   cc.setAttribute('uv', new THREE.BufferAttribute(cuv, 2));
   S.GEO.crownC = cc;
+  // ---------- REÁLNY MODEL STROMU (public/models/tree.glb) ----------
+  // Primitívne tvary (valcový kmeň + 11 ikosaedrálnych lalokov) nahradí model
+  // z GLB. Diely si držia vlastné relatívne pozície, takže inštancia s jednou
+  // maticou sedí na obe časti — kmeň aj koruna rastú z toho istého bodu.
+  const treeSlot = S.MODELS && S.MODELS.get ? S.MODELS.get('tree') : null;
+  let leafMatModel = null, trunkMatModel = null;
+  if(treeSlot && treeSlot.parts && treeSlot.parts.length){
+    const leaves = treeSlot.leaf || treeSlot.parts[0];
+    const trunk = treeSlot.trunk || treeSlot.parts.find(function(p){ return p !== leaves; }) || leaves;
+    S.GEO.crownV = leaves.geometry;
+    S.GEO.trunkV = trunk.geometry;
+    leafMatModel = leaves.material;
+    trunkMatModel = trunk.material;
+    // crownC (lampové stromy, zámocký les): z modelu spravím jednotkovú korunu
+    // (stred v 0, polomer 1), lebo tie zoznamy ju škálujú v metroch.
+    const ccM = leaves.geometry.clone();
+    ccM.computeBoundingBox();
+    const b = ccM.boundingBox;
+    const c = b.getCenter(new THREE.Vector3());
+    const sz = b.getSize(new THREE.Vector3());
+    const k = 2 / Math.max(sz.x, sz.y, sz.z, 1e-6);
+    ccM.applyMatrix4(new THREE.Matrix4().makeScale(k, k, k).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z)));
+    ccM.computeBoundingSphere();
+    S.GEO.crownC = ccM;
+  }
   S.DYN_GEO.push(S.GEO.trunkV, S.GEO.crownV, S.GEO.crownC, S.GEO.coniferV, S.GEO.bushV);
   // Brezy sa nezapisujú do chunkov — jeden celosvetový InstancedMesh (kmeň
   // + koruna) = len 2 draw call navyše, žiadna duplikácia geometrie.
@@ -250,16 +275,20 @@ export function ensureVegShapes(){
     S.DYN_GEO.push(S.GEO.trunkBirchV);
   }
   // kmeny stromov vo svete sú 3953 inštancií GEO.trunkV (CylinderGeometry, UV 0..1)
-  S.MAT.vegTrunk = new THREE.MeshStandardMaterial({ map: S.TEX.wood, normalMap: S.TEX.woodN, normalScale: new THREE.Vector2(0.7, 0.7), color: 0xc8b49c, roughness: 0.92, metalness: 0.02 });
+  S.MAT.vegTrunk = trunkMatModel || new THREE.MeshStandardMaterial({ map: S.TEX.wood, normalMap: S.TEX.woodN, normalScale: new THREE.Vector2(0.7, 0.7), color: 0xc8b49c, roughness: 0.92, metalness: 0.02 });
+  if(trunkMatModel){ trunkMatModel.roughness = 0.92; trunkMatModel.envMapIntensity = 0.22; }
   // Breza: svetlý kmeň (ten istý kôrový map, biely tint) — Street View:
   // pri panelových kolóniách rastú brezy, hnedý kmeň by ich zabíjal.
   S.MAT.vegTrunkBirch = new THREE.MeshStandardMaterial({ map: S.TEX.wood, normalMap: S.TEX.woodN, normalScale: new THREE.Vector2(0.7, 0.7), color: 0xe8e2d6, roughness: 0.88, metalness: 0.02 });
-  S.MAT.vegCrown = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0.0, envMapIntensity: 0.35 });
+  S.MAT.vegCrown = leafMatModel || new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0.0, envMapIntensity: 0.35 });
+  if(leafMatModel){ leafMatModel.roughness = 0.88; leafMatModel.metalness = 0.0; leafMatModel.envMapIntensity = 0.28; }
   S.MAT.vegConifer = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.87, metalness: 0.0, envMapIntensity: 0.30 });
   S.MAT.vegBush = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.90, metalness: 0.0, envMapIntensity: 0.35 });
   // Vietor: koruny sa jemne kývu (vrchol viac než kmeň) — rozsah výšok je
   // spodok a vrchol geometrie, aby sa neohýbal aj kmeň pod korunou.
-  windSway(S.MAT.vegCrown, 0.075, 1.6, 5.4);
+  // Rozsah výšok = spodok/vrch koruny; model stromu je vyšší (6,5 m) než
+  // bývalá procedurálna koruna, takže sa hýbe celá od 2,3 m nahor.
+  windSway(S.MAT.vegCrown, 0.075, leafMatModel ? 2.3 : 1.6, leafMatModel ? 6.4 : 5.4);
   windSway(S.MAT.vegConifer, 0.055, 1.2, 5.6);
   windSway(S.MAT.vegBush, 0.050, 0.0, 1.4);
   // ZIMNÁ POKRÝVKA: koruny, ihličnany, kry, tráva, záhony, parkové trávniky

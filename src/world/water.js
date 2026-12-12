@@ -91,8 +91,13 @@ const WAT_FS = [
 "  float nh = max(dot(n, Hv), 0.0);",
 // HDR lesk -> bloom zachytí slnko na hladine; dfade krotí ďaleké iskrzenie
 "  col += uSunCol*uSpec*dfade*(pow(nh, 420.0)*8.5 + pow(nh, 34.0)*0.55);",
-"  float foam = smoothstep(0.13, 0.0, vEdge)*(0.45 + 0.55*sin(vWPos.x*0.55 + vWPos.z*0.42 + uTime*2.1));",
-"  col = mix(col, uSkyHor*1.10, clamp(foam, 0.0, 1.0)*0.22*dfade);",
+// PENA PRI BREHOCH: dva nezávislé pruhy (širší + úzky) a pomaly sa meniaca
+// intenzita, aby breh nebol rovnomerná biela linka. Na diaľku ju dfade stlmí.
+"  float foamA = smoothstep(0.20, 0.0, vEdge);",
+"  float foamB = 0.55 + 0.45*sin(vWPos.x*0.55 + vWPos.z*0.42 + uTime*2.1",
+"    + 1.9*sin(vWPos.x*0.11 - uTime*0.6));",
+"  float foam = foamA*foamB;",
+"  col = mix(col, uSkyHor*1.12, clamp(foam, 0.0, 1.0)*0.30*dfade);",
 "  float fg = 1.0 - exp(-uFogDensity*uFogDensity*vDist*vDist);",
 "  col = mix(col, uFogCol, clamp(fg, 0.0, 1.0));",
 "  gl_FragColor = vec4(col, 1.0);",

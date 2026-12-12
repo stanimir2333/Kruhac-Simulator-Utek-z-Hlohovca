@@ -42,8 +42,10 @@ import { S } from '../world/shared.js';
 
 const MODES = [
   null, // 0 = VYP.
-  { strength: 0.25, radius: 0.4, threshold: 0.85 }, // 1 = SLABÝ
-  { strength: 0.55, radius: 0.5, threshold: 0.8 },  // 2 = JASNÝ
+  // Prah 0.88/0.82: reflektory, lampy a slnečný odlesk na vode sú HDR > 1,
+  // takže žiaria; biele fasády a obloha pod prahom ostávajú ostré (bez mlieka).
+  { strength: 0.30, radius: 0.45, threshold: 0.88 }, // 1 = SLABÝ
+  { strength: 0.62, radius: 0.55, threshold: 0.82 }, // 2 = JASNÝ
 ];
 // Interné rozlíšenie bloom reťaze (1 = plné). 0.4 = ~6x úspora v mipo-vrstvách
 // (bloom je z princípu rozostrený, takže nižšie rozlíšenie nie je vidieť).

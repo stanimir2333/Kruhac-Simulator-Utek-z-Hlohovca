@@ -1036,7 +1036,10 @@ export function buildTextures(){
   // dlažbu každé 4 m: 512 px / 4 m = 128 px/m. Zrno asfaltu čitateľné z kabíny.
   const ROAD_TILE = 4;
   const ROAD_REP = [1/ROAD_TILE, 1/ROAD_TILE];
-  const HQ = S.LOW_END ? 256 : 512;   // mobil/raspberry: 256 px = ~64 px/m, stalejsi grafika
+  // Desktop 1024 px (128 px/m pri 8 m dlažbe): škáry panelov, praskliny asfaltu
+  // a zrno omietky sú čitateľné z kabíny aj na chodníku. Mobil/raspberry ostáva
+  // na 512 (64 px/m) — 4× menej práce pri boote a polovica VRAM.
+  const HQ = S.LOW_END ? 512 : 1024;
   const A = fAsphalt(HQ);
   S.TEX.asphalt  = texSlotCanvas("asphalt",  "road/asphalt_diffuse.jpg",   A.dif, true,  ROAD_REP);
   S.TEX.asphaltN = texSlotCanvas("asphaltN", "road/asphalt_normal.jpg", normalCanvas(A.S, A.hf, 1.4), false, ROAD_REP);
@@ -1171,6 +1174,29 @@ export function buildTextures(){
   const plateG = plateC.getContext("2d");
   if(plateG) paintPlate(plateG, 256, 64);
   S.TEX.plate = texSlotCanvas("plate", null, plateC, true, null);
+  // RADIÁLNA ŽIARA: jedna procedurálna textúra pre svetelné šmuhy (smerovky,
+  // brzdové/spätné svetlá, reflektory AI áut na vozovke). Aditívne body/plochy
+  // ju zdieľajú, takže žiadna ďalšia textúra ani materiál na svetlo.
+  S.TEX.glow = makeTex(128, function(g, s){
+    const gr = g.createRadialGradient(s*0.5, s*0.5, 0, s*0.5, s*0.5, s*0.5);
+    gr.addColorStop(0.00, "rgba(255,255,255,1)");
+    gr.addColorStop(0.16, "rgba(255,246,220,0.92)");
+    gr.addColorStop(0.42, "rgba(255,214,150,0.34)");
+    gr.addColorStop(0.72, "rgba(255,180,90,0.08)");
+    gr.addColorStop(1.00, "rgba(255,160,60,0)");
+    g.fillStyle = gr; g.fillRect(0, 0, s, s);
+  });
+  // Mäkký kotúč dymu: bez mapy kreslil PointsMaterial štvorce a výfukové
+  // častice vyzerali ako biela ryža. Biela s alfa gradientom — farbu dodáva
+  // vertex color (sivý dym, oranžové iskry), takže textúra je zdieľaná.
+  S.TEX.smoke = makeTex(128, function(g, s){
+    const gr = g.createRadialGradient(s*0.5, s*0.5, 0, s*0.5, s*0.5, s*0.5);
+    gr.addColorStop(0.00, "rgba(255,255,255,0.72)");
+    gr.addColorStop(0.34, "rgba(248,250,252,0.46)");
+    gr.addColorStop(0.68, "rgba(226,230,236,0.16)");
+    gr.addColorStop(1.00, "rgba(215,220,226,0)");
+    g.fillStyle = gr; g.fillRect(0, 0, s, s);
+  });
   mark("ulica: wear/vpust/značky/EČV");
   // OMIETKA PRE TRIMY: rímsy/partáče/štíty/komíny/ventily (dlažba 4 m, repeat 8/4).
   // Sprievodné mapy: bez nich bol trim jediný veľký architektonický povrch bez

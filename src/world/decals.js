@@ -220,3 +220,61 @@ export function buildCrosswalks(){
   console.log('crosstisky: ' + spots.length);
   return spots.length;
 }
+
+// ---------- DYNAMICKÉ STOPY (drift / ručná brzda) ----------
+// Kruhový buffer inštancovaných segmentov pod zadnými kolesami. Drift necháva
+// na asfalte čierne pruhy, ktoré sa po čase prepíšu novými (GTA SA správanie).
+// Jeden InstancedMesh = 1 draw call; materiál je zdieľaný so statickými
+// stopami (S.MAT.tireMark), takže žiadna ďalšia textúra ani shader.
+const SKID_MAX = 600;
+let skidIM = null, skidHead = 0;
+const skidPrev = [null, null];
+const _skQ = new THREE.Quaternion(), _skE = new THREE.Euler();
+const _skP = new THREE.Vector3(), _skS = new THREE.Vector3(), _skM = new THREE.Matrix4();
+
+export function initDynamicSkids(){
+  if (skidIM) return;
+  const g = new THREE.PlaneGeometry(1, 1);
+  g.rotateX(-Math.PI / 2);           // leží na vozovke; lokálna +Z = smer jazdy
+  skidIM = new THREE.InstancedMesh(g, S.MAT.tireMark, SKID_MAX);
+  skidIM.castShadow = false;
+  skidIM.receiveShadow = false;
+  skidIM.frustumCulled = false;      // stopy sú roztrúsené po celej mape
+  skidIM.renderOrder = 1;
+  const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  for (let i = 0; i < SKID_MAX; i++) skidIM.setMatrixAt(i, zero);
+  skidIM.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  skidIM.instanceMatrix.needsUpdate = true;
+  S.scene.add(skidIM);
+  S.DYN_IM.push(skidIM);
+}
+
+// Volá main každý snímok. active = drift/ručná brzda/hard brake.
+// Stopy sa emitujú po ~18 cm pohybu, aby hustota nezávisela od FPS.
+export function updateSkidMarks(car, active){
+  if (!skidIM) return;
+  if (!active) { skidPrev[0] = null; skidPrev[1] = null; return; }
+  const fx = Math.sin(car.h), fz = Math.cos(car.h);
+  const y = car.y + 0.022;
+  for (let w = 0; w < 2; w++) {
+    const side = w === 0 ? -1 : 1;
+    const wx = car.x + side * 0.78 * fz - 1.28 * fx;
+    const wz = car.z - side * 0.78 * fx - 1.28 * fz;
+    const p = skidPrev[w];
+    if (!p) { skidPrev[w] = { x: wx, z: wz }; continue; }
+    const dx = wx - p.x, dz = wz - p.z;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    if (d < 0.18) continue;
+    if (d > 3.0) { skidPrev[w] = { x: wx, z: wz }; continue; } // teleport/reset
+    // stred segmentu, dĺžka = prejdená vzdialenosť + malý presah
+    _skE.set(0, Math.atan2(dx, dz), 0);
+    _skQ.setFromEuler(_skE);
+    _skP.set((p.x + wx) * 0.5, y, (p.z + wz) * 0.5);
+    _skS.set(0.26, 1, Math.min(1.4, d + 0.10));
+    _skM.compose(_skP, _skQ, _skS);
+    skidIM.setMatrixAt(skidHead, _skM);
+    skidHead = (skidHead + 1) % SKID_MAX;
+    skidIM.instanceMatrix.needsUpdate = true;
+    p.x = wx; p.z = wz;
+  }
+}

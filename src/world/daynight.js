@@ -20,8 +20,8 @@ import { NIGHT } from '../fx/night.js';
 const DAY_LEN = 600;            // s na celý deň (10 min) — používateľ si vybral 10
 const SUNSET_LEN = 90;          // s trvania súmraku/svítania (šírka prechodu)
 const NIGHT_SUN = 0.30;         // mesiac: slabý a studený
-const NIGHT_AMB = 0.34;
-const NIGHT_FILL = 0.06;
+const NIGHT_AMB = 0.40;   // noc nesmie byť čierna diera — budovy a obrubníky
+const NIGHT_FILL = 0.08;  // musia zostať čitateľné aj mimo kužeľov lámp
 
 // Paleta: denné hodnoty teplé (GTA V: teplé slnko, studené tiene), nočné tmavomodré.
 const C = {
@@ -72,7 +72,7 @@ function apply() {
     sun.color.copy(_sunC);
   }
   if (fill) fill.intensity = lerp(NIGHT_FILL, 0.38, d);
-  if (hemi) hemi.intensity = lerp(0.22, 0.9, d) * (1 - 0.35 * gloom) + flash * 3;
+  if (hemi) hemi.intensity = lerp(0.28, 0.9, d) * (1 - 0.35 * gloom) + flash * 3;
   if (amb) {
     amb.color.copy(C.nightAmb);
     amb.intensity = (NIGHT_AMB + 0.12) * n + flash * 2.5;
