@@ -23,11 +23,14 @@ public partial class TrafficSystem : Node3D
         public float ExitAngle;
         public float Turn;
         public float Scale = 1;
+        public int Vt;         // typ karosérie (CarModels.Types)
+        public int Slot;       // index v MultiMesh-i svojho typu
     }
 
     private List<RoadLine> _roads = new();
     private List<Car> _cars = new();
-    private MultiMesh _mm;
+    private readonly MultiMesh[] _mm = new MultiMesh[4];
+    private readonly MultiMeshInstance3D[] _mmi = new MultiMeshInstance3D[4];
     private HeightField _hf;
     private OsmMap _map;
     private readonly RandomNumberGenerator _rng = new() { Seed = 20260927 };
@@ -49,27 +52,9 @@ public partial class TrafficSystem : Node3D
 
         BuildNextTable();
 
-        var mmi = new MultiMeshInstance3D
-        {
-            Name = "Doprava",
-            CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
-        };
-        _mm = new MultiMesh
-        {
-            TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
-            UseColors = true,
-            Mesh = BuildCarMesh(),
-            InstanceCount = 44,
-        };
-        mmi.Multimesh = _mm;
-        mmi.MaterialOverride = new StandardMaterial3D
-        {
-            VertexColorUseAsAlbedo = true,
-            Metallic = 0.35f,
-            Roughness = 0.38f,
-        };
-        parent.AddChild(mmi);
-
+        // 4 typy karosérií ako web (sedan/hatch/dodávka/SUV): každý typ má
+        // vlastný MultiMesh, takže 4 draw calls + sklo. Inštančná farba
+        // násobí vertex farby dielov (lak biely, sklo a kolesá tmavé).
         var colors = new[]
         {
             new Color(0.75f, 0.12f, 0.10f), new Color(0.16f, 0.30f, 0.62f),
@@ -80,7 +65,7 @@ public partial class TrafficSystem : Node3D
         for (int i = 0; i < 44; i++)
         {
             int ri = _rng.RandiRange(0, _roads.Count - 1);
-            var car = new Car
+            _cars.Add(new Car
             {
                 Road = ri,
                 T = _rng.RandfRange(0, _roads[ri].Points.Count - 1.01f),
@@ -88,11 +73,39 @@ public partial class TrafficSystem : Node3D
                 Speed = _rng.RandfRange(7, 14),
                 Lat = 1.6f + _rng.Randf() * 0.5f,
                 Scale = 0.92f + _rng.Randf() * 0.2f,
-            };
-            _cars.Add(car);
-            _mm.SetInstanceColor(i, colors[i % colors.Length]);
+                Vt = CarModels.NextVt(i),
+            });
         }
-        GD.Print($"[doprava] {_cars.Count} áut na {_roads.Count} cestách");
+        var perType = new int[4];
+        foreach (var c in _cars) perType[c.Vt]++;
+        var slots = new int[4];
+        for (int t = 0; t < 4; t++)
+        {
+            if (perType[t] == 0) continue;
+            _mmi[t] = new MultiMeshInstance3D
+            {
+                Name = "Doprava" + t,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
+            };
+            _mm[t] = new MultiMesh
+            {
+                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                UseColors = true,
+                Mesh = CarModels.Build(t),
+                InstanceCount = perType[t],
+            };
+            _mmi[t].Multimesh = _mm[t];
+            parent.AddChild(_mmi[t]);
+        }
+        var colorIdx = new int[4];
+        for (int i = 0; i < _cars.Count; i++)
+        {
+            var c = _cars[i];
+            c.Slot = slots[c.Vt]++;
+            int ci = colorIdx[c.Vt]++;
+            _mm[c.Vt].SetInstanceColor(c.Slot, colors[(i + ci) % colors.Length]);
+        }
+        GD.Print($"[doprava] {_cars.Count} áut na {_roads.Count} cestách · typy {perType[0]}/{perType[1]}/{perType[2]}/{perType[3]}");
     }
 
     private void BuildNextTable()
@@ -129,7 +142,7 @@ public partial class TrafficSystem : Node3D
 
     public void Update(float dt, PlayerVehicle player)
     {
-        if (_mm == null) return;
+        if (_mm[0] == null && _mm[1] == null && _mm[2] == null && _mm[3] == null) return;
         Positions.Clear();
         Vector2 pp = new(player.X, player.Z);
         for (int ci = 0; ci < _cars.Count; ci++)
@@ -243,10 +256,10 @@ public partial class TrafficSystem : Node3D
             car.Speed = Mathf.MoveToward(car.Speed, target, (target < car.Speed ? 9f : 3.5f) * dt);
             Vector2 finalPos = car.Mode == 0 ? Sample(_roads[car.Road].Points, car.T) : pos;
             Positions.Add(finalPos);
-            float y = _hf.GetHeight(finalPos.X, finalPos.Y) + 0.52f;
+            float y = _hf.GetHeight(finalPos.X, finalPos.Y) + 0.02f;
             float heading = Mathf.Atan2(fwd.X, fwd.Y);
             var basis = new Basis(Vector3.Up, heading).Scaled(Vector3.One * car.Scale);
-            _mm.SetInstanceTransform(ci, new Transform3D(basis, new Vector3(finalPos.X, y, finalPos.Y)));
+            _mm[car.Vt].SetInstanceTransform(car.Slot, new Transform3D(basis, new Vector3(finalPos.X, y, finalPos.Y)));
         }
     }
 
@@ -268,45 +281,5 @@ public partial class TrafficSystem : Node3D
     {
         int i = Mathf.Clamp((int)t, 0, pts.Count - 2);
         return Mathf.Max(0.5f, pts[i].DistanceTo(pts[i + 1]));
-    }
-
-    private static ArrayMesh BuildCarMesh()
-    {
-        var st = new SurfaceTool();
-        st.Begin(Mesh.PrimitiveType.Triangles);
-        AddBox(st, new Vector3(1.72f, 0.52f, 3.9f), new Vector3(0, 0.52f, 0), Colors.White);
-        AddBox(st, new Vector3(1.5f, 0.44f, 1.8f), new Vector3(0, 0.98f, -0.15f), new Color(0.18f, 0.2f, 0.24f));
-        AddBox(st, new Vector3(1.5f, 0.06f, 0.3f), new Vector3(0, 0.5f, 1.98f), new Color(0.9f, 0.9f, 0.82f));
-        AddBox(st, new Vector3(0.35f, 0.1f, 0.08f), new Vector3(0, 0.62f, -1.97f), new Color(0.7f, 0.06f, 0.06f));
-        return st.Commit();
-    }
-
-    private static void AddBox(SurfaceTool st, Vector3 size, Vector3 center, Color color)
-    {
-        Vector3 h = size * 0.5f;
-        // 8 rohov
-        Vector3[] c =
-        {
-            center + new Vector3(-h.X, -h.Y, -h.Z), center + new Vector3(h.X, -h.Y, -h.Z),
-            center + new Vector3(h.X, -h.Y, h.Z), center + new Vector3(-h.X, -h.Y, h.Z),
-            center + new Vector3(-h.X, h.Y, -h.Z), center + new Vector3(h.X, h.Y, -h.Z),
-            center + new Vector3(h.X, h.Y, h.Z), center + new Vector3(-h.X, h.Y, h.Z),
-        };
-        void Q(int a, int b, int cc, int d, Vector3 n)
-        {
-            V(st, c[a], n, color); V(st, c[b], n, color); V(st, c[cc], n, color);
-            V(st, c[a], n, color); V(st, c[cc], n, color); V(st, c[d], n, color);
-        }
-        Q(0, 1, 2, 3, Vector3.Down);
-        Q(4, 7, 6, 5, Vector3.Up);
-        Q(0, 4, 5, 1, Vector3.Forward);
-        Q(3, 2, 6, 7, Vector3.Back);
-        Q(0, 3, 7, 4, Vector3.Left);
-        Q(1, 5, 6, 2, Vector3.Right);
-    }
-
-    private static void V(SurfaceTool st, Vector3 p, Vector3 n, Color c)
-    {
-        st.SetNormal(n); st.SetColor(c); st.AddVertex(p);
     }
 }

@@ -70,7 +70,7 @@ public partial class Main : Node3D
         // ---------- hráč ----------
         _player = new PlayerVehicle();
         AddChild(_player);
-        _player.BindWorld(Heights);
+        _player.BindWorld(Heights, Route);
         _player.SetColliders(BuildingBuilder.Colliders);
         Vector2 start = Route.Pose(8, GameConfig.LaneOffset, out float sh);
         _player.Init(start.X, start.Y, Heights.WheelGroundY(start.X, start.Y, 8, GameConfig.LaneOffset), sh);
@@ -247,6 +247,7 @@ public partial class Main : Node3D
         if (_started && !_paused)
         {
             _traffic.Update(dt, _player);
+            _player.TrafficPositions = _traffic.Positions;
             _missions.UpdateMission(dt, _player, Route, _hud);
             _peter.UpdatePeter(dt, _player, _missions, _hud);
             _onfoot?.Update(dt);

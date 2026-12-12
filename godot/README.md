@@ -110,6 +110,10 @@ z = -(lat - 48.4212428) * 110539.70
 
 - Webové moduly sú prepísané do C# s rovnakými konštantami a dátami; nie je to
   mechanický 1:1 preklad každého riadku (web má ~25 000 riadkov JS).
+- Vozidlo hráča používa fyzikálny model z `src/physics/vehicle.js` (bicyklový
+  model, saturácia pneumatík `tanh`, prenos záťaže, podkroky) s rovnakými
+  konštantami `HANDLING`; karoséria je OBJ model Octavie z webových assetov.
+  Doprava má 4 typy siluiet (sedan/hatch/dodávka/SUV) ako `carmodels.js`.
 - Vozidlo je **vlastný raycast/heightfield model** (nie `VehicleBody3D`), aby
   sedel s pôvodnými konštantami (`HANDLING`, `ENGINES`) a necítilo sa ako iná hra.
 - Areálové kolízie budov sú OBB grid + `ConcavePolygonShape3D`; dráha

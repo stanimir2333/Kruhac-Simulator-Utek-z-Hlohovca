@@ -67,7 +67,7 @@ public partial class OnFoot : Node
         Vector2 right = new(Mathf.Cos(h), -Mathf.Sin(h));
         float x = _car.X + right.X * 2.2f;
         float z = _car.Z + right.Y * 2.2f;
-        _pos = new Vector3(x, _hf.GetHeight(x, z), z);
+        _pos = new Vector3(x, GroundAt(x, z), z);
         _yaw = h;
         _pitch = -0.07f;
         _vy = 0;
@@ -123,8 +123,11 @@ public partial class OnFoot : Node
         bool run = Input.IsPhysicalKeyPressed(Key.Shift);
         bool jump = Input.IsPhysicalKeyPressed(Key.Space);
 
-        Vector3 fwd = new(-Mathf.Sin(_yaw), 0, -Mathf.Cos(_yaw));
-        Vector3 right = new(Mathf.Cos(_yaw), 0, -Mathf.Sin(_yaw));
+        // Konvencia webovej verzie (src/game/onfoot.js): foot.yaw = car.h,
+        // pohyb je (sin yaw, cos yaw) a kamera sa otáča o +PI (Godot/three
+        // kamera mieri na −Z). Predtým chýbalo +PI a WASD išlo opačne.
+        Vector3 fwd = new(Mathf.Sin(_yaw), 0, Mathf.Cos(_yaw));
+        Vector3 right = new(-Mathf.Cos(_yaw), 0, Mathf.Sin(_yaw));
         Vector3 move = fwd * f + right * r;
         if (move.LengthSquared() > 1)
             move = move.Normalized();
@@ -145,7 +148,7 @@ public partial class OnFoot : Node
         _pos.Z = Mathf.Clamp(_pos.Z, b.Y + 5, b.W - 5);
 
         // výška / skok
-        float ground = _hf.GetHeight(_pos.X, _pos.Z);
+        float ground = GroundAt(_pos.X, _pos.Z);
         if (_pos.Y <= ground + 0.02f)
         {
             _pos.Y = ground;
@@ -164,7 +167,7 @@ public partial class OnFoot : Node
         float bobY = Mathf.Sin(_bob) * 0.03f;
 
         _cam.Position = new Vector3(_pos.X, _pos.Y + EyeH + bobY, _pos.Z);
-        _cam.Rotation = new Vector3(_pitch + _weapons.Recoil * 0.7f, _yaw, 0);
+        _cam.Rotation = new Vector3(_pitch + _weapons.Recoil * 0.7f, _yaw + Mathf.Pi, 0);
 
         _weapons?.Update(dt, true);
 
@@ -177,20 +180,31 @@ public partial class OnFoot : Node
         else if (dist > EnterRadius + 2) _nearShown = false;
     }
 
+    /// <summary>Výška terénu/vozovky vrátane mostovej rampy (ako pri aute).</summary>
+    private float GroundAt(float x, float z)
+    {
+        if (_route == null) return _hf.GetHeight(x, z);
+        Vector2 p = new(x, z);
+        float s = _route.NearestS(p);
+        float lat = _route.LateralAt(s, p);
+        return _hf.WheelGroundY(x, z, s, lat);
+    }
+
     private void PushCarOut()
     {
         if (_car == null) return;
         Vector2 d = new(_pos.X - _car.X, _pos.Z - _car.Z);
         float ca = Mathf.Cos(_car.Heading), sa = Mathf.Sin(_car.Heading);
-        float lx = d.X * ca + d.Y * sa;
-        float lz = -d.X * sa + d.Y * ca;
+        // inverzná rotácia auta: lokálne x = doľava (+X pri h=0), z = dopredu (+Z)
+        float lx = d.X * ca - d.Y * sa;
+        float lz = d.X * sa + d.Y * ca;
         float ex = 0.92f + FootRadius, ez = 2.1f + FootRadius;
         if (Mathf.Abs(lx) >= ex || Mathf.Abs(lz) >= ez) return;
         if (_pos.Y > _car.Y + 2.0f) return;
         float penX = ex - Mathf.Abs(lx), penZ = ez - Mathf.Abs(lz);
         float px = 0, pz = 0;
         if (penX < penZ) px = Mathf.Sign(lx) * penX; else pz = Mathf.Sign(lz) * penZ;
-        _pos.X += px * ca - pz * sa;
-        _pos.Z += px * sa + pz * ca;
+        _pos.X += px * ca + pz * sa;
+        _pos.Z += -px * sa + pz * ca;
     }
 }

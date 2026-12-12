@@ -1,0 +1,553 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+
+namespace Kruhac;
+
+/// <summary>
+/// Geometrie AI áut (sedan / hatch / dodávka / SUV) podľa webovej verzie
+/// (src/ai/carmodels.js): loft karosérie, skosená kabína so sklom, strecha,
+/// nárazníky, svetlá, kolesá a podbehy. Vertex farby držia kontrast dielov;
+/// inštančná farba z MultiMesh násobí lak. Dve surface: lak+detaily a sklo.
+/// Port so zjednodušenými drobnosťami (interiér, lišty, anténa, výfuk).
+/// </summary>
+public static class CarModels
+{
+    private const float TonePaint = 1.0f, ToneDark = 0.10f, ToneMid = 0.38f, ToneChr = 0.80f;
+    private static readonly Color LensCol = new(1.35f, 1.32f, 1.24f);
+    private static readonly Color TailCol = new(0.95f, 0.20f, 0.16f);
+    private static readonly Color GlassCol = new(1, 1, 1);
+
+    // ---------- KONFIGURÁCIA TYPOV (carmodels.js) ----------
+    public sealed class CabinSpec
+    {
+        public float B0, B1, Bh, T0, T1, Th, Yb, Yt, R;
+        public float[] Roof;
+        public float[] Scales;
+        public bool VanGlass;
+    }
+
+    public sealed class EndSpec
+    {
+        public float Z, W, Y, H, D, Gw, Gh, Gy, Py;
+        public int Bars;
+        public bool Plate;
+    }
+
+    public sealed class Spec
+    {
+        public Vector4[] Hull;
+        public CabinSpec Cabin;
+        public EndSpec Front, Rear;
+        public Vector3 Head, Brake;
+        public Vector2[] Wp;
+        public float ArchR;
+    }
+
+    private static readonly Spec Sedan = new()
+    {
+        Hull = new[]
+        {
+            new Vector4(-2.02f, 0.72f, 0.34f, 0.72f), new Vector4(-1.92f, 0.85f, 0.27f, 0.88f),
+            new Vector4(-1.70f, 0.90f, 0.24f, 0.96f), new Vector4(-1.30f, 0.905f, 0.23f, 1.00f),
+            new Vector4(-0.60f, 0.905f, 0.22f, 1.005f), new Vector4(0.20f, 0.905f, 0.22f, 1.00f),
+            new Vector4(0.60f, 0.90f, 0.23f, 0.985f), new Vector4(1.05f, 0.895f, 0.24f, 0.955f),
+            new Vector4(1.55f, 0.885f, 0.26f, 0.925f), new Vector4(1.86f, 0.855f, 0.30f, 0.86f),
+            new Vector4(1.98f, 0.80f, 0.33f, 0.80f), new Vector4(2.02f, 0.68f, 0.38f, 0.70f),
+        },
+        Cabin = new CabinSpec
+        {
+            B0 = -1.05f, B1 = 0.60f, Bh = 0.850f, T0 = -0.88f, T1 = 0.22f, Th = 0.755f,
+            Yb = 1.00f, Yt = 1.435f, R = 0.22f,
+            Roof = new[] { 0f, 0.030f, 0.050f, 0.060f }, Scales = new[] { 1f, 0.97f, 0.86f, 0.62f },
+        },
+        Front = new EndSpec { Z = 2.06f, W = 1.78f, Y = 0.42f, H = 0.30f, D = 0.20f, Gw = 0.92f, Gh = 0.20f, Gy = 0.66f, Bars = 4, Plate = true, Py = 0.44f },
+        Rear = new EndSpec { Z = -2.05f, W = 1.76f, Y = 0.42f, H = 0.30f, D = 0.20f, Plate = true, Py = 0.50f },
+        Head = new Vector3(0.58f, 0.70f, 2.00f), Brake = new Vector3(0.60f, 0.68f, -1.99f),
+        Wp = new[] { new Vector2(-0.785f, 1.35f), new Vector2(0.785f, 1.35f), new Vector2(-0.785f, -1.35f), new Vector2(0.785f, -1.35f) },
+        ArchR = 0.43f,
+    };
+
+    private static readonly Spec Hatch = new()
+    {
+        Hull = new[]
+        {
+            new Vector4(-1.94f, 0.70f, 0.34f, 0.74f), new Vector4(-1.86f, 0.84f, 0.27f, 0.90f),
+            new Vector4(-1.65f, 0.89f, 0.24f, 1.00f), new Vector4(-1.30f, 0.895f, 0.23f, 1.00f),
+            new Vector4(-0.60f, 0.895f, 0.22f, 1.00f), new Vector4(0.20f, 0.895f, 0.22f, 1.00f),
+            new Vector4(0.55f, 0.89f, 0.23f, 0.985f), new Vector4(1.00f, 0.885f, 0.24f, 0.955f),
+            new Vector4(1.45f, 0.875f, 0.26f, 0.93f), new Vector4(1.75f, 0.845f, 0.30f, 0.86f),
+            new Vector4(1.90f, 0.80f, 0.33f, 0.79f), new Vector4(1.95f, 0.68f, 0.38f, 0.70f),
+        },
+        Cabin = new CabinSpec
+        {
+            B0 = -1.78f, B1 = 0.55f, Bh = 0.845f, T0 = -1.62f, T1 = 0.18f, Th = 0.748f,
+            Yb = 1.00f, Yt = 1.505f, R = 0.22f,
+            Roof = new[] { 0f, 0.030f, 0.050f, 0.058f }, Scales = new[] { 1f, 0.97f, 0.86f, 0.62f },
+        },
+        Front = new EndSpec { Z = 1.99f, W = 1.76f, Y = 0.42f, H = 0.30f, D = 0.18f, Gw = 0.88f, Gh = 0.18f, Gy = 0.68f, Bars = 3, Plate = true, Py = 0.44f },
+        Rear = new EndSpec { Z = -1.97f, W = 1.74f, Y = 0.42f, H = 0.30f, D = 0.18f, Plate = true, Py = 0.52f },
+        Head = new Vector3(0.56f, 0.66f, 1.94f), Brake = new Vector3(0.58f, 0.80f, -1.90f),
+        Wp = new[] { new Vector2(-0.785f, 1.20f), new Vector2(0.785f, 1.20f), new Vector2(-0.785f, -1.28f), new Vector2(0.785f, -1.28f) },
+        ArchR = 0.43f,
+    };
+
+    private static readonly Spec Van = new()
+    {
+        Hull = new[]
+        {
+            new Vector4(-2.02f, 0.76f, 0.36f, 0.86f), new Vector4(-1.94f, 0.86f, 0.28f, 1.00f),
+            new Vector4(-1.75f, 0.90f, 0.25f, 1.05f), new Vector4(-0.60f, 0.905f, 0.24f, 1.05f),
+            new Vector4(0.40f, 0.905f, 0.23f, 1.05f), new Vector4(0.95f, 0.90f, 0.24f, 1.03f),
+            new Vector4(1.40f, 0.89f, 0.26f, 1.00f), new Vector4(1.75f, 0.865f, 0.30f, 0.94f),
+            new Vector4(1.95f, 0.80f, 0.34f, 0.86f), new Vector4(2.02f, 0.68f, 0.40f, 0.76f),
+        },
+        Cabin = new CabinSpec
+        {
+            B0 = -2.00f, B1 = 1.20f, Bh = 0.885f, T0 = -1.98f, T1 = 0.86f, Th = 0.815f,
+            Yb = 1.03f, Yt = 1.90f, R = 0.18f, VanGlass = true,
+            Roof = new[] { 0f, 0.018f, 0.032f, 0.040f }, Scales = new[] { 1f, 0.99f, 0.95f, 0.75f },
+        },
+        Front = new EndSpec { Z = 2.06f, W = 1.82f, Y = 0.44f, H = 0.32f, D = 0.20f, Gw = 1.00f, Gh = 0.22f, Gy = 0.72f, Bars = 3, Plate = true, Py = 0.44f },
+        Rear = new EndSpec { Z = -2.05f, W = 1.82f, Y = 0.44f, H = 0.32f, D = 0.20f, Plate = true, Py = 0.46f },
+        Head = new Vector3(0.66f, 0.78f, 1.98f), Brake = new Vector3(0.74f, 1.15f, -2.00f),
+        Wp = new[] { new Vector2(-0.80f, 1.55f), new Vector2(0.80f, 1.55f), new Vector2(-0.80f, -1.60f), new Vector2(0.80f, -1.60f) },
+        ArchR = 0.46f,
+    };
+
+    private static readonly Spec Suv = new()
+    {
+        Hull = new[]
+        {
+            new Vector4(-2.02f, 0.74f, 0.36f, 0.86f), new Vector4(-1.94f, 0.86f, 0.28f, 1.00f),
+            new Vector4(-1.72f, 0.90f, 0.25f, 1.09f), new Vector4(-1.20f, 0.905f, 0.24f, 1.10f),
+            new Vector4(-0.40f, 0.905f, 0.23f, 1.10f), new Vector4(0.35f, 0.90f, 0.23f, 1.09f),
+            new Vector4(0.65f, 0.895f, 0.24f, 1.07f), new Vector4(1.10f, 0.89f, 0.26f, 1.03f),
+            new Vector4(1.55f, 0.88f, 0.28f, 1.00f), new Vector4(1.86f, 0.85f, 0.32f, 0.94f),
+            new Vector4(1.98f, 0.80f, 0.35f, 0.86f), new Vector4(2.02f, 0.68f, 0.40f, 0.76f),
+        },
+        Cabin = new CabinSpec
+        {
+            B0 = -1.92f, B1 = 0.62f, Bh = 0.860f, T0 = -1.78f, T1 = 0.25f, Th = 0.780f,
+            Yb = 1.10f, Yt = 1.66f, R = 0.20f,
+            Roof = new[] { 0f, 0.026f, 0.042f, 0.050f }, Scales = new[] { 1f, 0.98f, 0.90f, 0.66f },
+        },
+        Front = new EndSpec { Z = 2.07f, W = 1.80f, Y = 0.46f, H = 0.32f, D = 0.20f, Gw = 0.94f, Gh = 0.20f, Gy = 0.76f, Bars = 4, Plate = true, Py = 0.46f },
+        Rear = new EndSpec { Z = -2.06f, W = 1.80f, Y = 0.46f, H = 0.32f, D = 0.20f, Plate = true, Py = 0.54f },
+        Head = new Vector3(0.60f, 0.80f, 2.00f), Brake = new Vector3(0.62f, 0.88f, -1.99f),
+        Wp = new[] { new Vector2(-0.80f, 1.40f), new Vector2(0.80f, 1.40f), new Vector2(-0.80f, -1.40f), new Vector2(0.80f, -1.40f) },
+        ArchR = 0.47f,
+    };
+
+    public static readonly Spec[] Types = { Sedan, Hatch, Van, Suv };
+
+    // distribúcia typov (carmodels.js: VT_SEQ)
+    private static readonly int[] VtSeq = { 0, 1, 0, 1, 0, 2, 1, 0, 3, 1, 0, 2, 1, 3, 0, 1 };
+    public static int NextVt(int seq) => VtSeq[seq % VtSeq.Length];
+
+    // ---------- GEOMETRIA ----------
+    private sealed class Geo
+    {
+        public readonly List<Vector3> P = new();
+        public readonly List<Vector3> N = new();
+        public readonly List<Color> C = new();
+
+        public void Tri(Vector3 a, Vector3 b, Vector3 c, Color col)
+        {
+            Vector3 n = (b - a).Cross(c - a);
+            if (n.LengthSquared() > 1e-12f) n = n.Normalized();
+            TriN(a, b, c, n, n, n, col);
+        }
+
+        public void TriN(Vector3 a, Vector3 b, Vector3 c, Vector3 na, Vector3 nb, Vector3 nc, Color col)
+        {
+            P.Add(a); N.Add(na); C.Add(col);
+            P.Add(b); N.Add(nb); C.Add(col);
+            P.Add(c); N.Add(nc); C.Add(col);
+        }
+
+        public void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color col)
+        {
+            Tri(a, b, c, col);
+            Tri(a, c, d, col);
+        }
+
+        public void QuadN(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 n, Color col)
+        {
+            TriN(a, b, c, n, n, n, col);
+            TriN(a, c, d, n, n, n, col);
+        }
+    }
+
+    private static Color Tone(float t) => new(t, t, t);
+    private static Color Tone(Color c) => c;
+
+    /// <summary>Zostaví mesh typu (2 surface: lak + sklo).</summary>
+    public static ArrayMesh Build(int type)
+    {
+        var cfg = Types[type];
+        var paint = new Geo();
+        var glass = new Geo();
+        var cb = cfg.Cabin;
+
+        // karoséria: hladký loft
+        Hull(paint, cfg.Hull, 26, 0.42f);
+
+        // kabína: sklenený pás + strecha
+        var br = MakePlanRing(cb.B0, cb.B1, cb.Bh, cb.R, 7, 3);
+        var tr = MakePlanRing(cb.T0, cb.T1, cb.Th, cb.R * 0.85f, 7, 3);
+        Band(paint, glass, br, cb.Yb, tr, cb.Yt, cb, cb.Yb + 0.034f);
+        RoofCap(paint, tr.Pts, cb.Yt, cb.Roof, cb.Scales);
+
+        // podbehy + kolesá
+        foreach (var w in cfg.Wp)
+        {
+            float sx = Mathf.Sign(w.X);
+            Well(paint, sx * 0.907f, 0.33f, w.Y, cfg.ArchR + 0.012f, Tone(ToneDark));
+            Wheel(paint, new Vector3(w.X, 0.33f, w.Y), 0.33f, 0.22f, Tone(0.09f), Tone(0.55f));
+        }
+
+        // nárazníky, mriežka, svetlá, ŠPZ
+        EndCap(paint, cfg.Front, 1, cfg.Head);
+        EndCap(paint, cfg.Rear, -1, cfg.Brake);
+
+        return Commit(paint, glass);
+    }
+
+    private static ArrayMesh Commit(Geo paint, Geo glass)
+    {
+        var mesh = new ArrayMesh();
+        int surf = 0;
+        if (paint.P.Count > 0)
+        {
+            var st = new SurfaceTool();
+            st.Begin(Mesh.PrimitiveType.Triangles);
+            for (int i = 0; i < paint.P.Count; i++)
+            {
+                st.SetNormal(paint.N[i]);
+                st.SetColor(paint.C[i]);
+                st.AddVertex(paint.P[i]);
+            }
+            st.Commit(mesh);
+            mesh.SurfaceSetMaterial(surf++,
+                new StandardMaterial3D
+                {
+                    VertexColorUseAsAlbedo = true,
+                    Metallic = 0.35f,
+                    Roughness = 0.38f,
+                    CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                });
+        }
+        if (glass.P.Count > 0)
+        {
+            var st = new SurfaceTool();
+            st.Begin(Mesh.PrimitiveType.Triangles);
+            for (int i = 0; i < glass.P.Count; i++)
+            {
+                st.SetNormal(glass.N[i]);
+                st.SetColor(GlassCol);
+                st.AddVertex(glass.P[i]);
+            }
+            st.Commit(mesh);
+            mesh.SurfaceSetMaterial(surf,
+                new StandardMaterial3D
+                {
+                    AlbedoColor = new Color(0.05f, 0.07f, 0.10f),
+                    Metallic = 0.4f,
+                    Roughness = 0.10f,
+                    CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                });
+        }
+        return mesh;
+    }
+
+    // ---------- LOFT KAROSÉRIE ----------
+    private static void Hull(Geo g, Vector4[] stations, int n, float pw)
+    {
+        int ns = stations.Length;
+        var pos = new Vector3[ns * n];
+        var col = new Color[ns * n];
+        for (int s = 0; s < ns; s++)
+        {
+            float z = stations[s].X, hw = stations[s].Y, yb = stations[s].Z, yt = stations[s].W;
+            float cy = (yb + yt) * 0.5f, hy = (yt - yb) * 0.5f;
+            for (int i = 0; i < n; i++)
+            {
+                float th = i / (float)n * Mathf.Tau;
+                float cx = Mathf.Cos(th), sy = Mathf.Sin(th);
+                float x = hw * Mathf.Sign(cx) * Mathf.Pow(Mathf.Abs(cx), pw);
+                float y = cy + hy * Mathf.Sign(sy) * Mathf.Pow(Mathf.Abs(sy), pw);
+                pos[s * n + i] = new Vector3(x, y, z);
+                col[s * n + i] = (y - yb) < (yt - yb) * 0.10f ? Tone(ToneMid) : Tone(TonePaint);
+            }
+        }
+        var nrm = new Vector3[ns * n];
+        for (int s = 0; s < ns - 1; s++)
+            for (int i = 0; i < n; i++)
+            {
+                int i2 = (i + 1) % n;
+                int a = s * n + i, b = s * n + i2, c = (s + 1) * n + i2, d = (s + 1) * n + i;
+                Vector3 fn = (pos[b] - pos[a]).Cross(pos[c] - pos[a]);
+                nrm[a] += fn; nrm[b] += fn; nrm[c] += fn; nrm[d] += fn;
+            }
+        for (int k = 0; k < nrm.Length; k++)
+            nrm[k] = nrm[k].LengthSquared() > 1e-12f ? nrm[k].Normalized() : Vector3.Up;
+        for (int s = 0; s < ns - 1; s++)
+            for (int i = 0; i < n; i++)
+            {
+                int i2 = (i + 1) % n;
+                int a = s * n + i, b = s * n + i2, c = (s + 1) * n + i2, d = (s + 1) * n + i;
+                g.TriN(pos[a], pos[b], pos[c], nrm[a], nrm[b], nrm[c], col[a]);
+                g.TriN(pos[a], pos[c], pos[d], nrm[a], nrm[c], nrm[d], col[a]);
+            }
+        // čelá
+        Vector3 c0 = new(0, (stations[0].Z + stations[0].W) * 0.5f, stations[0].X);
+        for (int i = 0; i < n; i++)
+        {
+            int i2 = (i + 1) % n;
+            g.Tri(c0, pos[i2], pos[i], Tone(TonePaint));
+        }
+        int last = (ns - 1) * n;
+        Vector3 c1 = new(0, (stations[^1].Z + stations[^1].W) * 0.5f, stations[^1].X);
+        for (int i = 0; i < n; i++)
+        {
+            int i2 = (i + 1) % n;
+            g.Tri(c1, pos[last + i], pos[last + i2], Tone(TonePaint));
+        }
+    }
+
+    // ---------- PÔDORYS KABÍNY ----------
+    private sealed class PlanRing
+    {
+        public readonly List<Vector2> Pts = new();
+        public int Fr, Right, Rr, Rl, Left, Fl, N, NS, NC;
+    }
+
+    private static PlanRing MakePlanRing(float z0, float z1, float hw, float r, int nS, int nC)
+    {
+        var rr = Mathf.Min(r, Mathf.Min(hw * 0.9f, (z1 - z0) * 0.45f));
+        var ring = new PlanRing { NS = nS, NC = nC };
+        var pts = ring.Pts;
+        for (int i = 0; i < nS; i++) pts.Add(new Vector2(-hw + rr + 2 * (hw - rr) * i / (nS - 1), z1));
+        ring.Fr = pts.Count;
+        for (int i = 0; i < nC; i++)
+        {
+            float a = Mathf.Pi / 2 * (1 - (i + 1) / (float)(nC + 1));
+            pts.Add(new Vector2(hw - rr + Mathf.Cos(a) * rr, z1 - rr + Mathf.Sin(a) * rr));
+        }
+        ring.Right = pts.Count;
+        for (int i = 0; i < nS; i++) pts.Add(new Vector2(hw, z1 - rr - (z1 - z0 - 2 * rr) * i / (nS - 1)));
+        ring.Rr = pts.Count;
+        for (int i = 0; i < nC; i++)
+        {
+            float a = -Mathf.Pi / 2 * (i + 1) / (nC + 1);
+            pts.Add(new Vector2(hw - rr + Mathf.Cos(a) * rr, z0 + rr + Mathf.Sin(a) * rr));
+        }
+        for (int i = 0; i < nS; i++) pts.Add(new Vector2(hw - rr - 2 * (hw - rr) * i / (nS - 1), z0));
+        ring.Rl = pts.Count;
+        for (int i = 0; i < nC; i++)
+        {
+            float a = -Mathf.Pi / 2 - Mathf.Pi / 2 * (i + 1) / (nC + 1);
+            pts.Add(new Vector2(-hw + rr + Mathf.Cos(a) * rr, z0 + rr + Mathf.Sin(a) * rr));
+        }
+        ring.Left = pts.Count;
+        for (int i = 0; i < nS; i++) pts.Add(new Vector2(-hw, z0 + rr + (z1 - z0 - 2 * rr) * i / (nS - 1)));
+        ring.Fl = pts.Count;
+        for (int i = 0; i < nC; i++)
+        {
+            float a = Mathf.Pi - Mathf.Pi / 2 * (i + 1) / (nC + 1);
+            pts.Add(new Vector2(-hw + rr + Mathf.Cos(a) * rr, z1 - rr + Mathf.Sin(a) * rr));
+        }
+        ring.N = pts.Count;
+        return ring;
+    }
+
+    // ---------- PÁS SKLA MEDZI SPODNÝM A HORNÝM OBRYSOM ----------
+    private static void Band(Geo paint, Geo glass, PlanRing bottom, float yb,
+                             PlanRing top, float yt, CabinSpec cb, float trimY)
+    {
+        int n = bottom.Pts.Count;
+        float zmin = 1e9f, zmax = -1e9f;
+        foreach (var p in bottom.Pts) { if (p.Y < zmin) zmin = p.Y; if (p.Y > zmax) zmax = p.Y; }
+        float zc = (zmin + zmax) * 0.5f;
+        float f = (trimY - yb) / Mathf.Max(1e-4f, yt - yb);
+        for (int i = 0; i < n; i++)
+        {
+            int i2 = (i + 1) % n;
+            Vector2 b0 = bottom.Pts[i], b1 = bottom.Pts[i2], t0 = top.Pts[i], t1 = top.Pts[i2];
+            Vector3 a = new(b0.X, yb, b0.Y), b = new(b1.X, yb, b1.Y);
+            Vector3 c = new(t1.X, yt, t1.Y), d = new(t0.X, yt, t0.Y);
+            float ox = (b0.X + b1.X + t0.X + t1.X) * 0.25f;
+            float oz = (b0.Y + b1.Y + t0.Y + t1.Y) * 0.25f - zc;
+            Vector3 u = b - a, v = c - a;
+            Vector3 nn = u.Cross(v);
+            bool flip = (nn.X * ox + nn.Z * oz) < 0;
+            Vector3 a2 = a, b2 = b;
+            if (f > 0)
+            {
+                a2 = a.Lerp(d, f); a2.Y = trimY;
+                b2 = b.Lerp(c, f); b2.Y = trimY;
+                if (flip) paint.Quad(a, a2, b2, b, Tone(ToneDark));
+                else paint.Quad(a, b, b2, a2, Tone(ToneDark));
+            }
+            bool isGlass = !cb.VanGlass || GlassVan(i, bottom);
+            var dst = isGlass ? glass : paint;
+            if (flip) dst.Quad(a2, d, c, b2, GlassCol);
+            else dst.Quad(a2, b2, c, d, GlassCol);
+        }
+    }
+
+    private static bool GlassVan(int i, PlanRing r)
+    {
+        if (i >= r.Right && i < r.Rr) return (i - r.Right) < 2;
+        if (i >= r.Left) return (r.N - i) <= 2;
+        return true;
+    }
+
+    // ---------- STREŠNÁ KUPOLA ----------
+    private static void RoofCap(Geo g, List<Vector2> top, float yt, float[] roof, float[] scales)
+    {
+        int n = top.Count;
+        float cx = 0, cz = 0;
+        foreach (var p in top) { cx += p.X / n; cz += p.Y / n; }
+        var heights = new float[roof.Length];
+        for (int i = 0; i < roof.Length; i++) heights[i] = yt + roof[i];
+        var pos = new List<Vector3>();
+        var ringStart = new int[scales.Length];
+        for (int r = 0; r < scales.Length; r++)
+        {
+            ringStart[r] = pos.Count;
+            foreach (var p in top)
+                pos.Add(new Vector3(cx + (p.X - cx) * scales[r], heights[r], cz + (p.Y - cz) * scales[r]));
+        }
+        int ctr = pos.Count;
+        pos.Add(new Vector3(cx, heights[^1], cz));
+        var nrm = new Vector3[pos.Count];
+        void Acc(int a, int b, int c)
+        {
+            Vector3 fn = (pos[b] - pos[a]).Cross(pos[c] - pos[a]);
+            nrm[a] += fn; nrm[b] += fn; nrm[c] += fn;
+        }
+        for (int r = 0; r < scales.Length - 1; r++)
+            for (int i = 0; i < n; i++)
+            {
+                int i2 = (i + 1) % n;
+                int a = ringStart[r] + i, b = ringStart[r] + i2, c = ringStart[r + 1] + i2, d = ringStart[r + 1] + i;
+                Acc(a, d, c); Acc(a, c, b);
+            }
+        for (int i = 0; i < n; i++) Acc(ctr, ringStart[^1] + i, ringStart[^1] + (i + 1) % n);
+        for (int k = 0; k < nrm.Length; k++)
+            nrm[k] = nrm[k].LengthSquared() > 1e-12f ? nrm[k].Normalized() : Vector3.Up;
+        for (int r = 0; r < scales.Length - 1; r++)
+            for (int i = 0; i < n; i++)
+            {
+                int i2 = (i + 1) % n;
+                int a = ringStart[r] + i, b = ringStart[r] + i2, c = ringStart[r + 1] + i2, d = ringStart[r + 1] + i;
+                g.TriN(pos[a], pos[d], pos[c], nrm[a], nrm[d], nrm[c], Tone(TonePaint));
+                g.TriN(pos[a], pos[c], pos[b], nrm[a], nrm[c], nrm[b], Tone(TonePaint));
+            }
+        for (int i = 0; i < n; i++)
+        {
+            int a = ctr, b = ringStart[^1] + i, c = ringStart[^1] + (i + 1) % n;
+            g.TriN(pos[a], pos[b], pos[c], nrm[a], nrm[b], nrm[c], Tone(TonePaint));
+        }
+    }
+
+    // ---------- PODBEH + KOLESO ----------
+    private static void Well(Geo g, float x, float cy, float cz, float r, Color tone)
+    {
+        int seg = 12;
+        Vector3 center = new(x, cy, cz);
+        for (int i = 0; i < seg; i++)
+        {
+            float a0 = Mathf.Pi * i / seg, a1 = Mathf.Pi * (i + 1) / seg;
+            Vector3 p0 = new(x, cy + Mathf.Sin(a0) * r, cz + Mathf.Cos(a0) * r);
+            Vector3 p1 = new(x, cy + Mathf.Sin(a1) * r, cz + Mathf.Cos(a1) * r);
+            g.Tri(center, p0, p1, tone);
+        }
+    }
+
+    private static void Wheel(Geo g, Vector3 c, float radius, float width, Color tire, Color rim)
+    {
+        int seg = 12;
+        float x0 = c.X - width * 0.5f, x1 = c.X + width * 0.5f;
+        Vector3 cc0 = new(x0, c.Y, c.Z), cc1 = new(x1, c.Y, c.Z);
+        for (int i = 0; i < seg; i++)
+        {
+            float a0 = Mathf.Tau * i / seg, a1 = Mathf.Tau * (i + 1) / seg;
+            Vector3 p0 = new(x0, c.Y + Mathf.Sin(a0) * radius, c.Z + Mathf.Cos(a0) * radius);
+            Vector3 p1 = new(x0, c.Y + Mathf.Sin(a1) * radius, c.Z + Mathf.Cos(a1) * radius);
+            Vector3 q0 = new(x1, c.Y + Mathf.Sin(a0) * radius, c.Z + Mathf.Cos(a0) * radius);
+            Vector3 q1 = new(x1, c.Y + Mathf.Sin(a1) * radius, c.Z + Mathf.Cos(a1) * radius);
+            g.Quad(p0, q0, q1, p1, tire);          // behúň
+            g.Tri(cc0, p1, p0, tire);              // vnútorný disk
+            g.Tri(cc1, q0, q1, tire);              // vonkajší disk
+        }
+        // ráfik na vonkajšej strane
+        float xr = c.X + Mathf.Sign(c.X == 0 ? 1 : c.X) * (width * 0.5f + 0.012f);
+        Vector3 rc = new(xr, c.Y, c.Z);
+        float rr = radius * 0.55f;
+        for (int i = 0; i < seg; i++)
+        {
+            float a0 = Mathf.Tau * i / seg, a1 = Mathf.Tau * (i + 1) / seg;
+            Vector3 p0 = new(xr, c.Y + Mathf.Sin(a0) * rr, c.Z + Mathf.Cos(a0) * rr);
+            Vector3 p1 = new(xr, c.Y + Mathf.Sin(a1) * rr, c.Z + Mathf.Cos(a1) * rr);
+            g.Tri(rc, p0, p1, rim);
+        }
+    }
+
+    // ---------- NÁRAZNÍK, MRIEŽKA, SVETLÁ, ŠPZ ----------
+    private static void EndCap(Geo g, EndSpec o, int dir, Vector3 L)
+    {
+        float zc = o.Z - dir * o.D * 0.5f;
+        Box(g, new Vector3(o.W, o.H, o.D), new Vector3(0, o.Y, zc), Tone(TonePaint));
+        Box(g, new Vector3(o.W * 0.97f, o.H * 0.46f, o.D * 0.97f),
+            new Vector3(0, o.Y - o.H * 0.55f, zc + dir * 0.004f), Tone(ToneMid));
+        if (o.Gw > 0)
+        {
+            float gz = o.Z - dir * 0.055f;
+            Box(g, new Vector3(o.Gw, o.Gh, 0.06f), new Vector3(0, o.Gy, gz), Tone(ToneDark));
+            int bars = o.Bars > 0 ? o.Bars : 3;
+            for (int i = 0; i < bars; i++)
+            {
+                float y = o.Gy - o.Gh * 0.34f + i * (o.Gh * 0.68f / Mathf.Max(1, bars - 1));
+                Box(g, new Vector3(o.Gw - 0.10f, 0.014f, 0.024f), new Vector3(0, y, gz + dir * 0.034f), Tone(ToneChr));
+            }
+        }
+        for (int sx = -1; sx <= 1; sx += 2)
+        {
+            Box(g, new Vector3(0.54f, 0.30f, 0.12f), new Vector3(sx * L.X, L.Y, L.Z - dir * 0.03f), Tone(ToneDark));
+            Box(g, new Vector3(0.48f, 0.25f, 0.02f), new Vector3(sx * L.X, L.Y, L.Z + dir * 0.032f),
+                Tone(dir > 0 ? LensCol : TailCol));
+        }
+        if (o.Plate)
+        {
+            Box(g, new Vector3(0.56f, 0.19f, 0.03f), new Vector3(0, o.Py, o.Z + dir * 0.01f), Tone(ToneDark));
+            Box(g, new Vector3(0.50f, 0.13f, 0.02f), new Vector3(0, o.Py, o.Z + dir * 0.035f), Tone(0.55f));
+        }
+        if (dir > 0)
+            for (int sx = -1; sx <= 1; sx += 2)
+                Box(g, new Vector3(0.15f, 0.06f, 0.02f), new Vector3(sx * 0.62f, o.Y - o.H * 0.55f, o.Z + 0.006f), Tone(LensCol));
+        else
+            for (int sx = -1; sx <= 1; sx += 2)
+                Box(g, new Vector3(0.13f, 0.05f, 0.02f), new Vector3(sx * 0.66f, o.Y - o.H * 0.55f, o.Z + 0.006f), Tone(TailCol));
+    }
+
+    private static void Box(Geo g, Vector3 size, Vector3 center, Color col)
+    {
+        Vector3 h = size * 0.5f;
+        Vector3[] c =
+        {
+            center + new Vector3(-h.X, -h.Y, -h.Z), center + new Vector3(h.X, -h.Y, -h.Z),
+            center + new Vector3(h.X, -h.Y, h.Z), center + new Vector3(-h.X, -h.Y, h.Z),
+            center + new Vector3(-h.X, h.Y, -h.Z), center + new Vector3(h.X, h.Y, -h.Z),
+            center + new Vector3(h.X, h.Y, h.Z), center + new Vector3(-h.X, h.Y, h.Z),
+        };
+        g.QuadN(c[0], c[1], c[2], c[3], Vector3.Down, col);
+        g.QuadN(c[4], c[7], c[6], c[5], Vector3.Up, col);
+        g.QuadN(c[0], c[4], c[5], c[1], Vector3.Forward, col);
+        g.QuadN(c[3], c[2], c[6], c[7], Vector3.Back, col);
+        g.QuadN(c[0], c[3], c[7], c[4], Vector3.Left, col);
+        g.QuadN(c[1], c[5], c[6], c[2], Vector3.Right, col);
+    }
+}
