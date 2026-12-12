@@ -79,11 +79,17 @@ public partial class RadioSystem : Node
 
     private static AudioStream LoadStream(string path)
     {
-        if (!FileAccess.FileExists(path)) return null;
         if (path.EndsWith(".wav"))
+        {
+            var wav = ResourceLoader.Load<AudioStreamWav>(path);
+            if (wav != null) return wav;
+            if (!FileAccess.FileExists(path)) return null;
             return AudioStreamWav.LoadFromFile(path, new Godot.Collections.Dictionary());
-        var mp3 = new AudioStreamMP3 { Data = FileAccess.GetFileAsBytes(path) };
-        return mp3;
+        }
+        var mp3 = ResourceLoader.Load<AudioStreamMP3>(path);
+        if (mp3 != null) return mp3;
+        if (!FileAccess.FileExists(path)) return null;
+        return new AudioStreamMP3 { Data = FileAccess.GetFileAsBytes(path) };
     }
 
     public void Next()

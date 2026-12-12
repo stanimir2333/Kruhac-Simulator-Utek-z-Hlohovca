@@ -8,12 +8,16 @@ public static class AssetTextures
     public static Image LoadImage(string resPath)
     {
         byte[] bytes = FileAccess.GetFileAsBytes(resPath);
-        if (bytes == null || bytes.Length == 0) return null;
-        var img = new Image();
-        Error err = resPath.EndsWith(".jpg") || resPath.EndsWith(".jpeg")
-            ? img.LoadJpgFromBuffer(bytes)
-            : img.LoadPngFromBuffer(bytes);
-        return err == Error.Ok ? img : null;
+        if (bytes != null && bytes.Length > 0)
+        {
+            var img = new Image();
+            Error err = resPath.EndsWith(".jpg") || resPath.EndsWith(".jpeg")
+                ? img.LoadJpgFromBuffer(bytes)
+                : img.LoadPngFromBuffer(bytes);
+            if (err == Error.Ok) return img;
+        }
+        // export: súbor je importovaný ako textúra, nie surový
+        return GD.Load<Texture2D>(resPath)?.GetImage();
     }
 
     public static ImageTexture LoadTexture(string resPath)

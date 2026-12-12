@@ -4,3 +4,6 @@ bin/
 obj/
 *.user
 *.suo
+
+# exportované binárky (AppImage / .exe) zostávajú len lokálne
+build/

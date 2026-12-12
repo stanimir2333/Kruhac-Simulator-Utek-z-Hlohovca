@@ -116,8 +116,10 @@ public partial class Main : Node3D
         _sfx.Init(this);
         _thunder = new AudioStreamPlayer();
         AddChild(_thunder);
-        if (FileAccess.FileExists("res://Audio/thunder-1.mp3"))
-            _thunder.Stream = new AudioStreamMP3 { Data = FileAccess.GetFileAsBytes("res://Audio/thunder-1.mp3") };
+        var thunder = ResourceLoader.Load<AudioStream>("res://Audio/thunder-1.mp3");
+        if (thunder == null && FileAccess.FileExists("res://Audio/thunder-1.mp3"))
+            thunder = new AudioStreamMP3 { Data = FileAccess.GetFileAsBytes("res://Audio/thunder-1.mp3") };
+        _thunder.Stream = thunder;
 
         // ---------- HUD ----------
         _hud = new Hud();

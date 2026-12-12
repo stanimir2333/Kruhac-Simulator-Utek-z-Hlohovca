@@ -83,17 +83,18 @@ public sealed class HeightField
     private void LoadDem()
     {
         const string path = "res://Data/terrain/hlohovec_dem.png";
+        Image img = null;
         byte[] bytes = FileAccess.GetFileAsBytes(path);
-        if (bytes == null || bytes.Length == 0)
+        if (bytes != null && bytes.Length > 0)
+        {
+            var raw = new Image();
+            if (raw.LoadPngFromBuffer(bytes) == Error.Ok) img = raw;
+        }
+        // v exporte je surové PNG nahradené importovanou textúrou
+        if (img == null) img = GD.Load<Texture2D>(path)?.GetImage();
+        if (img == null)
         {
             GD.PushWarning($"[DEM] chýba {path} — terén bez SRTM podkladu");
-            return;
-        }
-        var img = new Image();
-        Error err = img.LoadPngFromBuffer(bytes);
-        if (err != Error.Ok)
-        {
-            GD.PushWarning($"[DEM] PNG sa nepodarilo dekódovať: {err}");
             return;
         }
         _demW = img.GetWidth();
