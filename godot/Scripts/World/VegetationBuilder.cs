@@ -167,42 +167,71 @@ public static class VegetationBuilder
         };
     }
 
+    /// <summary>
+    /// Kmeň s rozšírenou pätou (koreňový nábeh) a plynulým zúžením — dutý
+    /// valec z CylinderMesh mal kolmý rez 90° a stromy stáli na palici.
+    /// </summary>
     private static ArrayMesh BuildTrunkMesh(bool conifer)
     {
         var st = new SurfaceTool();
         st.Begin(Mesh.PrimitiveType.Triangles);
-        if (conifer)
-        {
-            var stem = new CylinderMesh
-            {
-                TopRadius = 0.06f,
-                BottomRadius = 0.22f,
-                Height = 4.2f,
-                RadialSegments = 7,
-                Rings = 2,
-            };
-            st.AppendFrom(stem, 0, new Transform3D(Basis.Identity, new Vector3(0, 2.1f, 0)));
-            return st.Commit();
-        }
-        var cyl = new CylinderMesh
-        {
-            TopRadius = 0.11f,
-            BottomRadius = 0.27f,
-            Height = 2.9f,
-            RadialSegments = 7,
-            Rings = 2,
-        };
-        st.AppendFrom(cyl, 0, new Transform3D(Basis.Identity, new Vector3(0, 1.45f, 0)));
+        // (výška, polomer): prvé dva prstence tvoria koreňový rozšírený nábeh
+        float[] ys = conifer
+            ? new[] { 0f, 0.16f, 0.45f, 1.6f, 2.9f, 4.25f }
+            : new[] { 0f, 0.14f, 0.42f, 1.1f, 2.2f, 2.95f };
+        float[] rs = conifer
+            ? new[] { 0.40f, 0.30f, 0.22f, 0.18f, 0.12f, 0.055f }
+            : new[] { 0.52f, 0.38f, 0.28f, 0.21f, 0.15f, 0.10f };
+        Tapered(st, ys, rs, conifer ? 9 : 10);
+        if (conifer) return st.Commit();
+
         // tri konáre, aby koruna nestála na kolmej palici
         var branch = new CylinderMesh
         {
-            TopRadius = 0.040f, BottomRadius = 0.085f, Height = 1.6f,
-            RadialSegments = 5, Rings = 1,
+            TopRadius = 0.038f, BottomRadius = 0.085f, Height = 1.6f,
+            RadialSegments = 6, Rings = 2,
         };
         st.AppendFrom(branch, 0, new Transform3D(new Basis(Vector3.Back, 0.55f), new Vector3(0.42f, 2.55f, 0.10f)));
         st.AppendFrom(branch, 0, new Transform3D(new Basis(Vector3.Right, 0.50f), new Vector3(-0.32f, 2.75f, -0.22f)));
         st.AppendFrom(branch, 0, new Transform3D(new Basis(Vector3.Forward, 0.45f), new Vector3(0.06f, 2.95f, 0.36f)));
+        st.AppendFrom(branch, 0, new Transform3D(new Basis(Vector3.Back, 0.62f) * new Basis(Vector3.Right, 0.25f),
+            new Vector3(-0.10f, 2.45f, 0.30f)));
         return st.Commit();
+    }
+
+    /// <summary>Zvislý kmeň z prstencov (výška, polomer), s vrchnou aj spodnou
+    /// pokrievkou. Normály z vinutia, nie z válca, takže nábeh hladko nadväzuje.</summary>
+    private static void Tapered(SurfaceTool st, float[] ys, float[] rs, int seg)
+    {
+        var pos = new Vector3[ys.Length, seg];
+        for (int r = 0; r < ys.Length; r++)
+            for (int i = 0; i < seg; i++)
+            {
+                float a = Mathf.Tau * i / seg;
+                pos[r, i] = new Vector3(Mathf.Cos(a) * rs[r], ys[r], Mathf.Sin(a) * rs[r]);
+            }
+        for (int r = 0; r < ys.Length - 1; r++)
+            for (int i = 0; i < seg; i++)
+            {
+                int j = (i + 1) % seg;
+                st.AddVertex(pos[r, i]);
+                st.AddVertex(pos[r + 1, i]);
+                st.AddVertex(pos[r, j]);
+                st.AddVertex(pos[r, j]);
+                st.AddVertex(pos[r + 1, i]);
+                st.AddVertex(pos[r + 1, j]);
+            }
+        // koreňová pätka (dno) + vrchol
+        int last = ys.Length - 1;
+        var bottom = new Vector3(0, ys[0], 0);
+        var top = new Vector3(0, ys[last], 0);
+        for (int i = 0; i < seg; i++)
+        {
+            int j = (i + 1) % seg;
+            st.AddVertex(bottom); st.AddVertex(pos[0, j]); st.AddVertex(pos[0, i]);
+            st.AddVertex(top); st.AddVertex(pos[last, i]); st.AddVertex(pos[last, j]);
+        }
+        st.GenerateNormals();
     }
 
     /// <summary>

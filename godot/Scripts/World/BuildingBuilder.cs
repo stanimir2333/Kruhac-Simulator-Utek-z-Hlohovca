@@ -93,16 +93,31 @@ public static class BuildingBuilder
             AppendWalls(batch.Walls, b, baseY, topY, tint, collisionFaces);
             // vstup: portál, schod a strieška na najdlhšej stene (nie pri halách)
             if (zone != 2 && b.W > 4.5f && b.D > 4.5f) AppendEntrance(batch.Walls, b, baseY, tint);
-            if (zone == 0 || zone == 3)
+            // Domy a kostoly majú šikmú strechu len vtedy, keď sa OBB strecha
+            // naozaj zmestí na pôdorys (plocha pôdorysu / OBB > 0,68). Inak
+            // (L-kové krídla) by strecha visela nad dvorom — taká budova
+            // dostane plochú strechu s atikou.
+            float fill = b.W * b.D > 1f ? FootArea(b) / (b.W * b.D) : 0f;
+            bool pitched = zone == 0 || zone == 3;
+            if (pitched && fill >= 0.75f)
             {
+                // takmer obdĺžnikový dom: sedlo/valba s presahom a rímsou
                 float rh = AppendPitchedRoof(batch.Roofs, b, topY, zone == 3 ? 0.55f : 0.42f);
                 AppendChimney(batch.Roofs, b, topY, rh);
             }
+            else if (pitched)
+            {
+                // L-kové a inak členité domy: šikmá strecha z výškovej funkcie
+                // vzdialenosti od pôdorysu (valba) — OBB strecha by visela nad dvorom
+                AppendTentRoof(batch.Roofs, b, topY, zone == 3 ? 0.55f : 0.42f);
+            }
             else
             {
-                AppendFlatRoof(batch.Roofs, b, topY, zone == 1);
+                AppendFlatRoof(batch.Roofs, b, topY, zone == 1 || zone >= 4);
                 AppendRoofProps(batch.Roofs, b, topY, zone);
             }
+            // strojovňa výťahu na vysokých panelákoch
+            if (zone == 1 && hh >= 15f) AppendMachineRoom(batch.Roofs, b, topY);
 
             if (zone == 1 && hh >= 15) AppendBalconies(batch.Walls, b, baseY, topY, tint);
 
@@ -265,30 +280,50 @@ public static class BuildingBuilder
     }
 
     // ---------- steny ----------
+    // Stena sa skladá z troch pásov: tmavý sokel (0,55 m), hlavná fasáda
+    // a svetlá rímsa pod strechou. Je to len rozdelenie quadu, takže detail
+    // nestojí ani jeden draw call navyše — farba sa násobí s fasádnou textúrou.
     private static void AppendWalls(SurfaceTool st, BuildingData b, float y0, float y1,
                                     Color tint, List<Vector3> collision)
     {
         var fp = b.Footprint;
         int n = fp.Length;
         float dist = 0;
+        float plinth = Mathf.Min(0.55f, (y1 - y0) * 0.22f);
+        float cornice = Mathf.Min(0.24f, (y1 - y0) * 0.12f);
+        var plinthCol = new Color(0.40f, 0.38f, 0.35f);
+        var corniceCol = tint.Lightened(0.10f);
         for (int i = 0; i < n; i++)
         {
             Vector2 a = fp[i], c = fp[(i + 1) % n];
             float len = a.DistanceTo(c);
             if (len < 0.05f) continue;
+            var nrm = new Vector3(-(c.Y - a.Y), 0, c.X - a.X).Normalized();
+            float u0 = dist / 3f, u1 = (dist + len) / 3f;
+            WallStrip(st, a, c, y0, y0 + plinth, y0, u0, u1, nrm, plinthCol);
+            WallStrip(st, a, c, y0 + plinth, y1 - cornice, y0, u0, u1, nrm, tint);
+            WallStrip(st, a, c, y1 - cornice, y1, y0, u0, u1, nrm, corniceCol);
+
             var pa = new Vector3(a.X, y0, a.Y);
             var pb = new Vector3(c.X, y0, c.Y);
             var pc = new Vector3(c.X, y1, c.Y);
             var pd = new Vector3(a.X, y1, a.Y);
-            // stena = 2 trojuholníky, UV v metroch (fasáda sa opakuje po 3 m)
-            float u0 = dist / 3f, u1 = (dist + len) / 3f;
-            float v0 = 0, v1 = (y1 - y0) / 3f;
-            var nrm = new Vector3(-(c.Y - a.Y), 0, c.X - a.X).Normalized();
-            Quad(st, pa, pb, pc, pd, nrm, u0, u1, v0, v1, tint);
             collision.Add(pa); collision.Add(pb); collision.Add(pc);
             collision.Add(pa); collision.Add(pc); collision.Add(pd);
             dist += len;
         }
+    }
+
+    /// <summary>Zvislý pás steny medzi dvoma výškami; V je od základne budovy,
+    /// aby sokel, rímsa aj okná sedeli na spoločnej 3 m mriežke.</summary>
+    private static void WallStrip(SurfaceTool st, Vector2 a, Vector2 c, float ya, float yb,
+                                  float baseY, float u0, float u1, Vector3 nrm, Color col)
+    {
+        var pa = new Vector3(a.X, ya, a.Y);
+        var pb = new Vector3(c.X, ya, c.Y);
+        var pc = new Vector3(c.X, yb, c.Y);
+        var pd = new Vector3(a.X, yb, a.Y);
+        Quad(st, pa, pb, pc, pd, nrm, u0, u1, (ya - baseY) / 3f, (yb - baseY) / 3f, col);
     }
 
     private static void Quad(SurfaceTool st, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 n,
@@ -312,36 +347,103 @@ public static class BuildingBuilder
     }
 
     // ---------- strechy ----------
+    /// <summary>Plocha pôdorysu (shoelace) — rozhoduje, či sa OBB strecha vôbec
+    /// zmestí na dom (L-kový pôdorys by inak dostal strechu cez dvor).</summary>
+    private static float FootArea(BuildingData b)
+    {
+        var fp = b.Footprint;
+        float a = 0;
+        for (int i = 0, n = fp.Length; i < n; i++)
+        {
+            Vector2 p = fp[i], q = fp[(i + 1) % n];
+            a += p.X * q.Y - q.X * p.Y;
+        }
+        return Mathf.Abs(a) * 0.5f;
+    }
+
+    /// <summary>Trojuholník strechy s normálou z vinutia otočenou podľa hrotu.
+    /// Predtým mali všetky svahy normálu (0,1,0) — strecha sa tvárila ako plochá
+    /// a osvetlenie bolo plošne nesprávne.</summary>
+    private static void RoofTri(SurfaceTool st, Vector3 a, Vector3 b, Vector3 c, Vector3 hint, Color col)
+    {
+        Vector3 n = (b - a).Cross(c - a);
+        if (n.LengthSquared() < 1e-10f) return;
+        n = n.Normalized();
+        if (n.Dot(hint) < 0) { (b, c) = (c, b); n = -n; }
+        Vert(st, a, n, new Vector2(a.X * 0.18f, a.Z * 0.18f), col);
+        Vert(st, b, n, new Vector2(b.X * 0.18f, b.Z * 0.18f), col);
+        Vert(st, c, n, new Vector2(c.X * 0.18f, c.Z * 0.18f), col);
+    }
+
+    private static void RoofQuad(SurfaceTool st, Vector3 a, Vector3 b, Vector3 c, Vector3 d,
+                                 Vector3 hint, Color col)
+    {
+        RoofTri(st, a, b, c, hint, col);
+        RoofTri(st, a, c, d, hint, col);
+    }
+
+    /// <summary>
+    /// Sedlová alebo valbová strecha nad OBB pôdorysom, s presahom 0,35 m a
+    /// zvislou rímsou. Predĺžené domy dostanú sedlo (štíty), štvorcové valbu.
+    /// Vracia výšku hrebeňa nad stenou.
+    /// </summary>
     private static float AppendPitchedRoof(SurfaceTool st, BuildingData b, float y, float ratio)
     {
-        float w = b.W + 0.7f, d = b.D + 0.7f;
-        float rh = Mathf.Clamp(Mathf.Min(w, d) * ratio, 1.2f, 5.0f);
-        Vector3 Local(float lx, float ly, float lz)
+        float ov = 0.35f;
+        float w = b.W + ov * 2f, d = b.D + ov * 2f;   // pôdorys vrátane presahu
+        float rh = Mathf.Clamp(Mathf.Min(b.W, b.D) * ratio, 1.25f, 5.2f);
+        bool ridgeX = w >= d;
+        float across = ridgeX ? d : w;
+        float along = ridgeX ? w : d;
+        bool gable = along / Mathf.Max(0.1f, across) > 1.45f;
+        float ridgeHalf = gable ? along * 0.5f : Mathf.Max(0f, (along - across) * 0.5f);
+        float top = y;           // presah leží v rovine hornej hrany steny
+        float ry = y + rh;
+
+        float ca = Mathf.Cos(b.Angle), sa = Mathf.Sin(b.Angle);
+        // P(a, ly, c): a = pozdĺž hrebeňa, c = naprieč (lokálne OBB súradnice)
+        Vector3 P(float a, float ly, float c) => ridgeX
+            ? new Vector3(b.ObBCenter.X + a * ca - c * sa, ly, b.ObBCenter.Y + a * sa + c * ca)
+            : new Vector3(b.ObBCenter.X + c * ca - a * sa, ly, b.ObBCenter.Y + c * sa + a * ca);
+        Vector3 Hint(float a, float y2, float c) => ridgeX
+            ? new Vector3(a, y2, c) : new Vector3(c, y2, a);
+
+        Vector3 E(int sa2, int sc) => P(sa2 * along * 0.5f, top, sc * across * 0.5f);
+        Vector3 R(int s) => P(s * ridgeHalf, ry, 0);
+
+        var plain = new Color(0.34f, 0.20f, 0.15f);
+        var shade = new Color(0.28f, 0.17f, 0.13f);
+        // dva svahy — normála vždy nahor (strecha nikdy nemá líce dolu),
+        // takže vinutie nemôže ostať otočené a svah nezmizne
+        RoofQuad(st, E(-1, 1), E(1, 1), R(1), R(-1), Vector3.Up, plain);
+        RoofQuad(st, E(1, -1), E(-1, -1), R(-1), R(1), Vector3.Up, shade);
+
+        if (gable)
         {
-            float ca = Mathf.Cos(b.Angle), sa = Mathf.Sin(b.Angle);
-            return new Vector3(b.ObBCenter.X + lx * ca - lz * sa, ly, b.ObBCenter.Y + lx * sa + lz * ca);
-        }
-        var col = new Color(0.36f, 0.19f, 0.14f);
-        var nrm = new Vector3(0, 1, 0);
-        if (w >= d)
-        {
-            // hrebeň pozdĺž X
-            var e0 = Local(-w / 2, y, d / 2); var e1 = Local(w / 2, y, d / 2);
-            var r0 = Local(-w / 2, y + rh, 0); var r1 = Local(w / 2, y + rh, 0);
-            var e2 = Local(-w / 2, y, -d / 2); var e3 = Local(w / 2, y, -d / 2);
-            Quad(st, e0, e1, r1, r0, nrm, 0, w / 3, 0, 1, col);
-            Quad(st, e3, e2, r0, r1, nrm, 0, w / 3, 0, 1, col);
-            Tri(st, e0, r0, e2, col); Tri(st, e1, e3, r1, col);
+            // štítové steny (zvislé) — bez nich je pod hrebeňom diera do podkrovia
+            RoofTri(st, E(-1, 1), E(-1, -1), R(-1), Hint(-1, 0, 0), plain);
+            RoofTri(st, E(1, -1), E(1, 1), R(1), Hint(1, 0, 0), shade);
         }
         else
         {
-            var e0 = Local(w / 2, y, -d / 2); var e1 = Local(w / 2, y, d / 2);
-            var r0 = Local(0, y + rh, -d / 2); var r1 = Local(0, y + rh, d / 2);
-            var e2 = Local(-w / 2, y, -d / 2); var e3 = Local(-w / 2, y, d / 2);
-            Quad(st, e0, e1, r1, r0, nrm, 0, d / 3, 0, 1, col);
-            Quad(st, e3, e2, r0, r1, nrm, 0, d / 3, 0, 1, col);
-            Tri(st, e1, e0, r0, col); Tri(st, e2, e3, r1, col);
+            // valbové (kyplové) konce
+            RoofTri(st, E(-1, 1), E(-1, -1), R(-1), Vector3.Up, shade);
+            RoofTri(st, E(1, -1), E(1, 1), R(1), Vector3.Up, shade);
         }
+
+        // zvislá rímsa po obvode (0,24 m) — prekrýva styk strechy so stenou,
+        // takže strecha nikdy nezrezáva hornú hranu fasády
+        float fy = 0.24f;
+        var fascia = new Color(0.24f, 0.16f, 0.13f);
+        void Fascia(Vector3 a, Vector3 c2, Vector3 hint)
+        {
+            RoofQuad(st, a, c2, c2 - Vector3.Up * fy, a - Vector3.Up * fy, hint, fascia);
+        }
+        Fascia(E(-1, 1), E(1, 1), Hint(0, 0, 1));
+        Fascia(E(1, -1), E(-1, -1), Hint(0, 0, -1));
+        Fascia(E(1, 1), E(1, -1), Hint(1, 0, 0));
+        Fascia(E(-1, -1), E(-1, 1), Hint(-1, 0, 0));
+
         return rh;
     }
 
@@ -425,22 +527,142 @@ public static class BuildingBuilder
         Box(st, canopy, new Vector3(1.95f, 0.12f, 0.95f), angle, tint.Darkened(0.22f));
     }
 
+    /// <summary>Vzdialenosť bodu od obvodu pôdorysu (najbližšia hrana).</summary>
+    private static float DistToOutline(Vector2 p, Vector2[] fp)
+    {
+        float best = float.MaxValue;
+        for (int i = 0, n = fp.Length; i < n; i++)
+        {
+            Vector2 a = fp[i], b = fp[(i + 1) % n];
+            Vector2 ab = b - a;
+            float l2 = ab.LengthSquared();
+            float t = l2 > 1e-6f ? Mathf.Clamp((p - a).Dot(ab) / l2, 0f, 1f) : 0f;
+            float d = p.DistanceSquaredTo(a + ab * t);
+            if (d < best) best = d;
+        }
+        return Mathf.Sqrt(best);
+    }
+
+    /// <summary>
+    /// Šikmá strecha nad lubovoľným (aj L-kovým) pôdorysom: výška strechy je
+    /// smernica × vzdialenosť od obvodu. Pôdorys sa rozdelí ear clippingom a
+    /// každý trojuholník sa raz poddelí, aby vnútorné body dostali výšku —
+    /// inak by ostala plochá alebo by sa cez dom prehlbilo údolie.
+    /// </summary>
+    private static void AppendTentRoof(SurfaceTool st, BuildingData b, float y, float ratio)
+    {
+        var fp = b.Footprint;
+        int[] idx = Geometry2D.TriangulatePolygon(fp);
+        if (idx == null || idx.Length < 3) { AppendFlatRoof(st, b, y, false); return; }
+        float rh = Mathf.Clamp(Mathf.Min(b.W, b.D) * ratio, 1.0f, 5.0f);
+        float slope = rh / Mathf.Max(0.5f, Mathf.Min(b.W, b.D) * 0.5f);
+        var plain = new Color(0.34f, 0.20f, 0.15f);
+        var shade = new Color(0.28f, 0.17f, 0.13f);
+
+        float H(Vector2 p) => Mathf.Min(rh, slope * DistToOutline(p, fp));
+        Vector3 V(Vector2 p, bool boundary) => new(p.X, y + (boundary ? 0f : H(p)), p.Y);
+
+        for (int i = 0; i + 2 < idx.Length; i += 3)
+        {
+            Vector2 a = fp[idx[i]], b2 = fp[idx[i + 1]], c = fp[idx[i + 2]];
+            Vector2 ab = (a + b2) * 0.5f, bc = (b2 + c) * 0.5f, ca = (c + a) * 0.5f;
+            Vector2 g = (a + b2 + c) / 3f;
+            Vector3 A = V(a, true), B = V(b2, true), C = V(c, true);
+            Vector3 AB = V(ab, false), BC = V(bc, false), CA = V(ca, false), G = V(g, false);
+            RoofTri(st, A, AB, CA, Vector3.Up, plain);
+            RoofTri(st, AB, B, BC, Vector3.Up, shade);
+            RoofTri(st, CA, BC, C, Vector3.Up, shade);
+            // stredový „stan“ okolo ťažiska
+            RoofTri(st, AB, BC, G, Vector3.Up, plain);
+            RoofTri(st, BC, CA, G, Vector3.Up, shade);
+            RoofTri(st, CA, AB, G, Vector3.Up, plain);
+        }
+
+        // zvislá rímsa po obvode (prekrýva styk strechy so stenou)
+        float fy = 0.22f;
+        var fascia = new Color(0.24f, 0.16f, 0.13f);
+        for (int i = 0, n = fp.Length; i < n; i++)
+        {
+            Vector2 a = fp[i], c = fp[(i + 1) % n];
+            Vector2 dir = c - a;
+            if (dir.LengthSquared() < 1e-4f) continue;
+            dir = dir.Normalized();
+            Vector2 outN = new(dir.Y, -dir.X);
+            if (outN.Dot((a + c) * 0.5f - b.Center) < 0) outN = -outN;
+            Vector3 pa = new(a.X, y, a.Y), pc = new(c.X, y, c.Y);
+            RoofQuad(st, pa, pc, pc - Vector3.Up * fy, pa - Vector3.Up * fy,
+                new Vector3(outN.X, 0, outN.Y), fascia);
+        }
+    }
+
+    /// <summary>
+    /// Plochá strecha: krytina je triangulovaná zo SKUTOČNÉHO pôdorysu cez
+    /// Geometry2D.TriangulatePolygon (ear clipping), takže L-kové a inak duté
+    /// budovy nemajú dieru ani prekrížené trojuholníky. Parapet je obvodová
+    /// stena po každej hrane pôdorysu, nie dve krabice cez celú strechu.
+    /// </summary>
     private static void AppendFlatRoof(SurfaceTool st, BuildingData b, float y, bool parapet)
     {
-        float w = b.W, d = b.D;
-        float ca = Mathf.Cos(b.Angle), sa = Mathf.Sin(b.Angle);
-        Vector3 P(float lx, float lz) => new(b.ObBCenter.X + lx * ca - lz * sa, y + 0.15f, b.ObBCenter.Y + lx * sa + lz * ca);
-        var col = new Color(0.28f, 0.28f, 0.29f);
-        var a = P(-w / 2, -d / 2); var c = P(w / 2, -d / 2); var dd = P(w / 2, d / 2); var e = P(-w / 2, d / 2);
-        Tri(st, a, c, dd, col); Tri(st, a, dd, e, col);
-        if (parapet)
+        var fp = b.Footprint;
+        int n = fp.Length;
+        float slabY = y + 0.14f;
+        var col = new Color(0.30f, 0.30f, 0.31f);
+        int[] idx = Geometry2D.TriangulatePolygon(fp);
+        if (idx != null && idx.Length >= 3)
         {
-            float ph = 0.8f;
-            var pcol = new Color(0.62f, 0.58f, 0.52f);
-            var n = new Vector3(0, 1, 0);
-            Box(st, new Vector3(b.ObBCenter.X, y + ph / 2, b.ObBCenter.Y), new Vector3(w / 2, ph / 2, 0.18f), b.Angle, pcol);
-            Box(st, new Vector3(b.ObBCenter.X, y + ph / 2, b.ObBCenter.Y), new Vector3(0.18f, ph / 2, d / 2), b.Angle, pcol);
+            for (int i = 0; i + 2 < idx.Length; i += 3)
+                RoofTri(st,
+                    new Vector3(fp[idx[i]].X, slabY, fp[idx[i]].Y),
+                    new Vector3(fp[idx[i + 1]].X, slabY, fp[idx[i + 1]].Y),
+                    new Vector3(fp[idx[i + 2]].X, slabY, fp[idx[i + 2]].Y),
+                    Vector3.Up, col);
         }
+        else
+        {
+            // fallback pre degenerovaný pôdorys: vejár okolo stredu
+            var ctr = new Vector3(b.Center.X, slabY, b.Center.Y);
+            for (int i = 0; i < n; i++)
+                RoofTri(st, ctr, new Vector3(fp[i].X, slabY, fp[i].Y),
+                    new Vector3(fp[(i + 1) % n].X, slabY, fp[(i + 1) % n].Y), Vector3.Up, col);
+        }
+        if (!parapet) return;
+
+        const float ph = 0.62f;   // výška atiky
+        const float t = 0.16f;    // hrúbka atiky
+        var pcol = new Color(0.66f, 0.62f, 0.55f);
+        for (int i = 0; i < n; i++)
+        {
+            Vector2 a = fp[i], c = fp[(i + 1) % n];
+            float len = a.DistanceTo(c);
+            if (len < 0.3f) continue;
+            Vector2 dir = (c - a) / len;
+            Vector2 inw = new(-dir.Y, dir.X);
+            Vector2 mid = (a + c) * 0.5f;
+            if (inw.Dot(b.Center - mid) < 0) inw = -inw;
+            float ang = Mathf.Atan2(dir.Y, dir.X);
+            var ctr = new Vector3(mid.X + inw.X * t, y + ph * 0.5f, mid.Y + inw.Y * t);
+            Box(st, ctr, new Vector3(len * 0.5f + t, ph * 0.5f, t), ang, pcol);
+            // krycia doska atiky (svetlejšia, 3 cm)
+            var capC = new Vector3(mid.X + inw.X * t, y + ph + 0.015f, mid.Y + inw.Y * t);
+            Box(st, capC, new Vector3(len * 0.5f + t, 0.03f, t + 0.03f), ang, new Color(0.74f, 0.71f, 0.66f));
+        }
+    }
+
+    /// <summary>Strojovňa výťahu, vetracie šachty a vstup na strechu paneláku.</summary>
+    private static void AppendMachineRoom(SurfaceTool st, BuildingData b, float y)
+    {
+        float h = y + 0.14f;
+        var rot = new Basis(Vector3.Up, -b.Angle);
+        Vector3 W(float lx, float ly, float lz) => new Vector3(b.ObBCenter.X, 0, b.ObBCenter.Y) + rot * new Vector3(lx, ly, lz);
+        float lx = Mathf.Clamp(b.W * 0.18f, 1.2f, b.W * 0.5f - 2.0f);
+        if (lx < 0.6f) { lx = 0f; }
+        var con = new Color(0.70f, 0.67f, 0.61f);
+        var c = W(lx, h + 1.30f, -Mathf.Min(1.5f, b.D * 0.18f));
+        Box(st, c, new Vector3(1.75f, 1.30f, 1.35f), b.Angle, con);
+        // plochá strieška strojovne + dvere
+        Box(st, c + new Vector3(0, 1.36f, 0), new Vector3(1.90f, 0.06f, 1.50f), b.Angle, new Color(0.34f, 0.34f, 0.35f));
+        var door = W(lx, h + 0.95f, -Mathf.Min(1.5f, b.D * 0.18f) + 1.36f);
+        Box(st, door, new Vector3(0.55f, 0.95f, 0.04f), b.Angle, new Color(0.26f, 0.27f, 0.28f));
     }
 
     private static void Tri(SurfaceTool st, Vector3 a, Vector3 b, Vector3 c, Color col)
@@ -548,6 +770,10 @@ public static class BuildingBuilder
             VertexColorUseAsAlbedo = true,
             Roughness = 0.92f,
             Metallic = 0.0f,
+            // Pôdorysy z OSM nemajú jednotné vinutie (CW aj CCW) — obojstranný
+            // materiál je jediná spoľahlivá ochrana, aby sa stena/strecha
+            // nevykreslila zvnútra a neostala v nej diera. Cena je len fill rate.
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         };
         m.AlbedoTexture = zone switch
         {
@@ -560,6 +786,11 @@ public static class BuildingBuilder
         };
         m.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmaps;
         m.Uv1Triplanar = false;
+        // reliéf okenných rámov a škár (Sobel zo svetlosti fasády) — bez neho
+        // vyzerala fasáda ako namaľovaná na skle
+        m.NormalEnabled = true;
+        m.NormalTexture = AssetTextures.NormalFromAlbedo(m.AlbedoTexture, 1.4f);
+        m.NormalScale = 0.8f;
         return m;
     }
 
@@ -570,6 +801,9 @@ public static class BuildingBuilder
             VertexColorUseAsAlbedo = true,
             Roughness = 0.90f,
             AlbedoTexture = AssetTextures.RoofTexture(256, 70 + zone),
+            // pri --dbgroof: ploché farby bez osvetlenia, aby bolo vidno,
+            // ktorý trojuholník patrí ktorému dielu strechy
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         };
         m.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmaps;
         return m;

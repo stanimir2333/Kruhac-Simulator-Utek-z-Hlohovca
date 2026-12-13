@@ -245,6 +245,87 @@ public static class AssetTextures
         return ImageTexture.CreateFromImage(img);
     }
 
+    /// <summary>
+    /// Normálová mapa odvodená zo svetlosti fasády (Sobel). Okná a škáry tým
+    /// dostanú reálny reliéf pri bočnom svetle — bez nej boli steny ploché.
+    /// </summary>
+    public static ImageTexture NormalFromAlbedo(Texture2D tex, float strength = 1.6f)
+    {
+        if (tex == null) return null;
+        var img = tex.GetImage();
+        if (img == null) return null;
+        if (img.IsCompressed()) img.Decompress();
+        img.Convert(Image.Format.Rgb8);
+        int w = img.GetWidth(), h = img.GetHeight();
+        var lum = new float[w * h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                Color c = img.GetPixel(x, y);
+                lum[y * w + x] = c.R * 0.299f + c.G * 0.587f + c.B * 0.114f;
+            }
+        var outImg = Image.CreateEmpty(w, h, false, Image.Format.Rgb8);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                int xl = (x + w - 1) % w, xr = (x + 1) % w;
+                int yu = (y + h - 1) % h, yd = (y + 1) % h;
+                float dx = (lum[y * w + xr] - lum[y * w + xl]) * strength;
+                float dy = (lum[yd * w + x] - lum[yu * w + x]) * strength;
+                var n = new Vector3(-dx, -dy, 1f).Normalized();
+                outImg.SetPixel(x, y, new Color(n.X * 0.5f + 0.5f, n.Y * 0.5f + 0.5f, n.Z * 0.5f + 0.5f));
+            }
+        outImg.GenerateMipmaps();
+        return ImageTexture.CreateFromImage(outImg);
+    }
+
+    /// <summary>Slovenská značka najvyššej dovolenej rýchlosti (biely podklad,
+    /// červený prstenec, „50“ zo siedmich segmentov) — bez textu by tabuľa
+    /// vyzerala ako prázdny plech.</summary>
+    public static ImageTexture SpeedSign(int size = 128)
+    {
+        var img = Image.CreateEmpty(size, size, false, Image.Format.Rgb8);
+        img.Fill(new Color(0.94f, 0.94f, 0.92f));
+        float c = size * 0.5f;
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float r = new Vector2(x + 0.5f - c, y + 0.5f - c).Length() / size;
+                if (r > 0.47f) img.SetPixel(x, y, new Color(0.10f, 0.10f, 0.10f));
+                else if (r > 0.40f && r <= 0.47f) img.SetPixel(x, y, new Color(0.72f, 0.06f, 0.05f));
+                else if (r > 0.34f) img.SetPixel(x, y, new Color(0.80f, 0.80f, 0.78f));
+            }
+
+        void Rect(float x0, float y0, float w, float h, Color col)
+        {
+            int px0 = Mathf.RoundToInt(x0 * size), px1 = Mathf.RoundToInt((x0 + w) * size);
+            int py0 = Mathf.RoundToInt(y0 * size), py1 = Mathf.RoundToInt((y0 + h) * size);
+            for (int y = Mathf.Max(0, py0); y < Mathf.Min(size, py1); y++)
+                for (int x = Mathf.Max(0, px0); x < Mathf.Min(size, px1); x++)
+                    img.SetPixel(x, y, col);
+        }
+        // digit v normovaných súradniciach (0..1), hrúbka 0,055
+        void Digit(float ox, char ch)
+        {
+            float w = 0.20f, h = 0.34f, t = 0.05f, y = 0.36f;
+            bool a = ch == '0' || ch == '5', b = ch == '0', cc = ch == '0' || ch == '5',
+                 d = ch == '0' || ch == '5', e = ch == '0', f = ch == '0' || ch == '5',
+                 g = ch == '5';
+            var ink = new Color(0.08f, 0.08f, 0.08f);
+            if (a) Rect(ox, y, w, t, ink);
+            if (g) Rect(ox, y + h * 0.5f - t * 0.5f, w, t, ink);
+            if (d) Rect(ox, y + h - t, w, t, ink);
+            if (f) Rect(ox, y, t, h * 0.5f, ink);
+            if (e) Rect(ox, y + h * 0.5f, t, h * 0.5f, ink);
+            if (b) Rect(ox + w - t, y, t, h * 0.5f, ink);
+            if (cc) Rect(ox + w - t, y + h * 0.5f, t, h * 0.5f, ink);
+        }
+        Digit(0.30f, '5');
+        Digit(0.52f, '0');
+        img.GenerateMipmaps();
+        return ImageTexture.CreateFromImage(img);
+    }
+
     public static ImageTexture White()
     {
         var img = Image.CreateEmpty(4, 4, false, Image.Format.Rgb8);

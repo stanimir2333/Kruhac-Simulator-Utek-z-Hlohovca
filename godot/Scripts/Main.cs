@@ -46,6 +46,7 @@ public partial class Main : Node3D
     private int _shotKind;
     private int _shotFrames;
     private float _shotTime;
+    private bool _shotCamReady;
 
     public override void _Ready()
     {
@@ -67,6 +68,7 @@ public partial class Main : Node3D
         BuildingBuilder.Build(Heights, map, Route, this);
         VegetationBuilder.Build(Heights, World, Route, this);
         Labels.Build(Heights, map, Route, this);
+        StreetProps.Build(Heights, Route, this);
 
         // ---------- hráč ----------
         _player = new PlayerVehicle();
@@ -183,6 +185,13 @@ public partial class Main : Node3D
                 _onfoot.ExitCar();
                 _weapons.DebugFire();
             }
+            // detailné snímky geometrie: dom so sedlovou strechou, panelák
+            // s atikou/balkónmi a hráčovo auto zblízka
+            if (arg == "--shotbld") { _shotMode = true; _shotKind = 7; StartGame(); }
+            if (arg == "--shotpanel") { _shotMode = true; _shotKind = 8; StartGame(); }
+            if (arg == "--shotcar") { _shotMode = true; _shotKind = 9; StartGame(); }
+            if (arg == "--shotroof") { _shotMode = true; _shotKind = 10; StartGame(); }
+                                if (arg == "--shottent") { _shotMode = true; _shotKind = 12; StartGame(); }
             if (arg == "--drive")
             {
                 _player.DebugDrive = true;
@@ -191,6 +200,126 @@ public partial class Main : Node3D
             }
             if (arg == "--selftest") RunSelfTest();
         }
+    }
+
+    /// <summary>Najbližšia budova daného typu (pre snímky geometrie v --shot režime).</summary>
+    private BuildingData NearestBuilding(int zone, Vector2 near, float maxArea, float minFill = 0f)
+    {
+        BuildingData best = null;
+        float bd = float.MaxValue;
+        foreach (var b in World.Map.Buildings)
+        {
+            if (b.Zone != zone) continue;
+            if (b.W * b.D > maxArea) continue;
+            if (FillOf(b) < minFill) continue;
+            float d = b.Center.DistanceSquaredTo(near);
+            if (d < bd) { bd = d; best = b; }
+        }
+        return best;
+    }
+
+    /// <summary>Najizolovanejšia budova daného typu (pre snímku geometrie).</summary>
+    private BuildingData MostIsolated(int zone, float maxArea, float minFill, float maxFill = 2f)
+    {
+        BuildingData best = null;
+        float bestScore = -1f;
+        foreach (var b in World.Map.Buildings)
+        {
+            if (b.Zone != zone || b.W * b.D > maxArea) continue;
+            float f = FillOf(b);
+            if (f < minFill || f > maxFill) continue;
+            float score = 999f;
+            foreach (var o in World.Map.Buildings)
+            {
+                if (o == b) continue;
+                float d = new Vector2(o.Center.X - b.Center.X, o.Center.Y - b.Center.Y).Length()
+                          - Mathf.Max(o.W, o.D) * 0.5f;
+                if (d < score) score = d;
+            }
+            if (score > bestScore) { bestScore = score; best = b; }
+        }
+        return best;
+    }
+
+    private static float FillOf(BuildingData b)
+    {
+        var fp = b.Footprint;
+        float a = 0;
+        for (int i = 0, n = fp.Length; i < n; i++)
+        {
+            Vector2 p = fp[i], q = fp[(i + 1) % n];
+            a += p.X * q.Y - q.X * p.Y;
+        }
+        return Mathf.Abs(a) * 0.5f / Mathf.Max(1f, b.W * b.D);
+    }
+
+    /// <summary>Kamera na detail strechy: vyberie smer s najväčším odstupom od
+    /// okolitých budov, aby dom nebol zaseknutý za fasádou suseda.</summary>
+    /// <summary>Pohľad zhora na strechu (kontrola triangulácie, dier a prekrytí).</summary>
+    private void SetupRoofShot(bool tent)
+    {
+        BuildingData b = null;
+        float bestScore = -1f;
+        foreach (var o in World.Map.Buildings)
+        {
+            if (o.Zone != 0 || o.W * o.D > 900f) continue;
+            float f = FillOf(o);
+            if (tent ? (f < 0.45f || f > 0.70f) : f < 0.85f) continue;
+            float score = 999f;
+            foreach (var q in World.Map.Buildings)
+            {
+                if (q == o) continue;
+                float d = new Vector2(q.Center.X - o.Center.X, q.Center.Y - o.Center.Y).Length()
+                          - Mathf.Max(q.W, q.D) * 0.5f;
+                if (d < score) score = d;
+            }
+            if (score > bestScore) { bestScore = score; b = o; }
+        }
+        if (b == null) return;
+        float baseY = Heights.GetHeight(b.Center.X, b.Center.Y);
+        var tgt = new Vector3(b.Center.X, baseY + 6f, b.Center.Y);
+        _camera.Position = tgt + new Vector3(0, 42f, 0.01f);
+        _camera.LookAt(tgt);
+        _camera.Fov = 40;
+        _shotCamReady = true;
+        GD.Print($"[shot] strecha zhora {b.Center.X:F0},{b.Center.Y:F0} W{b.W:F1} D{b.D:F1} ang {b.Angle:F2} fill {FillOf(b):F2}");
+    }
+
+    private void SetupBuildingShot(bool house)
+    {
+        var b = _shotKind == 12
+            ? MostIsolated(0, 900f, 0.40f, 0.72f)
+            : house ? MostIsolated(0, 320f, 0.75f) : MostIsolated(1, 99999f, 0f);
+        if (b == null) return;
+        float baseY = Heights.GetHeight(b.Center.X, b.Center.Y);
+        float up = house ? 2.5f : 6.0f;
+        float dist = house ? 30f : 55f;
+        var tgt = new Vector3(b.Center.X, baseY + up, b.Center.Y);
+        Vector3 bestDir = new(0.7f, 0, 0.7f);
+        float bestScore = -1f;
+        for (int k = 0; k < 12; k++)
+        {
+            float a = Mathf.Tau * k / 12f;
+            Vector3 dir = new(Mathf.Cos(a), 0, Mathf.Sin(a));
+            Vector3 pos = tgt + dir * dist;
+            float score = 999f;
+            foreach (var o in World.Map.Buildings)
+            {
+                if (o == b) continue;
+                float d = new Vector2(o.Center.X - pos.X, o.Center.Y - pos.Z).Length()
+                          - Mathf.Max(o.W, o.D) * 0.5f;
+                if (d < score) score = d;
+            }
+            if (score > bestScore) { bestScore = score; bestDir = dir; }
+        }
+        // snímka členitej strechy z osvetlenej strany (slnko svieti z ~138°)
+        if (_shotKind == 12) bestDir = new Vector3(0.67f, 0, -0.74f).Normalized();
+        _camera.Position = tgt + bestDir * dist + Vector3.Up * (house ? 16f : 26f);
+        _camera.LookAt(tgt);
+        _camera.Fov = 42;
+        _shotCamReady = true;
+        GD.Print($"[shot] budova {b.Center.X:F0},{b.Center.Y:F0} W{b.W:F1} D{b.D:F1} H{b.Height:F1} " +
+                 $"zone {b.Zone} fill {FillOf(b):F2}");
     }
 
     private void WarpToS(float s)
@@ -286,6 +415,32 @@ public partial class Main : Node3D
                 _camera.LookAt(new Vector3(_player.X, _player.Y + 1, _player.Z));
                 _camera.Fov = 60;
             }
+            if (_shotKind == 10 || _shotKind == 11)
+            {
+                _hud.Visible = false;
+                _env.FogEnabled = false;
+                _env.VolumetricFogEnabled = false;
+                if (!_shotCamReady) SetupRoofShot(false);
+            }
+                            if (_shotKind == 7 || _shotKind == 8 || _shotKind == 12)
+                {
+                    _hud.Visible = false;
+                    _env.FogEnabled = false;
+                    _env.VolumetricFogEnabled = false;
+                    if (!_shotCamReady) SetupBuildingShot(_shotKind == 7);
+                }
+            if (_shotKind == 9)
+            {
+                _hud.Visible = false;
+                _env.FogEnabled = false;
+                _env.VolumetricFogEnabled = false;
+                Vector3 fwd = new(Mathf.Sin(_player.Heading), 0, Mathf.Cos(_player.Heading));
+                Vector3 rgt = new(Mathf.Cos(_player.Heading), 0, -Mathf.Sin(_player.Heading));
+                var tgt = new Vector3(_player.X, _player.Y + 0.8f, _player.Z);
+                _camera.Position = tgt - fwd * 4.6f + rgt * 3.4f + Vector3.Up * 2.1f;
+                _camera.LookAt(tgt);
+                _camera.Fov = 45;
+            }
             if (_shotTime >= 4f)
             {
                 GD.Print($"[shot] hráč {_player.X:F1},{_player.Y:F1},{_player.Z:F1} heading {_player.Heading:F2} · rýchlosť {_player.Kmh:F1} km/h · kolízie {_player.CollisionHits} · kamera {_camera.Position}");
@@ -297,6 +452,12 @@ public partial class Main : Node3D
                     4 => "/tmp/opencode/kruhac_shot4.png",
                     5 => "/tmp/opencode/kruhac_shot5.png",
                     6 => "/tmp/opencode/kruhac_shot6.png",
+                    7 => "/tmp/opencode/kruhac_bld.png",
+                    8 => "/tmp/opencode/kruhac_panel.png",
+                    9 => "/tmp/opencode/kruhac_car.png",
+                    10 => "/tmp/opencode/kruhac_roof.png",
+                    11 => "/tmp/opencode/kruhac_tent.png",
+                    12 => "/tmp/opencode/kruhac_tent2.png",
                     _ => "/tmp/opencode/kruhac_shot.png",
                 };
                 img.SavePng(file);
@@ -309,6 +470,8 @@ public partial class Main : Node3D
     private void UpdateCamera(float dt)
     {
         if (_player == null || _camera == null) return;
+        // snímkové režimy 7+ majú vlastnú kameru — UpdateCamera by ju prepísal
+        if (_shotMode && _shotKind >= 7) return;
         if (_onfoot != null && _onfoot.Active) return; // kameru drží peší režim
         Vector3 carPos = new(_player.X, _player.Y, _player.Z);
         Vector3 fwd = new(Mathf.Sin(_player.Heading), 0, Mathf.Cos(_player.Heading));

@@ -19,6 +19,7 @@ public static class RoadBuilder
         var dirtSt = new SurfaceTool(); dirtSt.Begin(Mesh.PrimitiveType.Triangles);
         var railSt = new SurfaceTool(); railSt.Begin(Mesh.PrimitiveType.Triangles);
         var metalSt = new SurfaceTool(); metalSt.Begin(Mesh.PrimitiveType.Triangles);
+        var curbSt = new SurfaceTool(); curbSt.Begin(Mesh.PrimitiveType.Triangles);
 
         int roadQuads = 0;
         // 1) mestské cesty z OSM (L[0] = polovičná šírka)
@@ -35,7 +36,7 @@ public static class RoadBuilder
             Ribbon(dirtSt, line.Points, line.Width, p => hf.GetHeight(p.X, p.Y) + 0.08f, 4f, 4f);
         }
         // 3) trasa 513 + chodníky + zábradlie mosta
-        BuildRoute(hf, route, routeSt, walkSt, metalSt);
+        BuildRoute(hf, route, routeSt, walkSt, metalSt, curbSt);
         // 4) kruháče: asfaltový prstenec + zelený ostrov
         foreach (var rb in map.Rounds) BuildRoundabout(hf, rb, asphalt, dirtSt);
         // 5) železnica
@@ -47,6 +48,7 @@ public static class RoadBuilder
         AddMesh(parent, "PoľnéCesty", dirtSt, DirtMaterial());
         AddMesh(parent, "Železnica", railSt, RailBallastMaterial());
         AddMesh(parent, "Koľajnice", metalSt, MetalMaterial());
+        AddMesh(parent, "Obrubníky", curbSt, CurbMaterial());
         GD.Print($"[cesty] {map.Roads.Count} ciest z OSM · {roadQuads} segmentov");
     }
 
@@ -102,10 +104,26 @@ public static class RoadBuilder
         st.AddVertex(p);
     }
 
+    /// <summary>Quad so zadanou normálou (zvislé steny obruby — <see cref="Quad"/>
+    /// by im preklopil normálu nahor a líce by zmizli z pohľadu z cesty).</summary>
+    private static void QuadN(SurfaceTool st, Vector3 a, Vector3 b, Vector3 c, Vector3 d,
+                              Vector3 n, float u0, float u1, float v0, float v1)
+    {
+        if ((b - a).Cross(c - a).Dot(n) < 0) (b, d) = (d, b);
+        Vert(st, a, n, new Vector2(u0, v0));
+        Vert(st, b, n, new Vector2(u1, v0));
+        Vert(st, c, n, new Vector2(u1, v1));
+        Vert(st, a, n, new Vector2(u0, v0));
+        Vert(st, c, n, new Vector2(u1, v1));
+        Vert(st, d, n, new Vector2(u0, v1));
+    }
+
     // ---------- trasa ----------
-    private static void BuildRoute(HeightField hf, RoutePath route, SurfaceTool road, SurfaceTool walk, SurfaceTool metal)
+    private static void BuildRoute(HeightField hf, RoutePath route, SurfaceTool road, SurfaceTool walk,
+                                   SurfaceTool metal, SurfaceTool curb)
     {
         const float halfW = 3.5f;
+        const float curbW = 0.30f;
         int n = GameConfig.RouteSamples;
         var left = new Vector3[n + 1];
         var right = new Vector3[n + 1];
@@ -113,22 +131,35 @@ public static class RoadBuilder
         var lWalkR = new Vector3[n + 1];
         var rWalkL = new Vector3[n + 1];
         var rWalkR = new Vector3[n + 1];
+        var lCurbA = new Vector3[n + 1];
+        var lCurbB = new Vector3[n + 1];
+        var lCurbC = new Vector3[n + 1];
+        var rCurbA = new Vector3[n + 1];
+        var rCurbB = new Vector3[n + 1];
+        var rCurbC = new Vector3[n + 1];
         for (int i = 0; i <= n; i++)
         {
             float s = i * route.Length / n;
             Vector2 p = route.Points[i];
             float h = route.Heading[i];
-            Vector2 fwd = new(Mathf.Sin(h), Mathf.Cos(h));
             Vector2 rightV = new(-Mathf.Cos(h), Mathf.Sin(h));
-            float y = hf.WheelGroundY(p.X, p.Y, s, 0) + 0.04f;
+            // vozovka o 0,12 m vyššie ako terén; obruba má 0,19 m, takže chodník
+            // a vozovka sa už nikde nepretínajú (predtým z-fighting na moste)
+            float y = hf.WheelGroundY(p.X, p.Y, s, 0) + 0.12f;
             left[i] = new Vector3(p.X + rightV.X * halfW, y, p.Y + rightV.Y * halfW);
             right[i] = new Vector3(p.X - rightV.X * halfW, y, p.Y - rightV.Y * halfW);
-            float yw = y + 0.16f;
-            lWalkL[i] = new Vector3(p.X + rightV.X * (halfW + 1.9f), yw, p.Y + rightV.Y * (halfW + 1.9f));
-            lWalkR[i] = new Vector3(p.X + rightV.X * (halfW + 0.1f), yw, p.Y + rightV.Y * (halfW + 0.1f));
-            rWalkL[i] = new Vector3(p.X - rightV.X * (halfW + 0.1f), yw, p.Y - rightV.Y * (halfW + 0.1f));
-            rWalkR[i] = new Vector3(p.X - rightV.X * (halfW + 1.9f), yw, p.Y - rightV.Y * (halfW + 1.9f));
-            _ = fwd;
+            float yw = y + 0.19f;
+            float lat = halfW + curbW;
+            lCurbA[i] = left[i];
+            lCurbB[i] = new Vector3(p.X + rightV.X * halfW, yw, p.Y + rightV.Y * halfW);
+            lCurbC[i] = new Vector3(p.X + rightV.X * lat, yw, p.Y + rightV.Y * lat);
+            rCurbA[i] = right[i];
+            rCurbB[i] = new Vector3(p.X - rightV.X * halfW, yw, p.Y - rightV.Y * halfW);
+            rCurbC[i] = new Vector3(p.X - rightV.X * lat, yw, p.Y - rightV.Y * lat);
+            lWalkL[i] = new Vector3(p.X + rightV.X * (halfW + 2.0f), yw, p.Y + rightV.Y * (halfW + 2.0f));
+            lWalkR[i] = lCurbC[i];
+            rWalkL[i] = rCurbC[i];
+            rWalkR[i] = new Vector3(p.X - rightV.X * (halfW + 2.0f), yw, p.Y - rightV.Y * (halfW + 2.0f));
         }
         float step = route.Length / n;
         for (int i = 1; i <= n; i++)
@@ -137,6 +168,16 @@ public static class RoadBuilder
             Quad(road, left[i - 1], right[i - 1], right[i], left[i], 0, 1, v0, v1);
             Quad(walk, lWalkL[i - 1], lWalkR[i - 1], lWalkR[i], lWalkL[i], 0, 1, v0, v1);
             Quad(walk, rWalkL[i - 1], rWalkR[i - 1], rWalkR[i], rWalkL[i], 0, 1, v0, v1);
+
+            // obruba: zvislá čelná stena + horná plocha, obě strany
+            float u0 = (i - 1) * step / 2f, u1 = i * step / 2f;
+            float ch = Mathf.Cos(route.Heading[i]), sh = Mathf.Sin(route.Heading[i]);
+            QuadN(curb, lCurbA[i - 1], lCurbA[i], lCurbB[i], lCurbB[i - 1],
+                new Vector3(ch, 0, -sh), u0, u1, 0, 0.19f);
+            QuadN(curb, lCurbB[i - 1], lCurbB[i], lCurbC[i], lCurbC[i - 1], Vector3.Up, u0, u1, 0, 0.30f);
+            QuadN(curb, rCurbA[i], rCurbA[i - 1], rCurbB[i - 1], rCurbB[i],
+                new Vector3(-ch, 0, sh), u0, u1, 0, 0.19f);
+            QuadN(curb, rCurbC[i - 1], rCurbC[i], rCurbB[i], rCurbB[i - 1], Vector3.Up, u0, u1, 0, 0.30f);
         }
 
         // zábradlie mosta: zvislé pásy po oboch stranách mostovky
@@ -227,6 +268,9 @@ public static class RoadBuilder
         var m = new StandardMaterial3D { AlbedoColor = new Color(0.58f, 0.57f, 0.54f), Roughness = 0.95f };
         return m;
     }
+
+    private static StandardMaterial3D CurbMaterial()
+        => new() { AlbedoColor = new Color(0.62f, 0.60f, 0.57f), Roughness = 0.94f };
 
     private static StandardMaterial3D DirtMaterial()
     {

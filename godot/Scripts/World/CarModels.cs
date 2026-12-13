@@ -183,6 +183,43 @@ public static class CarModels
             TriN(a, b, c, n, n, n, col);
             TriN(a, c, d, n, n, n, col);
         }
+
+        /// <summary>Rúra medzi dvoma bodmi (volant, lúče) — kužeľový prierez.</summary>
+        public void Tube(Vector3 a, Vector3 b, float r0, float r1, Color col, int seg = 8, bool caps = false)
+        {
+            Vector3 axis = b - a;
+            if (axis.LengthSquared() < 1e-9f) return;
+            axis = axis.Normalized();
+            Vector3 u = Mathf.Abs(axis.Dot(Vector3.Up)) > 0.95f ? Vector3.Right : Vector3.Up.Cross(axis).Normalized();
+            Vector3 v = axis.Cross(u).Normalized();
+            var pa = new Vector3[seg];
+            var pb = new Vector3[seg];
+            var na = new Vector3[seg];
+            var nb = new Vector3[seg];
+            float slope = (r0 - r1) / Mathf.Max(1e-4f, (b - a).Length());
+            for (int i = 0; i < seg; i++)
+            {
+                float t = Mathf.Tau * i / seg;
+                Vector3 d = u * Mathf.Cos(t) + v * Mathf.Sin(t);
+                pa[i] = a + d * r0;
+                pb[i] = b + d * r1;
+                na[i] = (d - axis * slope).Normalized();
+                nb[i] = (d + axis * slope).Normalized();
+            }
+            for (int i = 0; i < seg; i++)
+            {
+                int j = (i + 1) % seg;
+                TriN(pa[i], pa[j], pb[j], na[i], na[j], nb[j], col);
+                TriN(pa[i], pb[j], pb[i], na[i], nb[j], nb[i], col);
+            }
+            if (!caps) return;
+            for (int i = 0; i < seg; i++)
+            {
+                int j = (i + 1) % seg;
+                TriN(a, pa[j], pa[i], -axis, -axis, -axis, col);
+                TriN(b, pb[i], pb[j], axis, axis, axis, col);
+            }
+        }
     }
 
     private static Color Tone(float t) => new(t, t, t);
@@ -208,6 +245,8 @@ public static class CarModels
         var lens = new Geo();
         var tail = new Geo();
         var amber = new Geo();
+        var interior = new Geo();
+        var shadow = new Geo();
         var cb = cfg.Cabin;
 
         // karoséria: hladký loft s vyšším počtom obvodových bodov
@@ -235,11 +274,94 @@ public static class CarModels
         EndCap(paint, metal, rubber, lens, tail, amber, cfg.Rear, -1, cfg.Brake);
 
         Trim(paint, metal, rubber, amber, cfg);
+        Cabin(interior, cfg);
+        ContactShadow(shadow, cfg.Rear.Z, cfg.Front.Z, cfg.Front.W * 0.5f);
 
-        return Commit(paint, glass, metal, rubber, lens, tail, amber);
+        return Commit(paint, glass, metal, rubber, lens, tail, amber, interior, shadow);
     }
 
-    private static ArrayMesh Commit(Geo paint, Geo glass, Geo metal, Geo rubber, Geo lens, Geo tail, Geo amber)
+    /// <summary>Viditeľná kabína za tónovaným sklom: palubovka, volant, sedadlá.
+    /// Bez nej bolo cez sklo vidno prázdnu karosériu (auto vyzeralo ako vaňa).</summary>
+    private static void Cabin(Geo g, Spec cfg)
+    {
+        var cb = cfg.Cabin;
+        var dash = new Color(0.055f, 0.055f, 0.06f);
+        var seat = new Color(0.075f, 0.070f, 0.075f);
+        var trim = new Color(0.16f, 0.15f, 0.14f);
+        // vnútorná šírka kabíny (nie šírka celej karosérie — predtým sedačky
+        // trčali z auta ako plošina nad dverami)
+        float inner = cb.Th * 1.55f;
+
+        // palubovka + stredový tunel
+        Box(g, new Vector3(inner * 0.94f, 0.24f, 0.34f),
+            new Vector3(0, cb.Yb + 0.20f, cb.B1 - 0.28f), dash);
+        Box(g, new Vector3(0.18f, 0.14f, (cb.B1 - cb.B0) * 0.55f),
+            new Vector3(0, cb.Yb + 0.10f, (cb.B1 + cb.B0) * 0.5f + 0.15f), trim);
+
+        // volant: prstenec + tri lúče (torus z rúr, aby nebol hranatý);
+        // celý interiér musí zostať POD strechou, inak čnie nad karosériu
+        Vector3 wc = new(-0.34f, cb.Yb + 0.27f, cb.B1 - 0.46f);
+        const int ringSeg = 16;
+        for (int i = 0; i < ringSeg; i++)
+        {
+            float a0 = Mathf.Tau * i / ringSeg, a1 = Mathf.Tau * (i + 1) / ringSeg;
+            Vector3 p0 = wc + new Vector3(Mathf.Cos(a0) * 0.15f, Mathf.Sin(a0) * 0.15f, 0);
+            Vector3 p1 = wc + new Vector3(Mathf.Cos(a1) * 0.15f, Mathf.Sin(a1) * 0.15f, 0);
+            g.Tube(p0, p1, 0.018f, 0.018f, dash, 6);
+        }
+        for (int i = 0; i < 3; i++)
+        {
+            float a = Mathf.Tau * i / 3f + 0.4f;
+            Vector3 e = wc + new Vector3(Mathf.Cos(a) * 0.14f, Mathf.Sin(a) * 0.14f, 0);
+            g.Tube(wc, e, 0.013f, 0.011f, trim, 5);
+        }
+
+        // predné sedadlá (sedák + operadlo) a zadná lavica
+        for (int sx = -1; sx <= 1; sx += 2)
+        {
+            float x = sx * inner * 0.26f;
+            Box(g, new Vector3(0.40f, 0.11f, 0.50f),
+                new Vector3(x, cb.Yb + 0.08f, cb.B0 + 0.62f), seat);
+            Box(g, new Vector3(0.40f, 0.34f, 0.12f),
+                new Vector3(x, cb.Yb + 0.25f, cb.B0 + 0.34f), seat);
+            Box(g, new Vector3(0.16f, 0.08f, 0.08f),
+                new Vector3(x, cb.Yb + 0.42f, cb.B0 + 0.35f), trim);
+        }
+        // zadná lavica musí zostať POD zadným sklom — pri B0-0,10 trčala
+        // z karosérie nad kufor ako plošina
+        Box(g, new Vector3(inner * 0.94f, 0.11f, 0.44f),
+            new Vector3(0, cb.Yb + 0.08f, cb.B0 + 0.42f), seat);
+        Box(g, new Vector3(inner * 0.94f, 0.30f, 0.11f),
+            new Vector3(0, cb.Yb + 0.22f, cb.B0 + 0.20f), seat);
+    }
+
+    /// <summary>Mäkký kontaktný tieň v geometrii auta — MultiMesh nevie Decal,
+    /// tak každá inštancia nesie vlastný priesvitný elipsový tieň pod sebou.</summary>
+    private static void ContactShadow(Geo g, float zRear, float zFront, float halfW)
+    {
+        int seg = 24;
+        float len = (zFront - zRear) * 0.5f + 0.18f;
+        float zc = (zFront + zRear) * 0.5f;
+        float wid = halfW * 0.92f;
+        const float y = 0.018f;
+        void V(Vector3 p, float a)
+        {
+            g.P.Add(p);
+            g.N.Add(Vector3.Up);
+            g.C.Add(new Color(0f, 0f, 0f, a));
+        }
+        Vector3 c = new(0, y, zc);
+        for (int i = 0; i < seg; i++)
+        {
+            float a0 = Mathf.Tau * i / seg, a1 = Mathf.Tau * (i + 1) / seg;
+            Vector3 p0 = new(Mathf.Cos(a0) * wid, y, zc + Mathf.Sin(a0) * len);
+            Vector3 p1 = new(Mathf.Cos(a1) * wid, y, zc + Mathf.Sin(a1) * len);
+            V(c, 0.50f); V(p0, 0f); V(p1, 0f);
+        }
+    }
+
+    private static ArrayMesh Commit(Geo paint, Geo glass, Geo metal, Geo rubber, Geo lens, Geo tail, Geo amber,
+                                    Geo interior, Geo shadow)
     {
         var mesh = new ArrayMesh();
         int surf = 0;
@@ -251,6 +373,10 @@ public static class CarModels
             ClearcoatEnabled = true,
             Clearcoat = 0.45f,
             ClearcoatRoughness = 0.18f,
+            // strešná kupola a spodok sú zložené z prstencov s vlastným
+            // vinutím; obojstranný lak zaručí, že strecha nezmizne z pohľadu
+            // zhora a cez otvor nevidno sedačky
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         });
         AppendSurface(mesh, ref surf, glass, new StandardMaterial3D
         {
@@ -303,6 +429,22 @@ public static class CarModels
             EmissionEnergyMultiplier = 0.35f,
             Roughness = 0.20f,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+        });
+        AppendSurface(mesh, ref surf, interior, new StandardMaterial3D
+        {
+            VertexColorUseAsAlbedo = true,
+            Roughness = 0.86f,
+            Metallic = 0.0f,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+        });
+        AppendSurface(mesh, ref surf, shadow, new StandardMaterial3D
+        {
+            VertexColorUseAsAlbedo = true,
+            AlbedoColor = Colors.White,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            DisableReceiveShadows = true,
         });
         return mesh;
     }
@@ -571,7 +713,8 @@ public static class CarModels
     /// <summary>Koleso: guma (behúň + bočnice), ráfik s 5 lúčmi a brzdový kotúč.</summary>
     private static void Wheel(Geo rubber, Geo metal, Vector3 c, float radius, float width)
     {
-        int seg = 18;
+        // 32 segmentov: pri 18 bolo na 0,33 m kolese vidieť hrany behúňa
+        const int seg = 32;
         float x0 = c.X - width * 0.5f, x1 = c.X + width * 0.5f;
         Vector3 cc0 = new(x0, c.Y, c.Z), cc1 = new(x1, c.Y, c.Z);
         for (int i = 0; i < seg; i++)
@@ -755,11 +898,14 @@ public static class CarModels
         Box(amber, new Vector3(0.42f, 0.030f, 0.012f),
             new Vector3(0, cb.Yb + 0.075f, cb.B0 - 0.01f), new Color(0.6f, 0.05f, 0.04f));
 
-        // výfuk so skrutkovým koncovým nástavcom
-        Box(rubber, new Vector3(0.10f, 0.07f, 0.14f),
-            new Vector3(0.52f, 0.31f, cfg.Rear.Z + 0.02f), Tone(0.35f));
-        Box(metal, new Vector3(0.085f, 0.060f, 0.055f),
-            new Vector3(0.52f, 0.300f, cfg.Rear.Z + 0.09f), Tone(ToneChr));
+        // dvojité výfuky so skrutkovým koncovým nástavcom
+        for (int sx = -1; sx <= 1; sx += 2)
+        {
+            Box(rubber, new Vector3(0.10f, 0.07f, 0.14f),
+                new Vector3(sx * 0.52f, 0.31f, cfg.Rear.Z + 0.02f), Tone(0.35f));
+            Box(metal, new Vector3(0.085f, 0.060f, 0.055f),
+                new Vector3(sx * 0.52f, 0.300f, cfg.Rear.Z + 0.09f), Tone(ToneChr));
+        }
         float z0 = cfg.Hull[1].X, z1 = cfg.Hull[^2].X;
         Box(rubber, new Vector3(1.52f, 0.10f, Mathf.Abs(z1 - z0) * 0.88f),
             new Vector3(0, 0.30f, (z0 + z1) * 0.5f), Tone(0.06f));
