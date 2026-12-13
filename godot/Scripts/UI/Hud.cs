@@ -19,8 +19,10 @@ public partial class Hud : CanvasLayer
     private Panel _toastPanel;
     private Panel _cheatPanel;
     private Panel _weaponPanel;
+    private Panel _replayPanel;
     private Label _speed, _gear, _missionName, _missionStat, _radio, _toast, _peterText;
     private Label _drift, _cheatName, _hint, _startBlink;
+    private Label _wanted, _replayList;
     private Label _weapon, _ammo, _crosshair;
     private ProgressBar _rpm, _temp, _stress, _fuel, _missionBar;
     private float _toastT, _peterT, _cheatT, _blink;
@@ -46,6 +48,13 @@ public partial class Hud : CanvasLayer
         _missionStat = MkLabel(_missionPanel, "", 17, Ink, new Rect2(16, 40, 470, 26));
         _missionBar = MkBar(_missionPanel, new Rect2(16, 78, 468, 14), Orange);
         _missionPanel.Visible = false;
+        _wanted = MkLabel(_missionPanel, "", 22, new Color(1f, 0.35f, 0.3f), new Rect2(470, 6, 20, 30), HorizontalAlignment.Right);
+        // zoznam misií pre replay v mape [M] (čísla 1–0)
+        var replayPanel = MkPanel(_root, new Rect2(24, 150, 560, 330), new Color(0.02f, 0.04f, 0.07f, 0.88f));
+        _replayList = MkLabel(replayPanel, "", 15, Ink, new Rect2(14, 10, 534, 310));
+        replayPanel.Name = "ReplayPanel";
+        replayPanel.Visible = false;
+        _replayPanel = replayPanel;
 
         // ---------- dashboard ----------
         var dash = MkPanel(_root, new Rect2(24, 640, 438, 236), new Color(0.03f, 0.05f, 0.08f, 0.74f));
@@ -191,6 +200,61 @@ public partial class Hud : CanvasLayer
             _missionBar.Value = ms.Progress;
         }
         else _missionPanel.Visible = false;
+    }
+
+    /// <summary>Kampaňový variant HUD: rovnaké dáta ako starý MissionSystem +
+    /// hviezdičky polície a zoznam misií na replay v mape [M].</summary>
+    public void UpdateHudCampaign(float dt, PlayerVehicle p, MissionManager campaign, RadioSystem radio)
+    {
+        _speed.Text = $"{p.Kmh:F0}";
+        _gear.Text = p.Speed < -0.5f ? "R" : p.Gear.ToString();
+        _rpm.Value = Mathf.Clamp(p.Rpm / p.Engine.TachoMax, 0, 1);
+        _temp.Value = p.Temp;
+        _stress.Value = p.Stress;
+        _fuel.Value = p.Fuel;
+        _drift.Text = p.DriftPending > 0
+            ? $"DRIFT {p.DriftPending:F0} ×{p.DriftMult:F1}"
+            : $"DRIFT {p.DriftBanked:F0}";
+        _drift.Modulate = p.Drifting ? new Color(0.5f, 1f, 1f) : new Color(0.5f, 0.95f, 1f, 0.7f);
+        if (radio != null) _radio.Text = radio.DisplayName;
+
+        if (campaign != null && campaign.Active >= 0)
+        {
+            _missionPanel.Visible = true;
+            var m = campaign.Missions[campaign.Active];
+            _missionName.Text = m.Name;
+            _missionStat.Text = campaign.StatLine;
+            _missionBar.Value = campaign.Progress;
+            _wanted.Text = campaign.WantedStars > 0
+                ? new string('★', campaign.WantedStars) : "";
+        }
+        else
+        {
+            _missionPanel.Visible = false;
+            if (_wanted != null) _wanted.Text = "";
+        }
+    }
+
+    /// <summary>Obnoví text replay zoznamu (v mape [M], kľúče 1–0).</summary>
+    public void RefreshReplayList(MissionManager campaign)
+    {
+        if (_replayList == null || campaign == null) return;
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("KAMPAŇ · REPLAY MISIÍ (stlač číslo)");
+        for (int i = 0; i < 10; i++)
+        {
+            string key = i == 9 ? "0" : (i + 1).ToString();
+            string state = campaign.Active == i ? "▶ BEŽÍ" : campaign.Completed[i] ? "✓ SPLNENÁ" : "·";
+            sb.AppendLine($"[{key}] {campaign.Missions[i].Name}  {state}");
+        }
+        if (campaign.FreeRoamUnlocked) sb.AppendLine("VOĽNÁ JAZDA ODOMKNUTÁ");
+        _replayList.Text = sb.ToString();
+    }
+
+    public void SetReplayPanel(bool on, MissionManager campaign)
+    {
+        if (_replayPanel != null) _replayPanel.Visible = on;
+        if (on) RefreshReplayList(campaign);
     }
 
     public void Toast(string msg, float sec = 2.6f)

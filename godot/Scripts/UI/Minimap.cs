@@ -12,6 +12,7 @@ public partial class Minimap : Control
     private PlayerVehicle _player;
     private TrafficSystem _traffic;
     private MissionSystem _missions;
+    private MissionManager _campaign;
     private Passenger _peter;
     private float _accum;
     public bool BigMode;
@@ -23,6 +24,12 @@ public partial class Minimap : Control
         _missions = missions; _peter = peter;
         ClipContents = true;
         MouseFilter = MouseFilterEnum.Ignore;
+    }
+
+    /// <summary>Napojí kampaň (10 misií): cieľ + policajné autá v _Draw.</summary>
+    public void ConfigureCampaign(MissionManager campaign)
+    {
+        _campaign = campaign;
     }
 
     public override void _Process(double delta)
@@ -78,10 +85,30 @@ public partial class Minimap : Control
             DrawArc(ToMap(rb.Center), rb.Radius * scale, 0, Mathf.Tau, 24, new Color(0.9f, 0.8f, 0.3f, 0.8f), 1.5f);
 
         // misijná zóna
-        if (_missions != null && _missions.Active >= 0 && _missions.Missions[_missions.Active].Kind == 0)
+        if (_missions != null && _missions.Active >= 0 && _missions.Missions[_missions.Active].Kind == 0 && (_campaign == null || _campaign.Active < 0))
         {
             var m = _missions.Missions[_missions.Active];
             DrawArc(ToMap(m.Center), m.Radius * scale, 0, Mathf.Tau, 40, new Color(1f, 0.3f, 0.3f, 0.8f), 2f);
+        }
+
+        // kampaňový cieľ + polícia
+        if (_campaign != null)
+        {
+            if (_campaign.HasTarget)
+            {
+                Vector2 tp = ToMap(_campaign.TargetPos);
+                float r = Mathf.Max(4f, _campaign.TargetRadius * scale);
+                DrawArc(tp, r, 0, Mathf.Tau, 40, new Color(1f, 0.72f, 0.15f, 0.95f), BigMode ? 3f : 2f);
+                DrawCircle(tp, BigMode ? 5f : 4f, new Color(1f, 0.72f, 0.15f, 0.9f));
+            }
+            foreach (var pc in _campaign.PolicePositions)
+            {
+                Vector2 pt = ToMap(new Vector2(pc.X, pc.Z));
+                if (pt.DistanceTo(center) > size.Length() * 0.6f) continue;
+                DrawCircle(pt, BigMode ? 6f : 5f, new Color(0.25f, 0.45f, 1f, 0.95f));
+                DrawCircle(pt, BigMode ? 3f : 2.5f, Colors.White);
+                DrawCircle(pt, BigMode ? 6f : 5f, new Color(1f, 0.25f, 0.25f, 0.9f), false, 1.5f);
+            }
         }
 
         // doprava

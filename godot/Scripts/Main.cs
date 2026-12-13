@@ -16,6 +16,11 @@ public partial class Main : Node3D
     private Passenger _peter;
     private TrafficSystem _traffic;
     private MissionSystem _missions;
+    private MissionManager _campaign;
+    private CutsceneManager _cutscene;
+    private CharacterRig _rigJa;
+    private CharacterRig _rigPeter;
+    private bool _wasCutscenePlaying;
     private CheatSystem _cheats;
     private CheatSystem.Api _cheatApi;
     private RadioSystem _radio;
@@ -92,6 +97,10 @@ public partial class Main : Node3D
         // ---------- misie + cheaty ----------
         _missions = new MissionSystem();
         AddChild(_missions);
+        // ---------- kampaň: rigy, cutscény, 10 misií ----------
+        _rigJa = SpawnRig("res://Scenes/PlayerCharacter.tscn", new Vector3(-1812, 0, -133));
+        _rigPeter = SpawnRig("res://Scenes/PeterCharacter.tscn", new Vector3(-1808, 0, -140));
+        _cutscene = SpawnCutscene();
         _cheats = new CheatSystem();
         AddChild(_cheats);
         _cheatApi = new CheatSystem.Api
@@ -130,12 +139,32 @@ public partial class Main : Node3D
         _hud.Build();
         _hud.Minimap.Configure(Heights, map, Route, _player, _traffic, _missions, _peter);
         _hud.BigMap.Configure(Heights, map, Route, _player, _traffic, _missions, _peter);
+        // kampaň: rigy + cutscene + manager (Setup až po kamere, viď nižšie)
+        if (_cutscene != null && _camera != null)
+            _cutscene.Setup(_camera, _rigJa, _rigPeter, _player);
         _hud.ShowMenu(true);
 
         // ---------- kamera ----------
         _camera = new Camera3D { Fov = 70, Near = 0.15f, Far = 9000 };
         AddChild(_camera);
         _camera.MakeCurrent();
+        // kampaň: až teraz máme kameru — setup manageru + minimáp
+        _campaign = new MissionManager { Name = "Kampaň" };
+        AddChild(_campaign);
+        _campaign.Player = _player;
+        _campaign.Route = Route;
+        _campaign.Heights = Heights;
+        _campaign.Hud = _hud;
+        _campaign.Cutscene = _cutscene;
+        _campaign.RigJa = _rigJa;
+        _campaign.RigPeter = _rigPeter;
+        _campaign.SetDayPhase = t => { _dayTime = t; ApplyDayPhase(t); };
+        _campaign.GetDayPhase = () => _dayTime;
+        _campaign.SetTimeFrozen = b => _timeFreeze = b;
+        _campaign.Setup();
+        if (_cutscene != null) _cutscene.Setup(_camera, _rigJa, _rigPeter, _player);
+        _hud.Minimap.ConfigureCampaign(_campaign);
+        _hud.BigMap.ConfigureCampaign(_campaign);
         Vector3 fwd = new(Mathf.Sin(sh), 0, Mathf.Cos(sh));
         _camPos = new Vector3(start.X, _player.Y, start.Y) - fwd * 9 + Vector3.Up * 3.5f;
         _camera.Position = _camPos;
@@ -165,6 +194,13 @@ public partial class Main : Node3D
 
         GD.Print($"[svet] blds {map.Buildings.Count} · stromy {World.Trees.Count} · trasa {Route.Length:F0} m");
         GD.Print("[boot] pripravený · ENTER = štart");
+        // debug snímky kampane (cutscény/bariéry/HUD)
+        foreach (string a in OS.GetCmdlineUserArgs())
+        {
+            if (a == "--shotcastle") { _shotMode = true; _shotKind = 21; StartGame(); _campaign?.StartMission(0); }
+            else if (a == "--shotbridge") { _shotMode = true; _shotKind = 22; StartGame(); _campaign?.StartMission(5, skipIntro: true); }
+            else if (a == "--shothud") { _shotMode = true; _shotKind = 23; StartGame(); _campaign?.StartMission(0, skipIntro: true); }
+        }
 
         // Headless verifikácia: `godot --headless -- --autoplay` spustí hru bez menu.
         foreach (string arg in OS.GetCmdlineUserArgs())
@@ -366,7 +402,16 @@ public partial class Main : Node3D
         _hud.Toast("selftest");
         _hud.PeterSay("selftest");
         _hud.CheatToast("SELFTEST");
-        GD.Print("[selftest] OK · misie, cheaty, rádio, HUD");
+        // kampaň: štart misií 0/5/9 bez úvodných scénok + skip cutscény
+        _campaign?.StartMission(0, skipIntro: true);
+        _campaign?.Cancel();
+        _campaign?.StartMission(5, skipIntro: true);
+        _campaign?.Cancel();
+        _campaign?.StartMission(9, skipIntro: true);
+        _campaign?.Cancel();
+        _cutscene?.Skip();
+        _hud.RefreshReplayList(_campaign);
+        GD.Print("[selftest] OK · misie, cheaty, rádio, HUD, kampaň");
         GetTree().Quit();
     }
 
@@ -382,6 +427,18 @@ public partial class Main : Node3D
             float snow = _weather?.SnowAmount ?? 0f;
             _player.GripScale = snow > 0.05f ? 0.58f : (_storm ? 0.84f : 1f);
             _missions.UpdateMission(dt, _player, Route, _hud);
+            _campaign?.UpdateCampaign(dt);
+            bool cutPlaying = _cutscene != null && _cutscene.Playing;
+            if (cutPlaying && !_wasCutscenePlaying) _player.ControlsEnabled = false;
+            if (!cutPlaying && _wasCutscenePlaying)
+            {
+                _cutscene.ReleaseCamera();
+                _player.ControlsEnabled = !_paused && !(_onfoot?.Active ?? false);
+                // kamera skočí späť za auto — bez trhania
+                Vector3 fwd0 = new(Mathf.Sin(_player.Heading), 0, Mathf.Cos(_player.Heading));
+                _camPos = new Vector3(_player.X, _player.Y, _player.Z) - fwd0 * 9.5f + Vector3.Up * 3.6f;
+            }
+            _wasCutscenePlaying = cutPlaying;
             _peter.UpdatePeter(dt, _player, _missions, _hud);
             _onfoot?.Update(dt);
             _peds?.Update(dt, _camera.GlobalPosition);
@@ -392,7 +449,8 @@ public partial class Main : Node3D
         _weather?.Update(dt, _camera.GlobalPosition);
         _bridgeLights?.Update(dt, !_isDay);
         UpdateCamera(dt);
-        _hud.UpdateHud(dt, _player, _missions, _radio);
+        if (_campaign != null && _campaign.Active >= 0) _hud.UpdateHudCampaign(dt, _player, _campaign, _radio);
+        else _hud.UpdateHud(dt, _player, _missions, _radio);
 
         if (_shotMode)
         {
@@ -441,6 +499,28 @@ public partial class Main : Node3D
                 _camera.LookAt(tgt);
                 _camera.Fov = 45;
             }
+            if (_shotKind == 21 || _shotKind == 22 || _shotKind == 23)
+            {
+                // --shotcastle/bridge/hud: HUD ostáva (23), kamera cutscény (21/22)
+                if (_shotKind == 21 || _shotKind == 22)
+                {
+                    _hud.Visible = false;
+                    _env.FogEnabled = false;
+                    _env.VolumetricFogEnabled = false;
+                }
+                if (_shotKind == 22)
+                {
+                    // pohľad na bariéry na moste: bariéry na s=A+55, auto na A−35
+                    float bs = Route.BridgeS0 + 55;
+                    Vector2 bxz = Route.Pose(bs, 0, out _);
+                    var tgt = new Vector3(bxz.X, Heights.WheelGroundY(bxz.X, bxz.Y, bs, 0) + 1f, bxz.Y);
+                    Vector3 fwd = new(Mathf.Sin(_player.Heading), 0, Mathf.Cos(_player.Heading));
+                    Vector3 rgt = new(Mathf.Cos(_player.Heading), 0, -Mathf.Sin(_player.Heading));
+                    _camera.Position = tgt - fwd * 14f + rgt * 6f + Vector3.Up * 3.4f;
+                    _camera.LookAt(tgt + fwd * 2f);
+                    _camera.Fov = 62;
+                }
+            }
             if (_shotTime >= 4f)
             {
                 GD.Print($"[shot] hráč {_player.X:F1},{_player.Y:F1},{_player.Z:F1} heading {_player.Heading:F2} · rýchlosť {_player.Kmh:F1} km/h · kolízie {_player.CollisionHits} · kamera {_camera.Position}");
@@ -458,6 +538,9 @@ public partial class Main : Node3D
                     10 => "/tmp/opencode/kruhac_roof.png",
                     11 => "/tmp/opencode/kruhac_tent.png",
                     12 => "/tmp/opencode/kruhac_tent2.png",
+                    21 => "/tmp/opencode/kruhac_castle.png",
+                    22 => "/tmp/opencode/kruhac_bridge.png",
+                    23 => "/tmp/opencode/kruhac_hud.png",
                     _ => "/tmp/opencode/kruhac_shot.png",
                 };
                 img.SavePng(file);
@@ -473,6 +556,7 @@ public partial class Main : Node3D
         // snímkové režimy 7+ majú vlastnú kameru — UpdateCamera by ju prepísal
         if (_shotMode && _shotKind >= 7) return;
         if (_onfoot != null && _onfoot.Active) return; // kameru drží peší režim
+        if (_cutscene != null && _cutscene.Playing) return; // kameru drží cutscéna
         Vector3 carPos = new(_player.X, _player.Y, _player.Z);
         Vector3 fwd = new(Mathf.Sin(_player.Heading), 0, Mathf.Cos(_player.Heading));
         float dist = _player.Noclip ? 13f : Mathf.Lerp(8.5f, 11.5f, Mathf.Clamp(_player.Kmh / 260f, 0, 1));
@@ -503,6 +587,22 @@ public partial class Main : Node3D
 
         bool typing = _cheats?.Locked ?? false;
 
+        // replay misií v mape [M]: čísla 1–0 spustia misiu (len keď je mapa otvorená)
+        if (_hud.BigMapVisible && _campaign != null && (_cutscene == null || !_cutscene.Playing))
+        {
+            int replayIdx = -1;
+            if (code >= Key.Key1 && code <= Key.Key9) replayIdx = (int)(code - Key.Key1);
+            else if (code == Key.Key0) replayIdx = 9;
+            if (replayIdx >= 0)
+            {
+                ToggleBigMap();
+                _campaign.StartMission(replayIdx, replay: true);
+                _hud.SetReplayPanel(false, _campaign);
+                _hud.Toast($"REPLAY · {_campaign.Missions[replayIdx].Name}");
+                return;
+            }
+        }
+
         // ---------- modálne okná: garáž / nastavenia ----------
         if (_garage != null && _garage.Open)
         {
@@ -532,11 +632,16 @@ public partial class Main : Node3D
 
         switch (code)
         {
-            case Key.F: _peter.Interact(_player, _missions, _hud); break;
+            case Key.F:
+                if (_cutscene != null && _cutscene.Playing) { _cutscene.Skip(); break; }
+                if (_onfoot != null && _onfoot.Active) { _peter.Interact(_player, _missions, _hud); break; }
+                if (_campaign != null) { _campaign.Interact(); if (_campaign.Active < 0) _peter.Interact(_player, _missions, _hud); }
+                else _peter.Interact(_player, _missions, _hud);
+                break;
             case Key.Q: _radio.Prev(); break;
             case Key.E: if (!_player.Noclip) _radio.Next(); break;
             case Key.X: ToggleMute(); break;
-            case Key.M: ToggleBigMap(); break;
+            case Key.M: ToggleBigMap(); { var cm = _campaign; if (cm != null) _hud.SetReplayPanel(_hud.BigMapVisible, cm); } break;
             case Key.F3: CycleBloom(); break;
             case Key.G:
                 _garage.OpenGarage();
@@ -573,7 +678,7 @@ public partial class Main : Node3D
         SetPaused(false);
         _hud.ShowMenu(false);
         _radio.Play();
-        _hud.Toast("ŠTART · Peter pri krajnici ti dá misiu [F]", 3f);
+        _hud.Toast("ŠTART · [F] kampaň/Peter · mapa [M]", 3f);
     }
 
     private void SetPaused(bool on)
@@ -620,6 +725,7 @@ public partial class Main : Node3D
         _player.ResetTo(start.X, start.Y, Heights.WheelGroundY(start.X, start.Y, 8, GameConfig.LaneOffset), sh);
         _player.Repair();
         _missions.Cancel();
+        _campaign?.Cancel();
         _hud.Toast("Reštart na štarte kolóny. Nádrž dotankovaná.");
     }
 
@@ -722,6 +828,28 @@ public partial class Main : Node3D
         var tw = CreateTween();
         tw.TweenProperty(_sun, "light_energy", baseEnergy, 0.4f);
         tw.Parallel().TweenProperty(_env, "ambient_light_energy", 0.25f, 0.5f);
+    }
+
+    private CharacterRig SpawnRig(string path, Vector3 pos)
+    {
+        var scene = ResourceLoader.Load<PackedScene>(path);
+        if (scene == null) { GD.PrintErr($"[kampaň] chýba scéna {path}"); return null; }
+        var rig = scene.Instantiate<CharacterRig>();
+        rig.Name = path.Contains("Peter") ? "PeterRig" : "JaRig";
+        AddChild(rig);
+        rig.GlobalPosition = pos;
+        rig.Visible = false;
+        return rig;
+    }
+
+    private CutsceneManager SpawnCutscene()
+    {
+        var scene = ResourceLoader.Load<PackedScene>("res://Scenes/CutsceneRig.tscn");
+        if (scene == null) { GD.PrintErr("[kampaň] chýba CutsceneRig.tscn"); return null; }
+        var cs = scene.Instantiate<CutsceneManager>();
+        cs.Name = "Cutscény";
+        AddChild(cs);
+        return cs;
     }
 
     private void OnCheatToast(string msg)
