@@ -250,11 +250,11 @@ public static class CarModels
         var cb = cfg.Cabin;
 
         // karoséria: hladký loft s vyšším počtom obvodových bodov
-        Hull(paint, cfg.Hull, 36, 0.42f);
+        Hull(paint, cfg.Hull, 48, 0.42f);
 
         // kabína: sklenený pás + strecha
-        var br = MakePlanRing(cb.B0, cb.B1, cb.Bh, cb.R, 9, 4);
-        var tr = MakePlanRing(cb.T0, cb.T1, cb.Th, cb.R * 0.85f, 9, 4);
+        var br = MakePlanRing(cb.B0, cb.B1, cb.Bh, cb.R, 12, 5);
+        var tr = MakePlanRing(cb.T0, cb.T1, cb.Th, cb.R * 0.85f, 12, 5);
         Band(paint, glass, br, cb.Yb, tr, cb.Yt, cb, cb.Yb + 0.034f);
         RoofCap(paint, tr.Pts, cb.Yt, cb.Roof, cb.Scales);
 
@@ -452,7 +452,7 @@ public static class CarModels
     /// <summary>Lem blatníka: plochý polkruhový prstenec nad kolesom.</summary>
     private static void ArchLip(Geo g, float x, float side, float cy, float cz, float r)
     {
-        int seg = 14;
+        int seg = 20;
         float ro = r + 0.040f, ri = r - 0.006f;
         for (int i = 0; i < seg; i++)
         {
@@ -699,7 +699,7 @@ public static class CarModels
     // ---------- PODBEH + KOLESO ----------
     private static void Well(Geo g, float x, float cy, float cz, float r)
     {
-        int seg = 16;
+        int seg = 24;
         Vector3 center = new(x, cy, cz);
         for (int i = 0; i < seg; i++)
         {
@@ -713,8 +713,8 @@ public static class CarModels
     /// <summary>Koleso: guma (behúň + bočnice), ráfik s 5 lúčmi a brzdový kotúč.</summary>
     private static void Wheel(Geo rubber, Geo metal, Vector3 c, float radius, float width)
     {
-        // 32 segmentov: pri 18 bolo na 0,33 m kolese vidieť hrany behúňa
-        const int seg = 32;
+        // 48 segmentov: hladký behúň bez viditeľných hrán
+        const int seg = 48;
         float x0 = c.X - width * 0.5f, x1 = c.X + width * 0.5f;
         Vector3 cc0 = new(x0, c.Y, c.Z), cc1 = new(x1, c.Y, c.Z);
         for (int i = 0; i < seg; i++)

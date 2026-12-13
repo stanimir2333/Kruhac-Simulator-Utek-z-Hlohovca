@@ -182,7 +182,7 @@ public static class VegetationBuilder
         float[] rs = conifer
             ? new[] { 0.40f, 0.30f, 0.22f, 0.18f, 0.12f, 0.055f }
             : new[] { 0.52f, 0.38f, 0.28f, 0.21f, 0.15f, 0.10f };
-        Tapered(st, ys, rs, conifer ? 9 : 10);
+        Tapered(st, ys, rs, conifer ? 12 : 14);
         if (conifer) return st.Commit();
 
         // tri konáre, aby koruna nestála na kolmej palici
