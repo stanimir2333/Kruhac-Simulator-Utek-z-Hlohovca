@@ -44,6 +44,8 @@ public static class CarModels
         public Vector3 Head, Brake;
         public Vector2[] Wp;
         public float ArchR;
+        /// <summary>Strešné lyžiny (dodávka/SUV) — bez nich vyzerajú ako kombi.</summary>
+        public bool Rails;
     }
 
     private static readonly Spec Sedan = new()
@@ -115,6 +117,7 @@ public static class CarModels
         Head = new Vector3(0.66f, 0.78f, 1.98f), Brake = new Vector3(0.74f, 1.15f, -2.00f),
         Wp = new[] { new Vector2(-0.80f, 1.55f), new Vector2(0.80f, 1.55f), new Vector2(-0.80f, -1.60f), new Vector2(0.80f, -1.60f) },
         ArchR = 0.46f,
+        Rails = true,
     };
 
     private static readonly Spec Suv = new()
@@ -139,6 +142,7 @@ public static class CarModels
         Head = new Vector3(0.60f, 0.80f, 2.00f), Brake = new Vector3(0.62f, 0.88f, -1.99f),
         Wp = new[] { new Vector2(-0.80f, 1.40f), new Vector2(0.80f, 1.40f), new Vector2(-0.80f, -1.40f), new Vector2(0.80f, -1.40f) },
         ArchR = 0.47f,
+        Rails = true,
     };
 
     public static readonly Spec[] Types = { Sedan, Hatch, Van, Suv };
@@ -203,6 +207,7 @@ public static class CarModels
         var rubber = new Geo();
         var lens = new Geo();
         var tail = new Geo();
+        var amber = new Geo();
         var cb = cfg.Cabin;
 
         // karoséria: hladký loft s vyšším počtom obvodových bodov
@@ -220,19 +225,21 @@ public static class CarModels
             float sx = Mathf.Sign(w.X);
             // podbeh je až za kolesom, aby ráfik nezmizol za čiernym diskom
             Well(rubber, sx * 0.79f, 0.33f, w.Y, cfg.ArchR + 0.012f);
+            // lem blatníka: vymedzí otvor kolesa, bez neho guma splývala s lakom
+            ArchLip(paint, w.X + sx * 0.132f, sx, 0.33f, w.Y, cfg.ArchR + 0.026f);
             if (withWheels) Wheel(rubber, metal, new Vector3(w.X, 0.33f, w.Y), 0.33f, 0.30f);
         }
 
         // nárazníky, mriežka, svetlá, ŠPZ
-        EndCap(paint, metal, rubber, lens, tail, cfg.Front, 1, cfg.Head);
-        EndCap(paint, metal, rubber, lens, tail, cfg.Rear, -1, cfg.Brake);
+        EndCap(paint, metal, rubber, lens, tail, amber, cfg.Front, 1, cfg.Head);
+        EndCap(paint, metal, rubber, lens, tail, amber, cfg.Rear, -1, cfg.Brake);
 
-        Trim(paint, metal, rubber, cfg);
+        Trim(paint, metal, rubber, amber, cfg);
 
-        return Commit(paint, glass, metal, rubber, lens, tail);
+        return Commit(paint, glass, metal, rubber, lens, tail, amber);
     }
 
-    private static ArrayMesh Commit(Geo paint, Geo glass, Geo metal, Geo rubber, Geo lens, Geo tail)
+    private static ArrayMesh Commit(Geo paint, Geo glass, Geo metal, Geo rubber, Geo lens, Geo tail, Geo amber)
     {
         var mesh = new ArrayMesh();
         int surf = 0;
@@ -244,13 +251,12 @@ public static class CarModels
             ClearcoatEnabled = true,
             Clearcoat = 0.45f,
             ClearcoatRoughness = 0.18f,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         });
         AppendSurface(mesh, ref surf, glass, new StandardMaterial3D
         {
-            AlbedoColor = new Color(0.06f, 0.09f, 0.12f),
-            Metallic = 0.55f,
-            Roughness = 0.06f,
+            AlbedoColor = new Color(0.10f, 0.13f, 0.17f),
+            Metallic = 0.85f,
+            Roughness = 0.09f,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         });
         AppendSurface(mesh, ref surf, metal, new StandardMaterial3D
@@ -286,7 +292,32 @@ public static class CarModels
             Roughness = 0.18f,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         });
+        AppendSurface(mesh, ref surf, amber, new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.85f, 0.42f, 0.05f),
+            EmissionEnabled = true,
+            Emission = new Color(1f, 0.50f, 0.08f),
+            EmissionEnergyMultiplier = 0.35f,
+            Roughness = 0.20f,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+        });
         return mesh;
+    }
+
+    /// <summary>Lem blatníka: plochý polkruhový prstenec nad kolesom.</summary>
+    private static void ArchLip(Geo g, float x, float side, float cy, float cz, float r)
+    {
+        int seg = 14;
+        float ro = r + 0.040f, ri = r - 0.006f;
+        for (int i = 0; i < seg; i++)
+        {
+            float a0 = Mathf.Pi * i / seg, a1 = Mathf.Pi * (i + 1) / seg;
+            Vector3 o0 = new(x, cy + Mathf.Sin(a0) * ro, cz + Mathf.Cos(a0) * ro);
+            Vector3 o1 = new(x, cy + Mathf.Sin(a1) * ro, cz + Mathf.Cos(a1) * ro);
+            Vector3 i0 = new(x, cy + Mathf.Sin(a0) * ri, cz + Mathf.Cos(a0) * ri);
+            Vector3 i1 = new(x, cy + Mathf.Sin(a1) * ri, cz + Mathf.Cos(a1) * ri);
+            g.QuadN(o0, o1, i1, i0, new Vector3(side, 0, 0), Tone(TonePaint));
+        }
     }
 
     private static void AppendSurface(ArrayMesh mesh, ref int surf, Geo g, Material mat)
@@ -340,8 +371,10 @@ public static class CarModels
             {
                 int i2 = (i + 1) % n;
                 int a = s * n + i, b = s * n + i2, c = (s + 1) * n + i2, d = (s + 1) * n + i;
-                g.TriN(pos[a], pos[b], pos[c], nrm[a], nrm[b], nrm[c], col[a]);
-                g.TriN(pos[a], pos[c], pos[d], nrm[a], nrm[c], nrm[d], col[a]);
+                // poradie b/c: Godot front-face je v tomto loftu opačne, inak
+                // sa celý bok karosérie odreže a cez auto vidno dovnútra
+                g.TriN(pos[a], pos[c], pos[b], nrm[a], nrm[c], nrm[b], col[a]);
+                g.TriN(pos[a], pos[d], pos[c], nrm[a], nrm[d], nrm[c], col[a]);
             }
         // čelá
         Vector3 c0 = new(0, (stations[0].Z + stations[0].W) * 0.5f, stations[0].X);
@@ -604,7 +637,7 @@ public static class CarModels
     }
 
     // ---------- NÁRAZNÍK, MRIEŽKA, SVETLÁ, ŠPZ ----------
-    private static void EndCap(Geo paint, Geo metal, Geo rubber, Geo lens, Geo tail, EndSpec o, int dir, Vector3 L)
+    private static void EndCap(Geo paint, Geo metal, Geo rubber, Geo lens, Geo tail, Geo amber, EndSpec o, int dir, Vector3 L)
     {
         float zc = o.Z - dir * o.D * 0.5f;
         Box(paint, new Vector3(o.W, o.H, o.D), new Vector3(0, o.Y, zc), Tone(TonePaint));
@@ -630,16 +663,28 @@ public static class CarModels
         if (o.Plate)
         {
             Box(rubber, new Vector3(0.56f, 0.19f, 0.03f), new Vector3(0, o.Py, o.Z + dir * 0.01f), Tone(ToneDark));
-            Box(paint, new Vector3(0.50f, 0.13f, 0.02f), new Vector3(0, o.Py, o.Z + dir * 0.035f), Tone(0.55f));
+            Box(metal, new Vector3(0.50f, 0.13f, 0.02f), new Vector3(0, o.Py, o.Z + dir * 0.035f), Tone(0.92f));
         }
-        var fog = dir > 0 ? lens : tail;
+        // smerovky na rohoch + bočné obrysové svetlo
         for (int sx = -1; sx <= 1; sx += 2)
-            Box(fog, new Vector3(0.15f, 0.06f, 0.02f),
-                new Vector3(sx * 0.62f, o.Y - o.H * 0.55f, o.Z + 0.006f), Colors.White);
+        {
+            Box(amber, new Vector3(0.17f, 0.075f, 0.02f),
+                new Vector3(sx * (o.W * 0.5f - 0.14f), o.Y + o.H * 0.32f, o.Z + dir * 0.012f), Colors.White);
+            Box(amber, new Vector3(0.02f, 0.055f, 0.13f),
+                new Vector3(sx * (o.W * 0.5f - 0.01f), o.Y + o.H * 0.20f, o.Z - dir * 0.12f), Colors.White);
+        }
+        // hmlovka v nárazníku s čiernym lôžkom
+        for (int sx = -1; sx <= 1; sx += 2)
+        {
+            Box(rubber, new Vector3(0.20f, 0.085f, 0.02f),
+                new Vector3(sx * 0.52f, o.Y - o.H * 0.30f, o.Z + dir * 0.010f), Tone(ToneDark));
+            Box(lens, new Vector3(0.16f, 0.055f, 0.015f),
+                new Vector3(sx * 0.52f, o.Y - o.H * 0.30f, o.Z + dir * 0.022f), Colors.White);
+        }
     }
 
     // ---------- DROBNÉ DIELY KAROSÉRIE ----------
-    private static void Trim(Geo paint, Geo metal, Geo rubber, Spec cfg)
+    private static void Trim(Geo paint, Geo metal, Geo rubber, Geo amber, Spec cfg)
     {
         var cb = cfg.Cabin;
 
@@ -672,9 +717,41 @@ public static class CarModels
         Box(metal, new Vector3(0.016f, 0.26f, 0.016f),
             new Vector3(-cb.Th * 0.55f, cb.Yt + 0.16f, cb.T0 + 0.28f), Tone(ToneDark));
 
-        // výfuk a spodok (uzatvára siluetu, aby auto nepresvitalo cez podvozok)
-        Box(metal, new Vector3(0.10f, 0.07f, 0.14f),
+        // deliace špáry dverí: bez nich je bok jediná hladká plocha
+        float sideX = 0f;
+        foreach (var s in cfg.Hull) sideX = Mathf.Max(sideX, s.Y);
+        sideX += 0.004f;
+        float[] seams = { cb.B1, (cb.B1 + cb.B0) * 0.5f, cb.B0 };
+        for (int sx = -1; sx <= 1; sx += 2)
+            foreach (float sz in seams)
+                Box(rubber, new Vector3(0.010f, 0.40f, 0.010f),
+                    new Vector3(sx * sideX, 0.70f, sz), Tone(0.08f));
+
+        // strešné lyžiny (dodávka/SUV)
+        if (cfg.Rails)
+        {
+            float len = Mathf.Abs(cb.T1 - cb.T0);
+            float zc = (cb.T0 + cb.T1) * 0.5f;
+            for (int sx = -1; sx <= 1; sx += 2)
+            {
+                Box(metal, new Vector3(0.032f, 0.030f, len * 0.86f),
+                    new Vector3(sx * cb.Th * 0.72f, cb.Yt + 0.030f, zc), Tone(ToneChr));
+                Box(rubber, new Vector3(0.024f, 0.045f, 0.040f),
+                    new Vector3(sx * cb.Th * 0.72f, cb.Yt + 0.005f, cb.T0 + 0.10f), Tone(ToneDark));
+                Box(rubber, new Vector3(0.024f, 0.045f, 0.040f),
+                    new Vector3(sx * cb.Th * 0.72f, cb.Yt + 0.005f, cb.T1 - 0.10f), Tone(ToneDark));
+            }
+        }
+
+        // tretie brzdové svetlo v hrane kufra / dverí batožiny
+        Box(amber, new Vector3(0.42f, 0.030f, 0.012f),
+            new Vector3(0, cb.Yb + 0.075f, cb.B0 - 0.01f), new Color(0.6f, 0.05f, 0.04f));
+
+        // výfuk so skrutkovým koncovým nástavcom
+        Box(rubber, new Vector3(0.10f, 0.07f, 0.14f),
             new Vector3(0.52f, 0.31f, cfg.Rear.Z + 0.02f), Tone(0.35f));
+        Box(metal, new Vector3(0.085f, 0.060f, 0.055f),
+            new Vector3(0.52f, 0.300f, cfg.Rear.Z + 0.09f), Tone(ToneChr));
         float z0 = cfg.Hull[1].X, z1 = cfg.Hull[^2].X;
         Box(rubber, new Vector3(1.52f, 0.10f, Mathf.Abs(z1 - z0) * 0.88f),
             new Vector3(0, 0.30f, (z0 + z1) * 0.5f), Tone(0.06f));

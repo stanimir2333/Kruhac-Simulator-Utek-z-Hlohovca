@@ -229,9 +229,9 @@ public partial class PlayerVehicle : Node3D
         var tyreMat = new StandardMaterial3D { AlbedoColor = new Color(0.07f, 0.07f, 0.08f), Roughness = 0.95f };
         var rimMat = new StandardMaterial3D
         {
-            AlbedoColor = new Color(0.82f, 0.84f, 0.84f),
-            Metallic = 0.9f,
-            Roughness = 0.22f,
+            AlbedoColor = new Color(0.62f, 0.64f, 0.66f),
+            Metallic = 0.85f,
+            Roughness = 0.34f,
         };
         float[] wx = { -0.800f, 0.800f, -0.800f, 0.800f };
         float[] wz = { 1.35f, 1.35f, -1.35f, -1.35f };

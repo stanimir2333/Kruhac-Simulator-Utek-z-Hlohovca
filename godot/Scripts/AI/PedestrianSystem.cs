@@ -33,7 +33,8 @@ public partial class PedestrianSystem : Node3D
     private readonly RandomNumberGenerator _rng = new() { Seed = 424242 };
     private List<RoadLine> _roads = new();
     private HeightField _hf;
-    private MultiMesh _mm;
+    private MultiMesh _mm;      // oblečenie (inštančná farba = tričko)
+    private MultiMesh _mmBody;  // pokožka, rifle, topánky, vlasy
     public bool Active;
 
     public void Init(HeightField hf, OsmMap map, Node3D parent)
@@ -43,6 +44,7 @@ public partial class PedestrianSystem : Node3D
             if (r.Points.Count >= 2 && r.Width >= 3.0f) _roads.Add(r);
         if (_roads.Count == 0) return;
 
+        BuildPedMeshes(out ArrayMesh clothes, out ArrayMesh body);
         var mmi = new MultiMeshInstance3D
         {
             Name = "Chodci",
@@ -52,16 +54,38 @@ public partial class PedestrianSystem : Node3D
         {
             TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
             UseColors = true,
-            Mesh = BuildPedMesh(),
+            Mesh = clothes,
             InstanceCount = Count,
         };
         mmi.Multimesh = _mm;
         mmi.MaterialOverride = new StandardMaterial3D
         {
             VertexColorUseAsAlbedo = true,
-            Roughness = 0.85f,
+            Roughness = 0.80f,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         };
-        parent.AddChild(mmi);
+        // druhý MultiMesh: pokožka/rifle/vlasy nesmú dostať farbu trička
+        var mmiBody = new MultiMeshInstance3D
+        {
+            Name = "ChodciTelo",
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+        };
+        _mmBody = new MultiMesh
+        {
+            TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+            Mesh = body,
+            InstanceCount = Count,
+        };
+        mmiBody.Multimesh = _mmBody;
+        mmiBody.MaterialOverride = new StandardMaterial3D
+        {
+            VertexColorUseAsAlbedo = true,
+            Roughness = 0.78f,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+        };
+        // vlastné deti — SetActive() skrýva tento uzol, nie cudzí parent
+        AddChild(mmi);
+        AddChild(mmiBody);
 
         var shirt = new[]
         {
@@ -111,7 +135,13 @@ public partial class PedestrianSystem : Node3D
             {
                 p.Respawn -= dt;
                 if (p.Respawn <= 0) Respawn(p);
-                else { _mm.SetInstanceTransform(i, new Transform3D(Basis.Identity.Scaled(Vector3.Zero), Vector3.Zero)); continue; }
+                else
+                {
+                    var gone = new Transform3D(Basis.Identity.Scaled(Vector3.Zero), Vector3.Zero);
+                    _mm.SetInstanceTransform(i, gone);
+                    _mmBody.SetInstanceTransform(i, gone);
+                    continue;
+                }
             }
             var pts = _roads[p.Road].Points;
             p.Phase += dt * (p.Flee > 0 ? 11f : 6f);
@@ -163,7 +193,9 @@ public partial class PedestrianSystem : Node3D
             float y = _hf.GetHeight(p.Pos.X, p.Pos.Y);
             float bob = Mathf.Abs(Mathf.Sin(p.Phase)) * 0.05f;
             var basis = new Basis(Vector3.Up, p.Heading).Scaled(Vector3.One * p.Scale);
-            _mm.SetInstanceTransform(i, new Transform3D(basis, new Vector3(p.Pos.X, y + bob, p.Pos.Y)));
+            var xf = new Transform3D(basis, new Vector3(p.Pos.X, y + bob, p.Pos.Y));
+            _mm.SetInstanceTransform(i, xf);
+            _mmBody.SetInstanceTransform(i, xf);
         }
     }
 
@@ -218,55 +250,20 @@ public partial class PedestrianSystem : Node3D
         Flee(p.Pos);
     }
 
-    private static ArrayMesh BuildPedMesh()
+    /// <summary>
+    /// Dva meshe: oblečenie (biela = inštančná farba) a telo (pokožka, rifle,
+    /// topánky, vlasy). Geometria je v PedModel, spoločná s Petrom.
+    /// </summary>
+    private static void BuildPedMeshes(out ArrayMesh clothes, out ArrayMesh body)
     {
-        var st = new SurfaceTool();
-        st.Begin(Mesh.PrimitiveType.Triangles);
-        var shirt = new Color(1, 1, 1);
-        var pants = new Color(0.30f, 0.30f, 0.34f);
-        var skin = new Color(0.85f, 0.66f, 0.50f);
-        var shoe = new Color(0.12f, 0.12f, 0.13f);
-        Box(st, new Vector3(0.44f, 0.55f, 0.26f), new Vector3(0, 1.18f, 0), shirt);
-        Box(st, new Vector3(0.16f, 0.52f, 0.18f), new Vector3(-0.11f, 0.52f, 0), pants);
-        Box(st, new Vector3(0.16f, 0.52f, 0.18f), new Vector3(0.11f, 0.52f, 0), pants);
-        Box(st, new Vector3(0.12f, 0.55f, 0.14f), new Vector3(-0.29f, 1.15f, 0), shirt);
-        Box(st, new Vector3(0.12f, 0.55f, 0.14f), new Vector3(0.29f, 1.15f, 0), shirt);
-        Box(st, new Vector3(0.18f, 0.10f, 0.28f), new Vector3(-0.11f, 0.06f, 0.05f), shoe);
-        Box(st, new Vector3(0.18f, 0.10f, 0.28f), new Vector3(0.11f, 0.06f, 0.05f), shoe);
-        var head = new SphereMesh { Radius = 0.15f, Height = 0.30f, RadialSegments = 8, Rings = 5 };
-        st.AppendFrom(head, 0, new Transform3D(Basis.Identity, new Vector3(0, 1.60f, 0)));
-        var m = st.Commit();
-        // hlava má kožovú farbu: nastavíme ju ako druhú surface
-        var outMesh = new ArrayMesh();
-        outMesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, m.SurfaceGetArrays(0));
-        return outMesh;
-    }
-
-    private static void Box(SurfaceTool st, Vector3 size, Vector3 center, Color color)
-    {
-        Vector3 h = size * 0.5f;
-        Vector3[] c =
-        {
-            center + new Vector3(-h.X, -h.Y, -h.Z), center + new Vector3(h.X, -h.Y, -h.Z),
-            center + new Vector3(h.X, -h.Y, h.Z), center + new Vector3(-h.X, -h.Y, h.Z),
-            center + new Vector3(-h.X, h.Y, -h.Z), center + new Vector3(h.X, h.Y, -h.Z),
-            center + new Vector3(h.X, h.Y, h.Z), center + new Vector3(-h.X, h.Y, h.Z),
-        };
-        void Q(int a, int b, int cc, int d, Vector3 n)
-        {
-            V(st, c[a], n, color); V(st, c[b], n, color); V(st, c[cc], n, color);
-            V(st, c[a], n, color); V(st, c[cc], n, color); V(st, c[d], n, color);
-        }
-        Q(0, 1, 2, 3, Vector3.Down);
-        Q(4, 7, 6, 5, Vector3.Up);
-        Q(0, 4, 5, 1, Vector3.Forward);
-        Q(3, 2, 6, 7, Vector3.Back);
-        Q(0, 3, 7, 4, Vector3.Left);
-        Q(1, 5, 6, 2, Vector3.Right);
-    }
-
-    private static void V(SurfaceTool st, Vector3 p, Vector3 n, Color c)
-    {
-        st.SetNormal(n); st.SetColor(c); st.AddVertex(p);
+        var c = new Geo();
+        var b = new Geo();
+        var shirt = new Color(1f, 1f, 1f);
+        PedModel.AddTorso(c, shirt);
+        PedModel.AddBody(b);
+        foreach (int s in new[] { -1, 1 })
+            PedModel.AddArm(c, b, new Vector3(s * PedModel.ShoulderX, PedModel.ShoulderY, 0), s, shirt);
+        clothes = MeshKit.Commit(new[] { (c, (Material)null) });
+        body = MeshKit.Commit(new[] { (b, (Material)null) });
     }
 }

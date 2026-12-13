@@ -49,10 +49,12 @@ public static class BuildingBuilder
         }
         var collisionFaces = new List<Vector3>(map.Buildings.Count * 30);
 
+        // tint je len jemný nádych — farbu fasády nesie textúra, nie dvojité
+        // násobenie (predtým boli budovy vyblednuté a šedé)
         var palette = new Color[]
         {
-            new(0.93f, 0.91f, 0.86f), new(0.90f, 0.86f, 0.78f), new(0.84f, 0.72f, 0.62f),
-            new(0.88f, 0.80f, 0.68f), new(0.82f, 0.83f, 0.80f), new(0.90f, 0.78f, 0.66f),
+            new(1.00f, 0.98f, 0.95f), new(0.96f, 0.94f, 0.90f), new(0.92f, 0.94f, 0.96f),
+            new(0.99f, 0.95f, 0.88f), new(0.94f, 0.97f, 0.92f), new(0.97f, 0.93f, 0.90f),
         };
 
         int built = 0, skipped = 0;
@@ -86,10 +88,18 @@ public static class BuildingBuilder
             var batch = batches[zone];
             Color tint = palette[(built + zone) % palette.Length];
             AppendWalls(batch.Walls, b, baseY, topY, tint, collisionFaces);
+            // vstup: portál, schod a strieška na najdlhšej stene (nie pri halách)
+            if (zone != 2 && b.W > 4.5f && b.D > 4.5f) AppendEntrance(batch.Walls, b, baseY, tint);
             if (zone == 0 || zone == 3)
-                AppendPitchedRoof(batch.Roofs, b, topY, zone == 3 ? 0.55f : 0.42f);
+            {
+                float rh = AppendPitchedRoof(batch.Roofs, b, topY, zone == 3 ? 0.55f : 0.42f);
+                AppendChimney(batch.Roofs, b, topY, rh);
+            }
             else
+            {
                 AppendFlatRoof(batch.Roofs, b, topY, zone == 1);
+                AppendRoofProps(batch.Roofs, b, topY, zone);
+            }
 
             if (zone == 1 && hh >= 15) AppendBalconies(batch.Walls, b, baseY, topY, tint);
 
@@ -287,7 +297,7 @@ public static class BuildingBuilder
     }
 
     // ---------- strechy ----------
-    private static void AppendPitchedRoof(SurfaceTool st, BuildingData b, float y, float ratio)
+    private static float AppendPitchedRoof(SurfaceTool st, BuildingData b, float y, float ratio)
     {
         float w = b.W + 0.7f, d = b.D + 0.7f;
         float rh = Mathf.Clamp(Mathf.Min(w, d) * ratio, 1.2f, 5.0f);
@@ -317,6 +327,87 @@ public static class BuildingBuilder
             Quad(st, e3, e2, r0, r1, nrm, 0, d / 3, 0, 1, col);
             Tri(st, e1, e0, r0, col); Tri(st, e2, e3, r1, col);
         }
+        return rh;
+    }
+
+    /// <summary>Komín na hrebeni sedlovej strechy + krycia doska.</summary>
+    private static void AppendChimney(SurfaceTool st, BuildingData b, float y, float roofH)
+    {
+        var rng = new RandomNumberGenerator { Seed = (ulong)(uint)((int)(b.ObBCenter.X * 0.41f) * 73856093 ^ (int)(b.ObBCenter.Y * 0.67f) * 19349663) };
+        bool ridgeX = b.W >= b.D;
+        float ridgeLen = ridgeX ? b.W : b.D;
+        float along = rng.RandfRange(-0.30f, 0.30f) * ridgeLen;
+        var rot = new Basis(Vector3.Up, -b.Angle);
+        Vector3 W(float lx, float ly, float lz) => new Vector3(b.ObBCenter.X, 0, b.ObBCenter.Y) + rot * new Vector3(lx, ly, lz);
+        float top = y + roofH;
+        var body = W(ridgeX ? along : 0, top + 0.25f, ridgeX ? 0 : along);
+        Box(st, body, new Vector3(0.58f, 1.25f, 0.58f), b.Angle, new Color(0.40f, 0.21f, 0.16f));
+        var cap = W(ridgeX ? along : 0, top + 0.92f, ridgeX ? 0 : along);
+        Box(st, cap, new Vector3(0.74f, 0.10f, 0.74f), b.Angle, new Color(0.58f, 0.55f, 0.51f));
+        Box(st, cap + new Vector3(0, 0.06f, 0), new Vector3(0.34f, 0.04f, 0.34f), b.Angle, new Color(0.10f, 0.09f, 0.09f));
+    }
+
+    /// <summary>Technika na plochej streche: klimatizácie, odvzdušnenie, anténa.</summary>
+    private static void AppendRoofProps(SurfaceTool st, BuildingData b, float y, int zone)
+    {
+        var rng = new RandomNumberGenerator { Seed = (ulong)(uint)((int)(b.ObBCenter.X * 0.29f) * 83492791 ^ (int)(b.ObBCenter.Y * 0.43f) * 2097593) };
+        var rot = new Basis(Vector3.Up, -b.Angle);
+        Vector3 W(float lx, float ly, float lz) => new Vector3(b.ObBCenter.X, 0, b.ObBCenter.Y) + rot * new Vector3(lx, ly, lz);
+        float lxMax = Mathf.Max(0.4f, b.W * 0.5f - 1.5f);
+        float lzMax = Mathf.Max(0.4f, b.D * 0.5f - 1.5f);
+        int units = zone == 2 ? 3 : (b.W * b.D > 260f ? 2 : 1);
+        for (int i = 0; i < units; i++)
+        {
+            float lx = rng.RandfRange(-lxMax, lxMax), lz = rng.RandfRange(-lzMax, lzMax);
+            var c = W(lx, y + 0.50f, lz);
+            var ac = new Color(0.66f, 0.67f, 0.69f);
+            Box(st, c, new Vector3(1.15f, 0.78f, 0.92f), b.Angle, ac);
+            Box(st, c + new Vector3(0, 0.42f, 0), new Vector3(0.82f, 0.08f, 0.64f), b.Angle, new Color(0.30f, 0.31f, 0.33f));
+        }
+        // odvzdušňovacie potrubia
+        for (int i = 0; i < 2; i++)
+        {
+            float lx = rng.RandfRange(-lxMax, lxMax), lz = rng.RandfRange(-lzMax, lzMax);
+            Box(st, W(lx, y + 0.55f, lz), new Vector3(0.14f, 1.10f, 0.14f), b.Angle, new Color(0.52f, 0.53f, 0.55f));
+        }
+        // anténny stožiar
+        if (rng.Randf() < 0.55f)
+        {
+            float lx = rng.RandfRange(-lxMax, lxMax), lz = rng.RandfRange(-lzMax, lzMax);
+            Box(st, W(lx, y + 1.30f, lz), new Vector3(0.06f, 2.60f, 0.06f), b.Angle, new Color(0.30f, 0.31f, 0.33f));
+            Box(st, W(lx, y + 1.95f, lz), new Vector3(0.62f, 0.04f, 0.04f), b.Angle, new Color(0.30f, 0.31f, 0.33f));
+            Box(st, W(lx, y + 2.25f, lz), new Vector3(0.42f, 0.04f, 0.04f), b.Angle, new Color(0.30f, 0.31f, 0.33f));
+        }
+    }
+
+    /// <summary>Vstupný portál: tmavé dvere, kamenný schod a strieška.</summary>
+    private static void AppendEntrance(SurfaceTool st, BuildingData b, float y0, Color tint)
+    {
+        var fp = b.Footprint;
+        int n = fp.Length;
+        int bi = -1;
+        float bl = 0;
+        for (int i = 0; i < n; i++)
+        {
+            float l = fp[i].DistanceTo(fp[(i + 1) % n]);
+            if (l > bl) { bl = l; bi = i; }
+        }
+        if (bi < 0 || bl < 3f) return;
+        Vector2 a = fp[bi], c = fp[(bi + 1) % n];
+        Vector2 mid = (a + c) * 0.5f;
+        Vector2 dir = (c - a) / bl;
+        Vector2 nrm = new(-dir.Y, dir.X);
+        if (nrm.Dot(mid - b.Center) < 0) nrm = -nrm;
+        float angle = Mathf.Atan2(dir.Y, dir.X);
+        Vector3 door = new(mid.X + nrm.X * 0.06f, y0 + 1.10f, mid.Y + nrm.Y * 0.06f);
+        Box(st, door, new Vector3(1.25f, 2.20f, 0.10f), angle, new Color(0.16f, 0.14f, 0.12f));
+        // rám dverí
+        Box(st, door + new Vector3(0, 0.0f, 0), new Vector3(1.45f, 2.36f, 0.04f), angle, tint.Darkened(0.20f));
+        // schod a strieška
+        Vector3 step = new(mid.X + nrm.X * 0.45f, y0 + 0.08f, mid.Y + nrm.Y * 0.45f);
+        Box(st, step, new Vector3(1.85f, 0.16f, 0.90f), angle, new Color(0.52f, 0.50f, 0.47f));
+        Vector3 canopy = new(mid.X + nrm.X * 0.42f, y0 + 2.55f, mid.Y + nrm.Y * 0.42f);
+        Box(st, canopy, new Vector3(1.95f, 0.12f, 0.95f), angle, tint.Darkened(0.22f));
     }
 
     private static void AppendFlatRoof(SurfaceTool st, BuildingData b, float y, bool parapet)
@@ -350,24 +441,34 @@ public static class BuildingBuilder
     private static void AppendBalconies(SurfaceTool st, BuildingData b, float y0, float y1, Color tint)
     {
         int floors = Mathf.FloorToInt((y1 - y0) / 3f);
-        int cols = Mathf.FloorToInt(Mathf.Max(b.W, b.D) / 3.2f);
+        int cols = Mathf.FloorToInt(b.W / 3.4f);
         if (floors < 2 || cols < 1) return;
+        var center = new Vector3(b.ObBCenter.X, 0, b.ObBCenter.Y);
+        var rot = new Basis(Vector3.Up, -b.Angle);
+        var rail = new Color(0.40f, 0.42f, 0.44f);
         int total = 0;
-        for (int f = 1; f < floors && total < 4000; f++)
-        {
-            for (int c = 0; c < cols && total < 4000; c += 2)
-            {
-                float along = (c - (cols - 1) * 0.5f) * 3.2f;
-                float side = b.D * 0.5f + 0.9f;
-                var local = new Vector3(along, y0 + f * 3f, side);
-                var center = new Vector3(b.ObBCenter.X, 0, b.ObBCenter.Y);
-                var rot = new Basis(Vector3.Up, -b.Angle);
-                var world = center + rot * local;
-                Box(st, world, new Vector3(1.1f, 0.08f, 0.45f), b.Angle, tint.Darkened(0.12f));
-                Box(st, world + new Vector3(0, 0.5f, 0.35f), new Vector3(1.1f, 0.5f, 0.04f), b.Angle, tint.Darkened(0.05f));
-                total++;
-            }
-        }
+        for (int s = -1; s <= 1; s += 2)
+            for (int f = 1; f < floors && total < 4000; f++)
+                for (int c = 0; c < cols && total < 4000; c += 2)
+                {
+                    // doska je prilepená k fasáde (predtým visela 0,9 m vo vzduchu)
+                    float along = (c - (cols - 1) * 0.5f) * 3.4f;
+                    float zside = s * (b.D * 0.5f + 0.24f);
+                    var slabP = center + rot * new Vector3(along, 0, zside);
+                    var slab = new Vector3(slabP.X, y0 + f * 3f, slabP.Z);
+                    Box(st, slab, new Vector3(1.18f, 0.10f, 0.58f), b.Angle, tint.Darkened(0.12f));
+                    // zábradlie: madlo + stĺpiky
+                    Color railCol = b.Zone == 1 ? rail : tint.Darkened(0.05f);
+                    float railY = slab.Y + 0.58f;
+                    for (int k = 0; k < 5; k++)
+                    {
+                        var p = center + rot * new Vector3(along - 0.50f + k * 0.25f, 0, s * (b.D * 0.5f + 0.50f));
+                        Box(st, new Vector3(p.X, railY - 0.29f, p.Z), new Vector3(0.045f, 0.58f, 0.045f), b.Angle, railCol);
+                    }
+                    var rp = center + rot * new Vector3(along, 0, s * (b.D * 0.5f + 0.50f));
+                    Box(st, new Vector3(rp.X, railY, rp.Z), new Vector3(1.18f, 0.06f, 0.06f), b.Angle, railCol);
+                    total++;
+                }
     }
 
     private static void Box(SurfaceTool st, Vector3 center, Vector3 half, float angle, Color col)
@@ -375,11 +476,14 @@ public static class BuildingBuilder
         var rot = new Basis(Vector3.Up, -angle);
         Vector3 P(float x, float y, float z) => center + rot * new Vector3(x * half.X, y * half.Y, z * half.Z);
         var n = rot * Vector3.Up;
-        // vrch
+        // vrch + spodok
         Quad(st, P(-1, 1, -1), P(1, 1, -1), P(1, 1, 1), P(-1, 1, 1), n, 0, 1, 0, 1, col);
+        Quad(st, P(-1, -1, -1), P(1, -1, -1), P(1, -1, 1), P(-1, -1, 1), -n, 0, 1, 0, 1, col);
         // boky
         Quad(st, P(-1, -1, 1), P(1, -1, 1), P(1, 1, 1), P(-1, 1, 1), rot * Vector3.Back, 0, 1, 0, 1, col);
         Quad(st, P(1, -1, -1), P(-1, -1, -1), P(-1, 1, -1), P(1, 1, -1), rot * Vector3.Forward, 0, 1, 0, 1, col);
+        Quad(st, P(1, -1, -1), P(1, 1, -1), P(1, 1, 1), P(1, -1, 1), rot * Vector3.Right, 0, 1, 0, 1, col);
+        Quad(st, P(-1, -1, -1), P(-1, 1, -1), P(-1, 1, 1), P(-1, -1, 1), rot * Vector3.Left, 0, 1, 0, 1, col);
     }
 
     // ---------- materiály ----------
@@ -393,11 +497,12 @@ public static class BuildingBuilder
         };
         m.AlbedoTexture = zone switch
         {
-            1 => AssetTextures.PanelFacade(256, new Color(0.84f, 0.68f, 0.55f)),
-            0 => AssetTextures.HouseFacade(256, new Color(0.90f, 0.87f, 0.79f)),
-            3 => AssetTextures.HouseFacade(256, new Color(0.84f, 0.79f, 0.68f)),
-            4 => AssetTextures.HouseFacade(256, new Color(0.82f, 0.84f, 0.80f)),
-            _ => AssetTextures.PanelFacade(256, new Color(0.62f, 0.64f, 0.66f)),
+            1 => AssetTextures.PanelFacade(512, new Color(0.84f, 0.68f, 0.55f)),
+            0 => AssetTextures.HouseFacade(512, new Color(0.91f, 0.88f, 0.80f)),
+            3 => AssetTextures.CivicFacade(512, new Color(0.86f, 0.80f, 0.68f)),
+            4 => AssetTextures.CivicFacade(512, new Color(0.82f, 0.85f, 0.81f)),
+            2 => AssetTextures.IndustrialFacade(512, new Color(0.62f, 0.64f, 0.66f)),
+            _ => AssetTextures.HouseFacade(512, new Color(0.88f, 0.85f, 0.78f)),
         };
         m.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmaps;
         m.Uv1Triplanar = false;
@@ -409,8 +514,10 @@ public static class BuildingBuilder
         var m = new StandardMaterial3D
         {
             VertexColorUseAsAlbedo = true,
-            Roughness = 0.85f,
+            Roughness = 0.90f,
+            AlbedoTexture = AssetTextures.RoofTexture(256, 70 + zone),
         };
+        m.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmaps;
         return m;
     }
 }

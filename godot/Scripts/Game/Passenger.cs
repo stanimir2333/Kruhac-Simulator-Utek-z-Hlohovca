@@ -47,23 +47,27 @@ public partial class Passenger : Node3D
         _body = new Node3D();
         AddChild(_body);
 
-        var vest = Mat(new Color(1f, 0.48f, 0f), 0.2f);
-        var jeans = Mat(new Color(0.14f, 0.20f, 0.36f));
-        var skin = Mat(new Color(0.90f, 0.70f, 0.52f));
-        var cap = Mat(new Color(1f, 0.68f, 0f));
+        // Rovnaký človek ako chodci (PedModel); Peter má oranžovú vestu,
+        // rifle a čiapku. Pravá ruka je samostatný uzol, aby mohol mávať.
+        var vest = new Color(1f, 0.46f, 0.03f);
+        var capCol = new Color(1f, 0.62f, 0.04f);
 
-        Box(_body, new Vector3(0.52f, 0.9f, 0.32f), new Vector3(0, 1.25f, 0), vest);
-        Box(_body, new Vector3(0.42f, 0.75f, 0.30f), new Vector3(0, 0.55f, 0), jeans);
-        Box(_body, new Vector3(0.2f, 0.12f, 0.34f), new Vector3(-0.16f, 0.08f, 0.04f), Mat(new Color(0.08f, 0.08f, 0.09f)));
-        Box(_body, new Vector3(0.2f, 0.12f, 0.34f), new Vector3(0.16f, 0.08f, 0.04f), Mat(new Color(0.08f, 0.08f, 0.09f)));
-        var head = Sphere(_body, 0.20f, new Vector3(0, 1.92f, 0), skin);
-        _ = head;
-        Box(_body, new Vector3(0.44f, 0.10f, 0.42f), new Vector3(0, 2.13f, 0), cap);
-        Box(_body, new Vector3(0.34f, 0.06f, 0.24f), new Vector3(0, 2.08f, 0.20f), cap);
+        var cloth = new Geo();
+        var flesh = new Geo();
+        PedModel.AddTorso(cloth, vest);
+        PedModel.AddBody(flesh);
+        PedModel.AddCap(flesh, capCol);
+        PedModel.AddArm(cloth, flesh, new Vector3(-PedModel.ShoulderX, PedModel.ShoulderY, 0), -1, vest);
+        MeshInstance(_body, cloth, Vector3.Zero);
+        MeshInstance(_body, flesh, Vector3.Zero);
 
-        _arm = new Node3D { Position = new Vector3(0.32f, 1.55f, 0) };
+        _arm = new Node3D { Position = new Vector3(PedModel.ShoulderX, PedModel.ShoulderY, 0) };
         _body.AddChild(_arm);
-        Box(_arm, new Vector3(0.14f, 0.62f, 0.14f), new Vector3(0, -0.30f, 0), vest);
+        var armCloth = new Geo();
+        var armFlesh = new Geo();
+        PedModel.AddArm(armCloth, armFlesh, Vector3.Zero, 1, vest);
+        MeshInstance(_arm, armCloth, Vector3.Zero);
+        MeshInstance(_arm, armFlesh, Vector3.Zero);
 
         _ring = new MeshInstance3D
         {
@@ -99,7 +103,8 @@ public partial class Passenger : Node3D
         _bob += dt;
         if (_body != null)
             _body.Position = new Vector3(0, Mathf.Abs(Mathf.Sin(_bob * 2.2f)) * 0.06f, 0);
-        if (_arm != null) _arm.Rotation = new Vector3(0, 0, -2.4f + Mathf.Sin(_bob * 6f) * 0.45f);
+        // ruka zdvihnutá nad hlavu (rameno = koreň uzla), máva v rozsahu ±0,4 rad
+        if (_arm != null) _arm.Rotation = new Vector3(0, 0, 1.86f + Mathf.Sin(_bob * 6f) * 0.40f);
         if (_ring != null)
         {
             float s = 1f + 0.08f * Mathf.Sin(_bob * 2.4f);
@@ -142,32 +147,20 @@ public partial class Passenger : Node3D
     }
 
     // ---------- pomocníci ----------
-    private static StandardMaterial3D Mat(Color c, float metal = 0.05f) => new()
+    /// <summary>Jeden surface s vertex farbami; <paramref name="tint"/> je len fallback.</summary>
+    private static void MeshInstance(Node3D parent, Geo geo, Vector3 pos)
     {
-        AlbedoColor = c,
-        Roughness = 0.8f,
-        Metallic = metal,
-    };
-
-    private static void Box(Node3D parent, Vector3 size, Vector3 pos, Material mat)
-    {
+        var mat = new StandardMaterial3D
+        {
+            VertexColorUseAsAlbedo = true,
+            Roughness = 0.78f,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+        };
         parent.AddChild(new MeshInstance3D
         {
-            Mesh = new BoxMesh { Size = size },
-            MaterialOverride = mat,
+            Mesh = MeshKit.Commit(new[] { (geo, (Material)mat) }),
             Position = pos,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
         });
-    }
-
-    private static MeshInstance3D Sphere(Node3D parent, float r, Vector3 pos, Material mat)
-    {
-        var mi = new MeshInstance3D
-        {
-            Mesh = new SphereMesh { Radius = r, Height = r * 2, RadialSegments = 10, Rings = 6 },
-            MaterialOverride = mat,
-            Position = pos,
-        };
-        parent.AddChild(mi);
-        return mi;
     }
 }
