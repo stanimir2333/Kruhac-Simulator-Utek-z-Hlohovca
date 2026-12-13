@@ -33,12 +33,14 @@ public partial class TrafficSystem : Node3D
     private readonly MultiMeshInstance3D[] _mmi = new MultiMeshInstance3D[4];
     private HeightField _hf;
     private OsmMap _map;
+    private RoutePath _route;
     private readonly RandomNumberGenerator _rng = new() { Seed = 20260927 };
 
-    public void Init(HeightField hf, OsmMap map, Node3D parent)
+    public void Init(HeightField hf, OsmMap map, RoutePath route, Node3D parent)
     {
         _hf = hf;
         _map = map;
+        _route = route;
         _roads.Clear();
         for (int i = 0; i < map.Roads.Count; i++)
         {
@@ -138,7 +140,9 @@ public partial class TrafficSystem : Node3D
     }
 
     private int[] _nextTable = System.Array.Empty<int>();
-    public readonly List<Vector2> Positions = new();
+    /// <summary>Stredy áut vrátane výšky (Y) — bez Y by auto na moste narazilo do
+    /// neviditeľnej steny auta, ktoré ide po ceste pod mostom.</summary>
+    public readonly List<Vector3> Positions = new();
 
     public void Update(float dt, PlayerVehicle player)
     {
@@ -255,8 +259,16 @@ public partial class TrafficSystem : Node3D
 
             car.Speed = Mathf.MoveToward(car.Speed, target, (target < car.Speed ? 9f : 3.5f) * dt);
             Vector2 finalPos = car.Mode == 0 ? Sample(_roads[car.Road].Points, car.T) : pos;
-            Positions.Add(finalPos);
-            float y = _hf.GetHeight(finalPos.X, finalPos.Y) + 0.02f;
+            // výška rešpektuje mostovú palubu trasy 513 (WheelGroundY), inak by
+            // autá na moste išli po dne údolia pod ním
+            float s = 0, lat = 0;
+            if (_route != null)
+            {
+                s = _route.NearestS(finalPos);
+                lat = _route.LateralAt(s, finalPos);
+            }
+            float y = _hf.WheelGroundY(finalPos.X, finalPos.Y, s, lat) + 0.02f;
+            Positions.Add(new Vector3(finalPos.X, y, finalPos.Y));
             float heading = Mathf.Atan2(fwd.X, fwd.Y);
             var basis = new Basis(Vector3.Up, heading).Scaled(Vector3.One * car.Scale);
             _mm[car.Vt].SetInstanceTransform(car.Slot, new Transform3D(basis, new Vector3(finalPos.X, y, finalPos.Y)));

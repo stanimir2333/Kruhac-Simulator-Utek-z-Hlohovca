@@ -23,6 +23,23 @@ godot --headless --path . --import                # po pridaní/zmene assetov
 - Po každej zmene C# je potrebný `dotnet build`; Godot inak beží starú DLL.
 - Export: `export_presets.cfg` má Linux + Windows, `build/` je gitignored.
   .NET export vyžaduje export templates a dotnet SDK.
+- **Po každej úprave skompiluj do `/godot/build`** (AppImage + .exe), aby boli
+  výstupy aktuálne:
+  ```bash
+  cd godot
+  dotnet build
+  GODOT=/tmp/Godot_v4.7.1-stable_mono_linux_x86_64/Godot_v4.7.1-stable_mono_linux.x86_64
+  $GODOT --headless --path . --export-release "Linux" build/linux/Kruhac.x86_64
+  $GODOT --headless --path . --export-release "Windows Desktop" build/windows/Kruhac.exe
+  # AppImage z linux binárky (vyžaduje appimagetool):
+  rm -rf /tmp/AppDir && mkdir -p /tmp/AppDir/usr/bin
+  cp build/linux/Kruhac.x86_64 /tmp/AppDir/usr/bin/Kruhac.x86_64
+  chmod +x /tmp/AppDir/usr/bin/Kruhac.x86_64
+  ln -sf usr/bin/Kruhac.x86_64 /tmp/AppDir/AppRun
+  printf '[Desktop Entry]\nName=Kruhac Simulator\nExec=Kruhac.x86_64\nIcon=Kruhac\nType=Application\nCategories=Game;\n' > /tmp/AppDir/Kruhac.desktop
+  cp icon.svg /tmp/AppDir/Kruhac.svg
+  ARCH=x86_64 appimagetool /tmp/AppDir build/Kruhac-x86_64.AppImage
+  ```
 
 ## Štruktúra
 

@@ -88,7 +88,7 @@ public partial class Minimap : Control
         if (_traffic != null)
         {
             foreach (var c in _traffic.Positions)
-                DrawCircle(ToMap(c), 2.2f, new Color(0.9f, 0.9f, 0.95f, 0.9f));
+                DrawCircle(ToMap(new Vector2(c.X, c.Z)), 2.2f, new Color(0.9f, 0.9f, 0.95f, 0.9f));
         }
 
         // Peter

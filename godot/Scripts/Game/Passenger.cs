@@ -69,17 +69,19 @@ public partial class Passenger : Node3D
         MeshInstance(_arm, armCloth, Vector3.Zero);
         MeshInstance(_arm, armFlesh, Vector3.Zero);
 
+        // Značka misie: plochý prstenec na zemi pod Petrom. Predtým bol otočený
+        // o 90° okolo X (zvislý obruč) — z diaľky to bol obrovský žltý oblúk.
         _ring = new MeshInstance3D
         {
-            Mesh = new TorusMesh { InnerRadius = 1.1f, OuterRadius = 1.35f, Rings = 20, RingSegments = 6 },
+            Mesh = new TorusMesh { InnerRadius = 0.72f, OuterRadius = 0.88f, Rings = 24, RingSegments = 8 },
             MaterialOverride = new StandardMaterial3D
             {
                 AlbedoColor = new Color(1f, 0.72f, 0.15f, 0.55f),
                 Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
                 ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                NoDepthTest = true,
             },
-            Position = new Vector3(0, 0.12f, 0),
-            RotationDegrees = new Vector3(90, 0, 0),
+            Position = new Vector3(0, 0.06f, 0),
         };
         AddChild(_ring);
 

@@ -85,7 +85,7 @@ public partial class Main : Node3D
         // ---------- doprava ----------
         _traffic = new TrafficSystem();
         AddChild(_traffic);
-        _traffic.Init(Heights, map, this);
+        _traffic.Init(Heights, map, Route, this);
 
         // ---------- misie + cheaty ----------
         _missions = new MissionSystem();

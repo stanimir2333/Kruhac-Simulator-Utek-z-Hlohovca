@@ -8,6 +8,9 @@ public sealed class BuildingCollider
 {
     public Vector2 Center;
     public float HalfW, HalfD, Angle, Bottom, Top;
+    /// <summary>Presný pôdorys v svetových súradniciach — kolízia auta/pešieho
+    /// ide po skutočných stenách, nie po obálkovom OBB (to robilo neviditeľné steny).</summary>
+    public Vector2[] Poly;
 }
 
 /// <summary>
@@ -114,6 +117,7 @@ public static class BuildingBuilder
                     Angle = b.Angle,
                     Bottom = baseY,
                     Top = topY,
+                    Poly = (Vector2[])b.Footprint.Clone(),
                 });
             }
             built++;
@@ -173,18 +177,29 @@ public static class BuildingBuilder
     {
         if (_routeGrid == null) return false;
         const float r = 10f;
-        foreach (var p in fp)
+        int n = fp.Length;
+        // kontroluj vrcholy AJ stredy hrán — dlhá budova môže mať rohy ďaleko od
+        // trasy a predsa do nej zasahovať (inak by jej OBB blokoval jazdu)
+        for (int i = 0; i < n; i++)
         {
-            int gx = Mathf.FloorToInt(p.X / RouteCell), gz = Mathf.FloorToInt(p.Y / RouteCell);
-            for (int ax = -1; ax <= 1; ax++)
-                for (int az = -1; az <= 1; az++)
-                {
-                    long key = ((long)(gx + ax) << 32) ^ (uint)(gz + az);
-                    if (!_routeGrid.TryGetValue(key, out var list)) continue;
-                    foreach (var q in list)
-                        if (q.DistanceSquaredTo(p) < r * r) return true;
-                }
+            Vector2 a = fp[i], c = fp[(i + 1) % n];
+            Vector2 mid = (a + c) * 0.5f;
+            if (NearRoute(a, r) || NearRoute(mid, r)) return true;
         }
+        return false;
+    }
+
+    private static bool NearRoute(Vector2 p, float r)
+    {
+        int gx = Mathf.FloorToInt(p.X / RouteCell), gz = Mathf.FloorToInt(p.Y / RouteCell);
+        for (int ax = -1; ax <= 1; ax++)
+            for (int az = -1; az <= 1; az++)
+            {
+                long key = ((long)(gx + ax) << 32) ^ (uint)(gz + az);
+                if (!_routeGrid.TryGetValue(key, out var list)) continue;
+                foreach (var q in list)
+                    if (q.DistanceSquaredTo(p) < r * r) return true;
+            }
         return false;
     }
 
@@ -438,37 +453,76 @@ public static class BuildingBuilder
     }
 
     // ---------- balkóny ----------
+    // Balkóny sú prilepené k SKUTOČNÝM stenám pôdorysu (nie k obálkovému OBB),
+    // a ich stĺpce aj výšky sedia na 3 m modul fasádnej textúry: okno paneláku je
+    // v strede modulu (U 0,52) so spodkom 1,44 m nad podlažím, takže doska
+    // balkóna leží presne v parapete okna. Predtým viseli vo vzduchu a boli
+    // posunuté oproti oknám.
     private static void AppendBalconies(SurfaceTool st, BuildingData b, float y0, float y1, Color tint)
     {
-        int floors = Mathf.FloorToInt((y1 - y0) / 3f);
-        int cols = Mathf.FloorToInt(b.W / 3.4f);
-        if (floors < 2 || cols < 1) return;
-        var center = new Vector3(b.ObBCenter.X, 0, b.ObBCenter.Y);
-        var rot = new Basis(Vector3.Up, -b.Angle);
-        var rail = new Color(0.40f, 0.42f, 0.44f);
+        var fp = b.Footprint;
+        int n = fp.Length;
+        const float Module = 3f;        // rovnaké ako UV stien a AssetTextures
+        int floors = Mathf.FloorToInt((y1 - y0) / Module);
+        if (floors < 2) return;
+
+        const float WinU = 0.52f;       // stred okna v module
+        const float SillV = 0.52f;      // spodok okna od vrchu modulu
+        const float HalfW = 1.05f;      // šírka balkóna 2,1 m
+        const float HalfD = 0.55f;      // hĺbka 1,1 m
+        const float RailH = 0.98f;
+        Color slabCol = tint.Darkened(0.10f);
+        Color railCol = new(0.42f, 0.44f, 0.46f);
         int total = 0;
-        for (int s = -1; s <= 1; s += 2)
-            for (int f = 1; f < floors && total < 4000; f++)
-                for (int c = 0; c < cols && total < 4000; c += 2)
+
+        for (int i = 0; i < n; i++)
+        {
+            Vector2 a = fp[i], c = fp[(i + 1) % n];
+            float len = a.DistanceTo(c);
+            if (len < 2f * HalfW + 1.0f) continue;
+            Vector2 dir = (c - a) / len;
+            Vector2 nrm = new(-dir.Y, dir.X);
+            Vector2 mid = (a + c) * 0.5f;
+            if (nrm.Dot(mid - b.Center) < 0) nrm = -nrm; // smerom von z budovy
+            float angle = Mathf.Atan2(dir.Y, dir.X);
+
+            for (float u = WinU * Module; u + HalfW < len; u += Module)
+            {
+                if (u - HalfW < 0.2f) continue;
+                Vector2 wallPt = a + dir * u;
+                for (int f = 1; f < floors && total < 6000; f++)
                 {
-                    // doska je prilepená k fasáde (predtým visela 0,9 m vo vzduchu)
-                    float along = (c - (cols - 1) * 0.5f) * 3.4f;
-                    float zside = s * (b.D * 0.5f + 0.24f);
-                    var slabP = center + rot * new Vector3(along, 0, zside);
-                    var slab = new Vector3(slabP.X, y0 + f * 3f, slabP.Z);
-                    Box(st, slab, new Vector3(1.18f, 0.10f, 0.58f), b.Angle, tint.Darkened(0.12f));
-                    // zábradlie: madlo + stĺpiky
-                    Color railCol = b.Zone == 1 ? rail : tint.Darkened(0.05f);
-                    float railY = slab.Y + 0.58f;
+                    // modul f (zdola): y0 + f*3 .. y0+(f+1)*3; spodok okna =
+                    // podlažie + (1 - SillV) * Module = 1,44 m
+                    float slabTop = y0 + f * Module + (1f - SillV) * Module;
+                    var slabC = new Vector3(
+                        wallPt.X + nrm.X * (HalfD + 0.02f),
+                        slabTop - 0.09f,
+                        wallPt.Y + nrm.Y * (HalfD + 0.02f));
+                    Box(st, slabC, new Vector3(HalfW, 0.09f, HalfD), angle, slabCol);
+
+                    // zábradlie: zvislé stĺpiky pri vonkajšej hrane + madlo
+                    Vector2 outer = wallPt + nrm * (HalfD * 2f + 0.02f);
                     for (int k = 0; k < 5; k++)
                     {
-                        var p = center + rot * new Vector3(along - 0.50f + k * 0.25f, 0, s * (b.D * 0.5f + 0.50f));
-                        Box(st, new Vector3(p.X, railY - 0.29f, p.Z), new Vector3(0.045f, 0.58f, 0.045f), b.Angle, railCol);
+                        float lat = (-1f + 2f * k / 4f) * (HalfW - 0.10f);
+                        Vector2 post = outer + dir * lat;
+                        Box(st, new Vector3(post.X, slabTop + RailH * 0.5f, post.Y),
+                            new Vector3(0.035f, RailH * 0.5f, 0.035f), angle, railCol);
                     }
-                    var rp = center + rot * new Vector3(along, 0, s * (b.D * 0.5f + 0.50f));
-                    Box(st, new Vector3(rp.X, railY, rp.Z), new Vector3(1.18f, 0.06f, 0.06f), b.Angle, railCol);
+                    Box(st, new Vector3(outer.X, slabTop + RailH, outer.Y),
+                        new Vector3(HalfW, 0.04f, 0.045f), angle, railCol);
+                    // bočné madlá na krajoch dosky (aby nebolo otvorené do strán)
+                    for (int sgn = -1; sgn <= 1; sgn += 2)
+                    {
+                        Vector2 side = wallPt + dir * (sgn * (HalfW - 0.04f)) + nrm * (HalfD * 0.5f);
+                        Box(st, new Vector3(side.X, slabTop + RailH * 0.5f, side.Y),
+                            new Vector3(0.035f, RailH * 0.5f, HalfD * 0.5f), angle, railCol);
+                    }
                     total++;
                 }
+            }
+        }
     }
 
     private static void Box(SurfaceTool st, Vector3 center, Vector3 half, float angle, Color col)

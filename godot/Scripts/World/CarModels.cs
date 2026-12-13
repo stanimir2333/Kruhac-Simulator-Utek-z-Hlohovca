@@ -254,9 +254,12 @@ public static class CarModels
         });
         AppendSurface(mesh, ref surf, glass, new StandardMaterial3D
         {
-            AlbedoColor = new Color(0.10f, 0.13f, 0.17f),
-            Metallic = 0.85f,
-            Roughness = 0.09f,
+            // tónované sklo: priesvitné a lesklé — predtým bolo takmer čierne
+            // a auto vyzeralo ako krabica s čiernymi dierami
+            AlbedoColor = new Color(0.12f, 0.16f, 0.21f, 0.66f),
+            Metallic = 0.72f,
+            Roughness = 0.06f,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         });
         AppendSurface(mesh, ref surf, metal, new StandardMaterial3D
@@ -654,16 +657,21 @@ public static class CarModels
                 Box(metal, new Vector3(o.Gw - 0.10f, 0.014f, 0.024f), new Vector3(0, y, gz + dir * 0.034f), Tone(ToneChr));
             }
         }
+        // svetlá: menšie a vsadené — veľké obdĺžniky robili zo zadku auta
+        // detskú hračku. Kryt zostáva, ale je užší a nižší.
         for (int sx = -1; sx <= 1; sx += 2)
         {
-            Box(metal, new Vector3(0.54f, 0.30f, 0.12f), new Vector3(sx * L.X, L.Y, L.Z - dir * 0.03f), Tone(ToneDark));
-            Box(dir > 0 ? lens : tail, new Vector3(0.48f, 0.25f, 0.02f),
-                new Vector3(sx * L.X, L.Y, L.Z + dir * 0.032f), Colors.White);
+            Box(metal, new Vector3(0.47f, 0.235f, 0.10f), new Vector3(sx * L.X, L.Y, L.Z - dir * 0.03f), Tone(ToneDark));
+            Box(dir > 0 ? lens : tail, new Vector3(0.39f, 0.155f, 0.02f),
+                new Vector3(sx * L.X, L.Y, L.Z + dir * 0.03f), Colors.White);
+            // vodorovná deliaca lišta v svetle (smerovka vs. brzda)
+            Box(rubber, new Vector3(0.39f, 0.012f, 0.024f),
+                new Vector3(sx * L.X, L.Y - 0.01f, L.Z + dir * 0.033f), Tone(ToneDark));
         }
         if (o.Plate)
         {
-            Box(rubber, new Vector3(0.56f, 0.19f, 0.03f), new Vector3(0, o.Py, o.Z + dir * 0.01f), Tone(ToneDark));
-            Box(metal, new Vector3(0.50f, 0.13f, 0.02f), new Vector3(0, o.Py, o.Z + dir * 0.035f), Tone(0.92f));
+            Box(rubber, new Vector3(0.48f, 0.165f, 0.03f), new Vector3(0, o.Py, o.Z + dir * 0.01f), Tone(ToneDark));
+            Box(metal, new Vector3(0.42f, 0.105f, 0.02f), new Vector3(0, o.Py, o.Z + dir * 0.035f), Tone(0.82f));
         }
         // smerovky na rohoch + bočné obrysové svetlo
         for (int sx = -1; sx <= 1; sx += 2)

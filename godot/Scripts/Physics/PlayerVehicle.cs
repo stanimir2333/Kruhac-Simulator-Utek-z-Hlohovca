@@ -97,8 +97,8 @@ public partial class PlayerVehicle : Node3D
     private HeightField _heights;
     private RoutePath _route;
     public Vector4 HeightsBounds = new(-1000, -1000, 1000, 1000);
-    /// <summary>Stredy AI áut z TrafficSystem (aktualizuje Main každý snímok).</summary>
-    public IReadOnlyList<Vector2> TrafficPositions;
+    /// <summary>Stredy AI áut z TrafficSystem vrátane výšky (aktualizuje Main každý snímok).</summary>
+    public IReadOnlyList<Vector3> TrafficPositions;
 
     public override void _Ready()
     {
@@ -139,9 +139,10 @@ public partial class PlayerVehicle : Node3D
         _paintMat = paint;
         var glass = new StandardMaterial3D
         {
-            AlbedoColor = new Color(0.05f, 0.08f, 0.11f),
-            Metallic = 0.6f,
-            Roughness = 0.05f,
+            AlbedoColor = new Color(0.12f, 0.16f, 0.21f, 0.66f),
+            Metallic = 0.72f,
+            Roughness = 0.06f,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
             // okná sú jednoduché plochy; bez vypnutého cullingu zadné sklo
             // zmizne a cez kabínu vidno konštrukciu
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
@@ -368,7 +369,10 @@ public partial class PlayerVehicle : Node3D
         Vector2 b = new(X + fx * 1.5f, Z + fz * 1.5f);
         for (int i = 0; i < TrafficPositions.Count; i++)
         {
-            Vector2 tp = TrafficPositions[i];
+            Vector3 tp3 = TrafficPositions[i];
+            // vertikálne mimo dosahu = iná úroveň (auto pod mostom), nie stena
+            if (Mathf.Abs(tp3.Y - Y) > 2.0f) continue;
+            Vector2 tp = new(tp3.X, tp3.Z);
             Vector2 ab = b - a;
             float len2 = ab.LengthSquared();
             float t = len2 > 1e-6f ? Mathf.Clamp((tp - a).Dot(ab) / len2, 0, 1) : 0;

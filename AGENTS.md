@@ -201,6 +201,11 @@ Dobré vzory z histérie: `fix water white: initWater after cars + boot material
 sync`, `legacy-exact: full AI traffic port + water reflection gaps closed`,
 `hightmap-fix`, `add-peter`, `radio na pages: verzuj station-*.mp3`.
 
+## Godot build (`godot/`)
+
+Po každej úprave v `godot/` skompiluj/exportuj do `/godot/build` (AppImage +
+`.exe`), aby boli výstupy aktuálne — postup a príkazy sú v `godot/AGENTS.md`.
+
 ## Dead code — don't chase, don't "fix"
 
 - `src/ai/police.js` (253 lines): not imported anywhere; police/heat removed on
