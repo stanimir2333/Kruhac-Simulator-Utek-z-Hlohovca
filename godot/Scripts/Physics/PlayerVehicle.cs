@@ -25,6 +25,11 @@ public partial class PlayerVehicle : Node3D
     private const float Rolling = 0.006f, Aero = 0.00012f, HandbrakeAcc = 4.2f, Overspeed = 14f;
     private const float DriveGainMax = 1.4f, SlideDrag = 0.10f;
     private const float SusHz = 1.7f, SusDamping = 0.62f, SusLongTransfer = 0.0048f, SusLatTransfer = 0.0052f;
+    // Doplnky nad webový model: pneumatika má vrchol a potom stráca grip,
+    // záťaž sa prenáša medzi nápravami, motor stráca výkon pri červenom poli.
+    private const float TirePeak = 0.10f, TireFalloff = 0.28f;
+    private const float LoadTransferK = 0.010f, DownforceGrip = 0.000018f;
+    private const float ShiftTime = 0.16f, TorqueDrop = 0.32f;
     private const float SusTravel = 0.115f, PitchGain = 1.30f, RollGain = 1.45f;
     private const float PitchMax = 0.11f, RollMax = 0.13f, BumpGain = 8f, BumpMax = 2.2f, BumpSpeedLoss = 0.35f;
     private const float BodyMass = 1250f, BodyInertia = 1800f, BodyFront = 1.15f, BodyRear = 1.40f;
@@ -73,6 +78,10 @@ public partial class PlayerVehicle : Node3D
     // vstup / telemetria
     public float Throttle, BrakeInput, SteerInput;
     public bool Braking;
+    /// <summary>Grip povrchu: 1 = suchá cesta, ~0,84 dážď, ~0,58 sneh (Main).</summary>
+    public float GripScale = 1f;
+    private float _shiftTimer;
+    private float _wheelSpinRear;
     public float Kmh => Mathf.Abs(Speed) * GameConfig.KmhPerMps;
 
     // uzly
@@ -119,16 +128,23 @@ public partial class PlayerVehicle : Node3D
 
         var paint = new StandardMaterial3D
         {
-            AlbedoColor = new Color(1.0f, 0.55f, 0.05f),
-            Metallic = 0.55f,
-            Roughness = 0.28f,
+            AlbedoColor = new Color(1.0f, 0.36f, 0.02f),
+            Metallic = 0.10f,
+            Roughness = 0.44f,
+            ClearcoatEnabled = true,
+            Clearcoat = 0.40f,
+            ClearcoatRoughness = 0.18f,
+            VertexColorUseAsAlbedo = true,
         };
         _paintMat = paint;
         var glass = new StandardMaterial3D
         {
-            AlbedoColor = new Color(0.06f, 0.09f, 0.12f),
-            Metallic = 0.4f,
-            Roughness = 0.08f,
+            AlbedoColor = new Color(0.05f, 0.08f, 0.11f),
+            Metallic = 0.6f,
+            Roughness = 0.05f,
+            // okná sú jednoduché plochy; bez vypnutého cullingu zadné sklo
+            // zmizne a cez kabínu vidno konštrukciu
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         };
         var dark = new StandardMaterial3D { AlbedoColor = new Color(0.05f, 0.05f, 0.06f), Roughness = 0.8f };
         _brakeMat = new StandardMaterial3D
@@ -146,18 +162,20 @@ public partial class PlayerVehicle : Node3D
             EmissionEnergyMultiplier = 1.6f,
         };
 
-        // Skutočný model z webovej verzie (OBJ, rovnaké súbory ako assets/models).
-        Mesh body = LoadModel("skoda_body.obj");
+        // Karoséria: loftovaný sedan z CarModels (rovnaký tvar ako doprava) —
+        // pôvodný skoda_body.obj je nízko-detailná vaňa s nepriehľadným čelným
+        // sklom a bez stredu kabíny, takže ako hráčov model neobstál.
         Mesh tyre = LoadModel("skoda_tyre.obj");
         Mesh rim = LoadModel("skoda_wheel.obj");
-        if (body != null && tyre != null && rim != null) BuildObjCar(body, tyre, rim, paint);
+        if (tyre != null && rim != null) BuildLoftCar(tyre, rim, paint, glass);
         else BuildBoxCar(paint, glass, dark, headMat);
 
-        // svetlá: rovnaké pozície ako web (cars.js: lights(), y 0,76, z ±2,11)
-        Box(new Vector3(0.5f, 0.20f, 0.12f), new Vector3(-0.71f, 0.76f, 2.11f), headMat);
-        Box(new Vector3(0.5f, 0.20f, 0.12f), new Vector3(0.71f, 0.76f, 2.11f), headMat);
-        Box(new Vector3(0.45f, 0.18f, 0.10f), new Vector3(-0.71f, 0.78f, -2.11f), _brakeMat);
-        Box(new Vector3(0.45f, 0.18f, 0.10f), new Vector3(0.71f, 0.78f, -2.11f), _brakeMat);
+        // Svetlá: nízke lišty pre brzdovú signalizáciu (karoséria má vlastné
+        // priehľadné kryty; tieto dve sa rozsvecujú pri brzdení).
+        Box(new Vector3(0.40f, 0.11f, 0.03f), new Vector3(-0.60f, 0.70f, -2.06f), _brakeMat);
+        Box(new Vector3(0.40f, 0.11f, 0.03f), new Vector3(0.60f, 0.70f, -2.06f), _brakeMat);
+
+        AddContactShadow();
 
         _headL = new SpotLight3D
         {
@@ -186,58 +204,81 @@ public partial class PlayerVehicle : Node3D
     }
 
     /// <summary>
-    /// Karoséria z OBJ presne ako web: rotácia Z −90°, Y 180°, mierka
-    /// 0,0368 (XZ) / 0,0308 (Y); stred v XZ, spodok karosérie 0,45 m nad zemou.
+    /// Hráčova karoséria: loftovaný sedan z CarModels bez pečených kolies.
+    /// Lak a sklo dostanú vlastné PBR materiály, kolesá sú z OBJ (otáčajú sa
+    /// a zatáčajú), takže auto nie je statická kópia dopravy.
     /// </summary>
-    private void BuildObjCar(Mesh body, Mesh tyre, Mesh rim, StandardMaterial3D paint)
+    private void BuildLoftCar(Mesh tyre, Mesh rim, StandardMaterial3D paint,
+                              StandardMaterial3D glass)
     {
-        const float sxz = 0.0368f, sy = 0.0308f;
-        Basis rot = new Basis(Vector3.Up, Mathf.Pi) * new Basis(Vector3.Back, -Mathf.Pi / 2);
-        Basis scale = new Basis(new Vector3(sxz, 0, 0), new Vector3(0, sy, 0), new Vector3(0, 0, sxz));
-        Basis bodyBasis = scale * rot;
-        Aabb bb = TransformedAabb(body, bodyBasis);
-        float cx = bb.Position.X + bb.Size.X * 0.5f;
-        float cz = bb.Position.Z + bb.Size.Z * 0.5f;
-        _shell.AddChild(new MeshInstance3D
+        ArrayMesh shell = CarModels.Build(0, withWheels: false);
+        GD.Print($"[model] hráč: {shell.GetSurfaceCount()} surface, AABB " +
+                 $"{shell.GetAabb().Size.X:F2}×{shell.GetAabb().Size.Y:F2}×{shell.GetAabb().Size.Z:F2} m");
+        var body = new MeshInstance3D
         {
-            Name = "KarosériaOBJ",
-            Mesh = body,
-            MaterialOverride = paint,
-            Transform = new Transform3D(bodyBasis, new Vector3(-cx, -bb.Position.Y + 0.45f, -cz)),
+            Name = "KarosériaLoft",
+            Mesh = shell,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
-        });
+        };
+        body.SetSurfaceOverrideMaterial(0, paint);
+        if (shell.GetSurfaceCount() > 1) body.SetSurfaceOverrideMaterial(1, glass);
+        _shell.AddChild(body);
 
-        Basis wheelBasis = Basis.Identity.Scaled(Vector3.One * sxz) * new Basis(Vector3.Back, Mathf.Pi / 2);
-        var tyreMat = new StandardMaterial3D { AlbedoColor = new Color(0.08f, 0.08f, 0.09f), Roughness = 0.9f };
-        var rimMat = new StandardMaterial3D { AlbedoColor = new Color(0.78f, 0.80f, 0.79f), Metallic = 0.45f, Roughness = 0.38f };
-        float[] wx = { -0.82f, 0.82f, -0.82f, 0.82f };
+        const float sxz = 0.0368f;
+        Basis wheelBasis = Basis.Identity.Scaled(Vector3.One * sxz * 1.2f) * new Basis(Vector3.Back, Mathf.Pi / 2);
+        var tyreMat = new StandardMaterial3D { AlbedoColor = new Color(0.07f, 0.07f, 0.08f), Roughness = 0.95f };
+        var rimMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.82f, 0.84f, 0.84f),
+            Metallic = 0.9f,
+            Roughness = 0.22f,
+        };
+        float[] wx = { -0.800f, 0.800f, -0.800f, 0.800f };
         float[] wz = { 1.35f, 1.35f, -1.35f, -1.35f };
         for (int i = 0; i < 4; i++)
         {
             var w = new Node3D { Position = new Vector3(wx[i], 0.33f, wz[i]) };
-            w.AddChild(new MeshInstance3D { Mesh = tyre, MaterialOverride = tyreMat, Transform = new Transform3D(wheelBasis, Vector3.Zero) });
-            w.AddChild(new MeshInstance3D { Mesh = rim, MaterialOverride = rimMat, Transform = new Transform3D(wheelBasis, Vector3.Zero) });
+            w.AddChild(new MeshInstance3D
+            {
+                Mesh = tyre, MaterialOverride = tyreMat,
+                Transform = new Transform3D(wheelBasis, Vector3.Zero),
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
+            });
+            w.AddChild(new MeshInstance3D
+            {
+                Mesh = rim, MaterialOverride = rimMat,
+                Transform = new Transform3D(wheelBasis, Vector3.Zero),
+            });
             AddChild(w);
             _wheels[i] = w;
         }
     }
 
-    private static Aabb TransformedAabb(Mesh mesh, Basis basis)
+    /// <summary>Mäkký kontaktný tieň pod autom (Decal) — bez neho auto na ceste pláva.</summary>
+    private void AddContactShadow()
     {
-        Aabb a = mesh.GetAabb();
-        Vector3 mn = new(float.MaxValue, float.MaxValue, float.MaxValue);
-        Vector3 mx = new(float.MinValue, float.MinValue, float.MinValue);
-        for (int i = 0; i < 8; i++)
+        var img = Image.CreateEmpty(64, 64, false, Image.Format.Rgba8);
+        for (int y = 0; y < 64; y++)
+            for (int x = 0; x < 64; x++)
+            {
+                float dx = (x - 31.5f) / 31.5f, dy = (y - 31.5f) / 31.5f;
+                float r = Mathf.Sqrt(dx * dx + dy * dy);
+                float a = Mathf.Clamp(1f - r, 0f, 1f);
+                img.SetPixel(x, y, new Color(0, 0, 0, a * a * 0.55f));
+            }
+        img.GenerateMipmaps();
+        var decal = new Decal
         {
-            Vector3 p = a.Position + new Vector3(
-                (i & 1) != 0 ? a.Size.X : 0,
-                (i & 2) != 0 ? a.Size.Y : 0,
-                (i & 4) != 0 ? a.Size.Z : 0);
-            p = basis * p;
-            mn = new Vector3(Mathf.Min(mn.X, p.X), Mathf.Min(mn.Y, p.Y), Mathf.Min(mn.Z, p.Z));
-            mx = new Vector3(Mathf.Max(mx.X, p.X), Mathf.Max(mx.Y, p.Y), Mathf.Max(mx.Z, p.Z));
-        }
-        return new Aabb(mn, mx - mn);
+            Name = "KontaktnýTieň",
+            TextureAlbedo = ImageTexture.CreateFromImage(img),
+            AlbedoMix = 1f,
+            Size = new Vector3(2.5f, 0.35f, 5.2f),
+            Position = new Vector3(0, 0.22f, 0),
+            UpperFade = 0.3f,
+            LowerFade = 0.3f,
+            Modulate = new Color(1, 1, 1, 1),
+        };
+        AddChild(decal);
     }
 
     /// <summary>Záložné krabicové auto (keď sa OBJ nepodarí načítať).</summary>
@@ -358,6 +399,10 @@ public partial class PlayerVehicle : Node3D
         return t * t * (3 - 2 * t);
     }
 
+    /// <summary>Grip pneumatiky po prekročení špičky šmyku (1 = plný, 0,55 = minimum).</summary>
+    private static float TireFall(float alpha)
+        => 1f - TireFalloff * Smooth01((Mathf.Abs(alpha) - TirePeak) / TirePeak);
+
     // ---------- FYZIKA ----------
     public override void _PhysicsProcess(double delta)
     {
@@ -392,6 +437,9 @@ public partial class PlayerVehicle : Node3D
         Steer += (steerIn - Steer) * Mathf.Min(1, sresp * dt);
         Steer = Clampf(Steer, -1, 1);
         float steerDelta = Steer * steerMax;
+        _shiftTimer = Mathf.Max(0f, _shiftTimer - dt);
+        // pri preradení na 160 ms zavrie plyn, aby bolo radenie cítiť
+        float thr = _shiftTimer > 0f ? Throttle * 0.15f : Throttle;
 
         // ---------- PREVODOVKA, PALIVO, STROP ----------
         int gears = 6;
@@ -453,11 +501,20 @@ public partial class PlayerVehicle : Node3D
             muR = Clampf(muR, MinMu, RearMu);
             muF = Clampf(muF, MinMu, FrontMu);
 
+            // prenos záťaže: AccLong < 0 pri brzdení → viac gripu vpredu
+            float loadF = Clampf(1f - LoadTransferK * AccLong, 0.72f, 1.28f);
+            // aerodynamický prítlak rastie so štvorcom rýchlosti
+            float df = 1f + DownforceGrip * av * av;
+            muF = Clampf(muF * loadF * GripScale * df, MinMu, FrontMu * 1.35f);
+            muR = Clampf(muR / loadF * GripScale * df, MinMu, RearMu * 1.35f);
+
             float gripK = Smooth01(av / (TireLowSpeed * 0.5f));
             float shareF = BodyRear / (BodyFront + BodyRear);
             float shareR = BodyFront / (BodyFront + BodyRear);
-            float ayF = -muF * Gravity * shareF * (float)Math.Tanh((FrontStiff * alphaF) / (muF * shareF));
-            float ayR = -muR * Gravity * shareR * (float)Math.Tanh((RearStiff * alphaR) / (muR * shareR));
+            // pneumatika po špičke stráca grip (tanh sám saturuje navždy na 1)
+            float fallF = TireFall(alphaF), fallR = TireFall(alphaR);
+            float ayF = -muF * Gravity * shareF * (float)Math.Tanh((FrontStiff * alphaF) / (muF * shareF)) * fallF;
+            float ayR = -muR * Gravity * shareR * (float)Math.Tanh((RearStiff * alphaR) / (muR * shareR)) * fallR;
 
             // trecia kružnica: bočné zaťaženie zadku uberá ťah
             float latUseR = Mathf.Min(1, Mathf.Abs(ayR) / Mathf.Max(0.01f, muR * Gravity * shareR));
@@ -465,10 +522,13 @@ public partial class PlayerVehicle : Node3D
 
             float driveGain = Mathf.Min(DriveGainMax, Mathf.Max(0, 1 - Mathf.Max(0, vLong) / vg));
             float boost = TurboOn ? 1.65f : 1f; // TURBO_TQ z missions.js
-            float longAcc = Throttle * Engine.GearAcc[g] * boost * driveGain * driveScale;
+            // krivka výkonu: nad ~72 % otáčok do maxima ťah klesá
+            float rev = Mathf.Clamp(av / Mathf.Max(1f, vg), 0f, 1.2f);
+            float torque = 1f - TorqueDrop * Mathf.Pow(Mathf.Max(0f, rev - 0.72f) / 0.28f, 2f);
+            float longAcc = thr * Engine.GearAcc[g] * boost * driveGain * driveScale * Mathf.Max(0.35f, torque);
             if (BrakeInput > 0.01f)
             {
-                if (vLong > 0.3f) longAcc -= BrakeInput * BrakeAcc;
+                if (vLong > 0.3f) longAcc -= BrakeInput * BrakeAcc * GripScale;
                 else longAcc -= BrakeInput * ReverseAcc;
             }
             if (Throttle < 0.05f && av > 1) longAcc -= dir * EngineBrake;
@@ -559,9 +619,14 @@ public partial class PlayerVehicle : Node3D
 
         // ---------- TEPLOTA, PALIVO, STRES, OTÁČKY ----------
         float kmh = Kmh;
-        Gear = kmh < _gearShiftKmh[0] ? 1 : kmh < _gearShiftKmh[1] ? 2 :
+        int newGear = kmh < _gearShiftKmh[0] ? 1 : kmh < _gearShiftKmh[1] ? 2 :
                 kmh < _gearShiftKmh[2] ? 3 : kmh < _gearShiftKmh[3] ? 4 :
                 kmh < _gearShiftKmh[4] ? 5 : 6;
+        if (newGear != Gear)
+        {
+            _shiftTimer = ShiftTime;
+            Gear = newGear;
+        }
         bool stationary = Mathf.Abs(Speed) < 1f;
         Temp = Mathf.Clamp(Temp + ((stationary ? 0.03f : -0.012f) + Mathf.Abs(AccLong) * 0.0006f) * dt, 0, 1);
         Fuel = Mathf.Clamp(Fuel - (0.0002f + 0.0009f * Throttle) * dt, 0, 1);
@@ -577,10 +642,12 @@ public partial class PlayerVehicle : Node3D
 
         // kolesá
         _wheelSpin += Speed * dt / 0.34f;
+        // ručná brzda zablokuje zadné kolesá — vizuálne sa prestanú točiť
+        if (!Handbrake) _wheelSpinRear += Speed * dt / 0.34f;
         float wheelSteer = Steer * 0.49f; // vizuálny uhol (~28°), ako syncMesh
         for (int i = 0; i < 4; i++)
         {
-            _wheels[i].Rotation = new Vector3(_wheelSpin, i < 2 ? wheelSteer : 0, 0);
+            _wheels[i].Rotation = new Vector3(i < 2 ? _wheelSpin : _wheelSpinRear, i < 2 ? wheelSteer : 0, 0);
         }
         if (_brakeMat != null)
             _brakeMat.EmissionEnergyMultiplier = Braking || Handbrake ? 2.6f : 0.35f;

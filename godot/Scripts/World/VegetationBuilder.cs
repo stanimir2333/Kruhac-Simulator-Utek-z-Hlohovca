@@ -78,14 +78,16 @@ public static class VegetationBuilder
             var basis = new Basis(Vector3.Up, rot).Scaled(new Vector3(sc * rx, sc * ry, sc * rz));
             transforms.Add(new Transform3D(basis, new Vector3(p.X, y - 0.25f, p.Y)));
 
+            // Albedo je v lineárnom priestore: 0,42 „zelená“ z webu vyšla ako
+            // mätová. Tmavšie hodnoty držia stromy v reálnej zeleni.
             Color col = variant switch
             {
-                1 => new Color(0.16f, 0.34f, 0.13f),
-                2 => new Color(0.30f, 0.38f, 0.14f),
-                3 => new Color(0.18f, 0.45f, 0.16f),
-                _ => new Color(0.21f, 0.42f, 0.15f),
+                1 => new Color(0.055f, 0.145f, 0.045f),
+                2 => new Color(0.135f, 0.165f, 0.050f),
+                3 => new Color(0.060f, 0.190f, 0.055f),
+                _ => new Color(0.075f, 0.175f, 0.050f),
             };
-            col = col.Lightened(rng.RandfRange(-0.06f, 0.10f));
+            col = col.Lightened(rng.RandfRange(-0.02f, 0.045f));
             colors.Add(col);
         }
 
@@ -132,8 +134,11 @@ public static class VegetationBuilder
             MaterialOverride = new StandardMaterial3D
             {
                 VertexColorUseAsAlbedo = true,
-                Roughness = 0.9f,
+                Roughness = 0.92f,
                 CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                // priehľadové presvetlenie listov (fake translucency)
+                BacklightEnabled = true,
+                Backlight = new Color(0.10f, 0.20f, 0.05f),
             },
             CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
         };
@@ -147,26 +152,80 @@ public static class VegetationBuilder
     {
         var cyl = new CylinderMesh
         {
-            TopRadius = 0.13f,
-            BottomRadius = 0.24f,
-            Height = 2.6f,
-            RadialSegments = 6,
-            Rings = 1,
+            TopRadius = 0.11f,
+            BottomRadius = 0.27f,
+            Height = 2.9f,
+            RadialSegments = 7,
+            Rings = 2,
         };
         var st = new SurfaceTool();
         st.Begin(Mesh.PrimitiveType.Triangles);
-        st.AppendFrom(cyl, 0, new Transform3D(Basis.Identity, new Vector3(0, 1.3f, 0)));
+        st.AppendFrom(cyl, 0, new Transform3D(Basis.Identity, new Vector3(0, 1.45f, 0)));
+        // dve konáre, aby koruna nestála na kolmej palici
+        var branch = new CylinderMesh
+        {
+            TopRadius = 0.045f, BottomRadius = 0.09f, Height = 1.5f,
+            RadialSegments = 5, Rings = 1,
+        };
+        st.AppendFrom(branch, 0, new Transform3D(
+            new Basis(Vector3.Back, 0.55f), new Vector3(0.42f, 2.55f, 0.10f)));
+        st.AppendFrom(branch, 0, new Transform3D(
+            new Basis(Vector3.Right, 0.50f), new Vector3(-0.32f, 2.75f, -0.22f)));
         return st.Commit();
     }
 
+    /// <summary>
+    /// Koruna: tri prekryté, mierne zdeformované elipsoidy. Sféry z webu
+    /// vyzerali ako lízanky; šum na polomere a nižšie odtiene spodku dajú
+    /// objem aj bez textúry. Tri laloky = ~280 trojuholníkov na strom.
+    /// </summary>
     private static ArrayMesh BuildCanopyMesh()
     {
-        var s1 = new SphereMesh { Radius = 1.7f, Height = 3.4f, RadialSegments = 8, Rings = 4 };
-        var s2 = new SphereMesh { Radius = 1.15f, Height = 2.3f, RadialSegments = 7, Rings = 3 };
         var st = new SurfaceTool();
         st.Begin(Mesh.PrimitiveType.Triangles);
-        st.AppendFrom(s1, 0, new Transform3D(Basis.Identity, new Vector3(0, 3.6f, 0)));
-        st.AppendFrom(s2, 0, new Transform3D(Basis.Identity, new Vector3(0.15f, 5.0f, -0.1f)));
+        int baseIdx = 0;
+        baseIdx += Blob(st, baseIdx, new Vector3(0f, 3.45f, 0f), new Vector3(1.60f, 1.35f, 1.55f), 1.7f, 1.0f, 10, 7);
+        baseIdx += Blob(st, baseIdx, new Vector3(0.85f, 4.30f, 0.30f), new Vector3(1.00f, 0.85f, 0.95f), 4.1f, 1.04f, 7, 5);
+        Blob(st, baseIdx, new Vector3(-0.85f, 4.10f, -0.35f), new Vector3(0.95f, 0.80f, 0.90f), 7.3f, 0.94f, 7, 5);
+        st.GenerateNormals();
         return st.Commit();
+    }
+
+    private static int Blob(SurfaceTool st, int baseIdx, Vector3 center, Vector3 radii, float seed, float shade, int lat, int lon)
+    {
+        for (int i = 0; i <= lat; i++)
+        {
+            float theta = Mathf.Pi * i / lat;
+            for (int j = 0; j <= lon; j++)
+            {
+                float phi = Mathf.Tau * j / lon;
+                // deterministický šum: žiadne dve vetvy nevyzerajú rovnako
+                float n = 1f
+                    + 0.16f * Mathf.Sin(phi * 2.7f + seed) * Mathf.Sin(theta * 3.1f + seed * 1.7f)
+                    + 0.07f * Mathf.Sin(phi * 5.3f + theta * 4.1f + seed * 2.3f);
+                float sx = Mathf.Sin(theta) * Mathf.Cos(phi);
+                float sy = Mathf.Cos(theta);
+                float sz = Mathf.Sin(theta) * Mathf.Sin(phi);
+                var p = center + new Vector3(sx * radii.X * n, sy * radii.Y * n, sz * radii.Z * n);
+                // spodok koruny tmavší, vrchol svetlejší
+                float k = Mathf.Lerp(0.66f, 1.10f, (sy + 1f) * 0.5f) * shade;
+                st.SetColor(new Color(k, k, k));
+                st.SetUV(new Vector2(phi / Mathf.Tau, theta / Mathf.Pi));
+                st.AddVertex(p);
+            }
+        }
+        for (int i = 0; i < lat; i++)
+        {
+            for (int j = 0; j < lon; j++)
+            {
+                int a = baseIdx + i * (lon + 1) + j;
+                int b = a + 1;
+                int c = a + (lon + 1);
+                int d = c + 1;
+                st.AddIndex(a); st.AddIndex(c); st.AddIndex(b);
+                st.AddIndex(b); st.AddIndex(c); st.AddIndex(d);
+            }
+        }
+        return (lat + 1) * (lon + 1);
     }
 }

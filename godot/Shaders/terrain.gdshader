@@ -33,6 +33,14 @@ void fragment() {
     float rock = smoothstep(0.22, 0.55, slope);
     vec3 col = mix(grass * tint, dirt, rock);
     col *= 0.92 + 0.16 * texture(grass_tex, uv * 4.0).g;
+    // Foto trávy má priemernú sRGB hodnotu ~0,32; po prevode do lineárneho
+    // priestoru je z nej 0,08 a svet ide do čierna. Gamma 0,55 ju vráti na
+    // reálnu albedu lúky (~0,25 lineárne) bez toho, aby vyhorela zem.
+    col = pow(max(col, vec3(0.0)), vec3(0.55));
+    col *= vec3(1.02, 1.05, 0.92);
+    // makro variácia: rozbije 20 m opakovanie textúry na veľkých plochách
+    float macro = texture(grass_tex, world_pos.xz * 0.0045).g;
+    col *= 0.86 + 0.28 * macro;
 
     // snehová pokrývka: hornejšie plochy (a viac v kopcoch)
     float snowMask = snow_amount * smoothstep(0.35, 0.78, n.y) * (0.55 + 0.45 * smoothstep(-2.0, 60.0, world_pos.y));

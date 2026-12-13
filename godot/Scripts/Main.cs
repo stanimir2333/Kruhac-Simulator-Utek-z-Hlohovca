@@ -31,6 +31,7 @@ public partial class Main : Node3D
     private BridgeLights _bridgeLights;
     private ShaderMaterial _terrainMat;
     private DirectionalLight3D _sun;
+    private DirectionalLight3D _moon;
     private Godot.Environment _env;
     private ProceduralSkyMaterial _skyMat;
     private AudioStreamPlayer _thunder;
@@ -57,7 +58,7 @@ public partial class Main : Node3D
         Heights = new HeightField(map, Route);
         Heights.BuildTerrainGrid();
 
-        (_sun, _env) = SkyEnvironment.Build(this);
+        (_sun, _moon, _env) = SkyEnvironment.Build(this);
         _skyMat = (ProceduralSkyMaterial)_env.Sky.SkyMaterial;
         var terrainMesh = TerrainBuilder.Build(Heights, this);
         _terrainMat = terrainMesh?.MaterialOverride as ShaderMaterial;
@@ -248,6 +249,9 @@ public partial class Main : Node3D
         {
             _traffic.Update(dt, _player);
             _player.TrafficPositions = _traffic.Positions;
+            // povrch: mokrá cesta ~84 % gripu, sneh ~58 % (fyzika číta GripScale)
+            float snow = _weather?.SnowAmount ?? 0f;
+            _player.GripScale = snow > 0.05f ? 0.58f : (_storm ? 0.84f : 1f);
             _missions.UpdateMission(dt, _player, Route, _hud);
             _peter.UpdatePeter(dt, _player, _missions, _hud);
             _onfoot?.Update(dt);
@@ -487,8 +491,22 @@ public partial class Main : Node3D
     private void ApplyDayPhase(float t)
     {
         float elev = Mathf.Cos(t * Mathf.Tau);          // 1 = poludnie, -1 = polnoc
-        _sun.RotationDegrees = new Vector3(-90f * elev, 138f + t * 360f, 0);
-        _sun.LightEnergy = Mathf.Max(0, elev) * 1.25f + 0.05f;
+        // Slnko nikdy nie je presne v zenite: pri -90° miznú tiene (padajú presne
+        // pod objekt) a celý svet vyzerá plochý. Najvyššie poludňajšie slnko je
+        // 62° nad obzorom, ráno/večer 22°.
+        float sunPitch = -(22f + 40f * Mathf.Clamp(elev, 0f, 1f));
+        _sun.RotationDegrees = new Vector3(sunPitch, 138f + t * 360f, 0);
+        _sun.LightEnergy = Mathf.Max(0, elev) * 1.45f + 0.04f;
+        // teplé slnko nízko nad obzorom, biele na poludnie
+        float warm = Mathf.Clamp(1f - elev * 2.2f, 0f, 1f);
+        _sun.LightColor = new Color(1f, 0.97f, 0.92f).Lerp(new Color(1f, 0.58f, 0.30f), warm);
+        // mesiac svieti, keď je slnko pod obzorom
+        float night = Mathf.Clamp(-elev, 0f, 1f);
+        if (_moon != null)
+        {
+            _moon.LightEnergy = night * night * 0.5f;
+            _moon.RotationDegrees = new Vector3(-28f - 30f * night, 318f + t * 360f, 0);
+        }
         _env.AmbientLightEnergy = 0.18f + Mathf.Max(0, elev) * 0.75f;
         _env.BackgroundEnergyMultiplier = 0.08f + Mathf.Clamp(elev + 0.2f, 0, 1) * 0.92f;
         Color dayFog = new(0.66f, 0.74f, 0.82f), nightFog = new(0.03f, 0.05f, 0.10f);
