@@ -31,15 +31,15 @@ public partial class MissionManager : Node
     public readonly MissionDef[] Missions =
     {
         new() { Name = "MISIA 1 · RÁNO NA ZÁMKU",      Hint = "naštartuj Octaviu [F pri aute] a zíď z kopca na hlavnú cestu", Limit = 0,   Target = 180 },
-        new() { Name = "MISIA 2 · POD MOSTOM",         Hint = "most Váh · vyzdvihni Petra pod mostom do 120 s",               Limit = 120, Target = 0 },
-        new() { Name = "MISIA 3 · SIRÉNY NA 513-KE",   Hint = "strat políciu z dohľadu na 15 s",                                Limit = 240, Target = 15 },
-        new() { Name = "MISIA 4 · SKRÝŠA PRI URBÁNKU", Hint = "vyjdi na Urbánek nad mestom",                                    Limit = 180, Target = 0 },
-        new() { Name = "MISIA 5 · NOČNÝ DRIFT CEZ MESTO", Hint = "1 500 drift bodov · ručná brzda = SPACE",                     Limit = 240, Target = 1500 },
-        new() { Name = "MISIA 6 · ZASE ZAVRETÝ MOST!", Hint = "prejdi okolo bariér a pokračuj za mostom",                       Limit = 180, Target = 0 },
-        new() { Name = "MISIA 7 · NEKONEČNÝ KRUHÁČ",   Hint = "4 kruháče v poradí · klaksón [H] uvoľní stres",                 Limit = 200, Target = 4 },
-        new() { Name = "MISIA 8 · PARKOVANIE NA SIHOTI", Hint = "zaparkuj na 3 miestach · zastav v kruhu, neškrab autá",         Limit = 90,  Target = 3 },
-        new() { Name = "MISIA 9 · TANKODROM NA OKRESKE", Hint = "obchádzaj výtlky · v zelenom kruhu sa opravíš [FIXCAR zóna]",  Limit = 150, Target = 0 },
-        new() { Name = "MISIA 10 · POSLEDNÝ VLAK ZO STANICE", Hint = "z Zámku na stanicu · 3 hviezdičky polície",               Limit = 180, Target = 0 },
+        new() { Name = "MISIA 2 · POD MOSTOM",         Hint = "most Váh · vyzdvihni Petra pod mostom do 180 s",               Limit = 180, Target = 0 },
+        new() { Name = "MISIA 3 · SIRÉNY NA 513-KE",   Hint = "strat políciu z dohľadu na 3 s",                                 Limit = 240, Target = 3 },
+        new() { Name = "MISIA 4 · SKRÝŠA PRI URBÁNKU", Hint = "vyjdi na Urbánek nad mestom",                                    Limit = 240, Target = 0 },
+        new() { Name = "MISIA 5 · NOČNÝ DRIFT CEZ MESTO", Hint = "1 000 drift bodov · ručná brzda = SPACE",                     Limit = 360, Target = 1000 },
+        new() { Name = "MISIA 6 · ZASE ZAVRETÝ MOST!", Hint = "prejdi okolo bariér a pokračuj za mostom",                       Limit = 240, Target = 0 },
+        new() { Name = "MISIA 7 · NEKONEČNÝ KRUHÁČ",   Hint = "4 kruháče v poradí · klaksón [H] uvoľní stres",                 Limit = 280, Target = 4 },
+        new() { Name = "MISIA 8 · PARKOVANIE NA SIHOTI", Hint = "zaparkuj na 3 miestach · zastav v kruhu, neškrab autá",         Limit = 180, Target = 3 },
+        new() { Name = "MISIA 9 · TANKODROM NA OKRESKE", Hint = "obchádzaj výtlky · v zelenom kruhu sa opravíš [FIXCAR zóna]",  Limit = 240, Target = 0 },
+        new() { Name = "MISIA 10 · POSLEDNÝ VLAK ZO STANICE", Hint = "z Zámku na stanicu · 3 hviezdičky polície",               Limit = 300, Target = 0 },
     };
 
     public string[] MissionNames
@@ -870,7 +870,7 @@ public partial class MissionManager : Node
         SeatPeterInCar();
         SetTarget(new Vector2(99999, 99999), 1, "");
         HasTarget = false;
-        BeginObjective("MISIA 3 · strat políciu na 15 s bez dohľadu");
+        BeginObjective("MISIA 3 · strat políciu na 3 s bez dohľadu");
         Hud?.PeterSay("PETER: Dve hviezdy! Choď ako keby ťa naháňal sám majiteľ Octavie!", 6);
     }
 
@@ -879,8 +879,8 @@ public partial class MissionManager : Node
         float pd = NearestPoliceDist();
         bool hidden = pd > 110f;
         if (hidden) _losTimer += dt; else _losTimer = 0;
-        Progress = Mathf.Clamp(_losTimer / 15f, 0, 1);
-        StatLine = $"polícia {pd:F0} m · bez dohľadu {_losTimer:F0} / 15 s{Stars(WantedStars)} · {TimeSuffix()}";
+        Progress = Mathf.Clamp(_losTimer / Missions[2].Target, 0, 1);
+        StatLine = $"polícia {pd:F0} m · bez dohľadu {_losTimer:F1} / {Missions[2].Target:F0} s{Stars(WantedStars)} · {TimeSuffix()}";
 
         _peterTalkT -= dt;
         if (_peterTalkT <= 0)
@@ -897,7 +897,7 @@ public partial class MissionManager : Node
             PeterShout(lines[_rng.RandiRange(0, lines.Length - 1)], 4.5f);
         }
 
-        if (_losTimer >= 15f)
+        if (_losTimer >= Missions[2].Target)
         {
             WantedStars = 0;
             ClearPoliceOnly();
@@ -979,7 +979,7 @@ public partial class MissionManager : Node
         SetDayPhase?.Invoke(0.235f);
         SetTimeFrozen?.Invoke(true);
         HasTarget = false;
-        BeginObjective("MISIA 5 · 1 500 drift bodov, kým nesadne noc");
+        BeginObjective($"MISIA 5 · {Missions[4].Target:F0} drift bodov, kým nesadne noc");
         Hud?.PeterSay("PETER: Súmrak je tvoj. Jeden veľký drift cez celé mesto!", 5);
     }
 

@@ -14,18 +14,43 @@ public sealed class BuildingCollider
 }
 
 /// <summary>
-/// 6 181 budov zbatchovaných podľa typu do niekoľkých ArrayMesh draw callov.
-/// Paneláky majú okennú mriežku a balkóny, rodinné domy šikmé strechy.
-/// Kolízia: jeden ConcavePolygonShape3D + OBB zoznam pre rýchle odpory auta.
+/// 6 181 budov zbatchovaných podľa typu A priestorovej bunky (300 m), aby
+/// frustum + dištančný culling vedeli vynechať celé štvrte. Každý chunk má
+/// origin v strede bunky a vrcholy lokálne — inak by vzdialenosť vyšla od
+/// začiatku mapy. Paneláky majú okennú mriežku a balkóny, rodinné domy šikmé
+/// strechy. Kolízia: jeden ConcavePolygonShape3D + OBB zoznam pre odpory auta.
 /// </summary>
 public static class BuildingBuilder
 {
     public static readonly List<BuildingCollider> Colliders = new();
 
+    /// <summary>Strana priestorovej bunky v metroch (budovy sa delia po 300 m).</summary>
+    private const float ChunkCell = 300f;
+
     private sealed class Batch
     {
         public SurfaceTool Walls = new();
         public SurfaceTool Roofs = new();
+        public Vector3 Center;   // stred bunky — origin výsledného MeshInstance3D
+    }
+
+    private static readonly Dictionary<(int Zone, int Cx, int Cz), Batch> Batches = new();
+
+    /// <summary>Vráti (a pri prvom použití založí) batch pre zónu + bunku.</summary>
+    private static Batch GetBatch(int zone, Vector2 pos)
+    {
+        int cx = Mathf.FloorToInt(pos.X / ChunkCell);
+        int cz = Mathf.FloorToInt(pos.Y / ChunkCell);
+        var key = (zone, cx, cz);
+        if (Batches.TryGetValue(key, out var b)) return b;
+        b = new Batch
+        {
+            Center = new Vector3((cx + 0.5f) * ChunkCell, 0f, (cz + 0.5f) * ChunkCell),
+        };
+        b.Walls.Begin(Mesh.PrimitiveType.Triangles);
+        b.Roofs.Begin(Mesh.PrimitiveType.Triangles);
+        Batches[key] = b;
+        return b;
     }
 
     private static readonly Color[] ZoneColors =
@@ -43,13 +68,7 @@ public static class BuildingBuilder
         Colliders.Clear();
         BuildRouteGrid(route);
         int routeSkipped = 0;
-        var batches = new Batch[6];
-        for (int i = 0; i < 6; i++)
-        {
-            batches[i] = new Batch();
-            batches[i].Walls.Begin(Mesh.PrimitiveType.Triangles);
-            batches[i].Roofs.Begin(Mesh.PrimitiveType.Triangles);
-        }
+        Batches.Clear();
         var collisionFaces = new List<Vector3>(map.Buildings.Count * 30);
 
         // tint je len jemný nádych — farbu fasády nesie textúra, nie dvojité
@@ -88,7 +107,7 @@ public static class BuildingBuilder
             float baseY = minY - 0.6f;
             float topY = baseY + hh;
 
-            var batch = batches[zone];
+            var batch = GetBatch(zone, b.ObBCenter);
             Color tint = palette[(built + zone) % palette.Length];
             AppendWalls(batch.Walls, b, baseY, topY, tint, collisionFaces);
             // vstup: portál, schod a strieška na najdlhšej stene (nie pri halách)
@@ -138,23 +157,19 @@ public static class BuildingBuilder
             built++;
         }
 
-        // materiály + uzly
-        for (int z = 0; z < 6; z++)
+        // materiály + uzly: jeden MeshInstance3D na zónu A bunku, origin v strede
+        // bunky (vrcholy sú lokálne), aby dištančný culling vedel vynechať štvrť
+        var zoneMats = new StandardMaterial3D[6];
+        var roofMats = new StandardMaterial3D[6];
+        int drawn = 0;
+        foreach (var kv in Batches)
         {
-            var walls = batches[z].Walls.Commit();
-            if (walls != null && walls.GetSurfaceCount() > 0)
-            {
-                var mi = new MeshInstance3D { Name = $"Budovy_{z}", Mesh = walls };
-                mi.MaterialOverride = ZoneMaterial(z);
-                parent.AddChild(mi);
-            }
-            var roofs = batches[z].Roofs.Commit();
-            if (roofs != null && roofs.GetSurfaceCount() > 0)
-            {
-                var mi = new MeshInstance3D { Name = $"Strechy_{z}", Mesh = roofs };
-                mi.MaterialOverride = RoofMaterial(z);
-                parent.AddChild(mi);
-            }
+            int z = kv.Key.Zone;
+            var b = kv.Value;
+            zoneMats[z] ??= ZoneMaterial(z);
+            roofMats[z] ??= RoofMaterial(z);
+            drawn += AddChunk(parent, b, "Budovy", b.Walls, zoneMats[z]);
+            drawn += AddChunk(parent, b, "Strechy", b.Roofs, roofMats[z]);
         }
 
         if (collisionFaces.Count > 0)
@@ -168,7 +183,45 @@ public static class BuildingBuilder
             body.AddChild(new CollisionShape3D { Shape = shape });
             parent.AddChild(body);
         }
-        GD.Print($"[budovy] {built} zbatchovaných, {skipped} preskočených · bez kolízie na trase {routeSkipped} · kolízne trojuholníky {collisionFaces.Count / 3}");
+        GD.Print($"[budovy] {built} zbatchovaných, {skipped} preskočených · bez kolízie na trase {routeSkipped} · " +
+                 $"kolízne trojuholníky {collisionFaces.Count / 3} · {drawn} chunkoch po {ChunkCell} m");
+    }
+
+    /// <summary>Commitne stenu alebo strechu jednej bunky; vráti 1 ak uzol vznikol.
+    /// Vrcholy posúva o −Center ručne (SurfaceTool nemá transform), normály, UV
+    /// aj vertex farby ostávajú nedotknuté.</summary>
+    private static int AddChunk(Node3D parent, Batch b, string prefix, SurfaceTool st, Material mat)
+    {
+        int cx = Mathf.RoundToInt(b.Center.X / ChunkCell - 0.5f);
+        int cz = Mathf.RoundToInt(b.Center.Z / ChunkCell - 0.5f);
+        var mesh = CommitShifted(st, b.Center);
+        if (mesh == null) return 0;
+        var mi = new MeshInstance3D
+        {
+            Name = $"{prefix}_{cx}_{cz}",
+            Mesh = mesh,
+            Position = b.Center,
+            MaterialOverride = mat,
+        };
+        parent.AddChild(mi);
+        WorldCulling.Register(mi);
+        return 1;
+    }
+
+    /// <summary>Commitne SurfaceTool a posunie vrcholy o −offset, aby uzol mohol
+    /// sedieť v strede chunku. Normály, UV a farby sa nemenia.</summary>
+    private static ArrayMesh CommitShifted(SurfaceTool st, Vector3 offset)
+    {
+        var arrays = st.CommitToArrays();
+        if (arrays == null) return null;
+        var verts = arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array();
+        if (verts.Length == 0) return null;
+        for (int i = 0; i < verts.Length; i++)
+            verts[i] = new Vector3(verts[i].X - offset.X, verts[i].Y - offset.Y, verts[i].Z - offset.Z);
+        arrays[(int)Mesh.ArrayType.Vertex] = verts;
+        var mesh = new ArrayMesh();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        return mesh;
     }
 
     // Budovy priamo na trase 513 ostávajú VYKRESLENÉ (všetkých 6 181), ale bez

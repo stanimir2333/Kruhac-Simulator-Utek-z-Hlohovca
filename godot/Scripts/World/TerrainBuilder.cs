@@ -3,12 +3,17 @@ using Godot;
 namespace Kruhac;
 
 /// <summary>
-/// Vykreslí DEM mriežku 513x513 ako ArrayMesh s hladkými normálami a
-/// HeightMapShape3D kolíziou. Materiál je splatovaný PBR shader
-/// (tráva/zem/šuter podľa sklonu a výšky).
+/// Vykreslí DEM mriežku 513x513 po častiach 8x8 (64x64 buniek), aby frustum
+/// a dištančný culling vedeli vynechať terén za chrbtom a v diaľke. Každý chunk
+/// má origin v strede svojej časti a vrcholy lokálne (zdieľané hrany sú
+/// duplikované). UV ostáva vo svetových súradniciach presne ako predtým —
+/// shader aj tak počíta textúry z world_pos. Kolízia je jedna
+/// HeightMapShape3D nad celou mriežkou, nezmenená.
 /// </summary>
 public static class TerrainBuilder
 {
+    private const int Chunks = 8;   // 8x8 chunkoch, každý 64x64 buniek
+
     public static MeshInstance3D Build(HeightField hf, Node3D parent)
     {
         int seg = GameConfig.TerrainSegments;
@@ -17,7 +22,7 @@ public static class TerrainBuilder
         float x0 = hf.Bounds.X, z0 = hf.Bounds.Y;
         float cw = hf.CellW, cd = hf.CellD;
 
-        // 1) hladké normály z centralných diferencií
+        // 1) hladké normály z centralných diferencií (globálna mriežka)
         var normals = new Vector3[w * w];
         for (int iz = 0; iz < w; iz++)
         {
@@ -33,32 +38,57 @@ public static class TerrainBuilder
             }
         }
 
-        // 2) dva trojuholníky na bunku
-        var st = new SurfaceTool();
-        st.Begin(Mesh.PrimitiveType.Triangles);
-        for (int iz = 0; iz < seg; iz++)
+        // 2) jeden ShaderMaterial pre všetky chunky (nie 64 inštancií)
+        var mat = BuildMaterial();
+
+        int cells = seg / Chunks;   // 64 buniek na chunk
+        int totalVerts = 0;
+        MeshInstance3D first = null;
+        for (int cz = 0; cz < Chunks; cz++)
         {
-            for (int ix = 0; ix < seg; ix++)
+            for (int cx = 0; cx < Chunks; cx++)
             {
-                int a = iz * w + ix;
-                int b = iz * w + ix + 1;
-                int c = (iz + 1) * w + ix;
-                int d = (iz + 1) * w + ix + 1;
-                AddVertex(st, grid, normals, w, a, x0, z0, cw, cd);
-                AddVertex(st, grid, normals, w, c, x0, z0, cw, cd);
-                AddVertex(st, grid, normals, w, b, x0, z0, cw, cd);
-                AddVertex(st, grid, normals, w, b, x0, z0, cw, cd);
-                AddVertex(st, grid, normals, w, c, x0, z0, cw, cd);
-                AddVertex(st, grid, normals, w, d, x0, z0, cw, cd);
+                int ix0 = cx * cells, iz0 = cz * cells;
+                int ix1 = ix0 + cells, iz1 = iz0 + cells;
+                // stred chunku vo svetových súradniciach; Y ostáva 0
+                var center = new Vector3(x0 + (ix0 + cells * 0.5f) * cw, 0f,
+                                         z0 + (iz0 + cells * 0.5f) * cd);
+
+                var st = new SurfaceTool();
+                st.Begin(Mesh.PrimitiveType.Triangles);
+                for (int iz = iz0; iz < iz1; iz++)
+                {
+                    for (int ix = ix0; ix < ix1; ix++)
+                    {
+                        int a = iz * w + ix;
+                        int b = iz * w + ix + 1;
+                        int c = (iz + 1) * w + ix;
+                        int d = (iz + 1) * w + ix + 1;
+                        AddVertex(st, grid, normals, w, a, x0, z0, cw, cd, center);
+                        AddVertex(st, grid, normals, w, c, x0, z0, cw, cd, center);
+                        AddVertex(st, grid, normals, w, b, x0, z0, cw, cd, center);
+                        AddVertex(st, grid, normals, w, b, x0, z0, cw, cd, center);
+                        AddVertex(st, grid, normals, w, c, x0, z0, cw, cd, center);
+                        AddVertex(st, grid, normals, w, d, x0, z0, cw, cd, center);
+                    }
+                }
+                st.GenerateTangents();
+                ArrayMesh mesh = st.Commit();
+                totalVerts += (cells + 1) * (cells + 1);
+
+                var mi = new MeshInstance3D
+                {
+                    Name = $"Terén_X{cx}_Z{cz}",
+                    Mesh = mesh,
+                    Position = center,
+                    MaterialOverride = mat,
+                    CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                };
+                parent.AddChild(mi);
+                WorldCulling.Register(mi);
+                first ??= mi;
             }
         }
-        st.GenerateTangents();
-        ArrayMesh mesh = st.Commit();
-
-        var mi = new MeshInstance3D { Name = "Terén", Mesh = mesh };
-        mi.MaterialOverride = BuildMaterial();
-        mi.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off;
-        parent.AddChild(mi);
 
         // 3) kolízia: HeightMapShape3D (rozmery mriežky, mierkované na metre)
         var body = new StaticBody3D { Name = "TerénKolízia" };
@@ -77,18 +107,20 @@ public static class TerrainBuilder
         body.AddChild(cs);
         parent.AddChild(body);
 
-        GD.Print($"[terén] mesh {w * w} vrcholov, kolízia HeightMapShape3D {w}x{w}");
-        return mi;
+        GD.Print($"[terén] mesh {totalVerts} vrcholov v {Chunks * Chunks} chunkoch ({cells}x{cells} buniek), kolízia HeightMapShape3D {w}x{w}");
+        return first;
     }
 
     private static void AddVertex(SurfaceTool st, float[] grid, Vector3[] normals, int w,
-                                  int idx, float x0, float z0, float cw, float cd)
+                                  int idx, float x0, float z0, float cw, float cd, Vector3 center)
     {
         int ix = idx % w, iz = idx / w;
         var pos = new Vector3(x0 + ix * cw, grid[idx], z0 + iz * cd);
         st.SetNormal(normals[idx]);
+        // UV zostáva vo svetových súradniciach, nie lokálnych
         st.SetUV(new Vector2(pos.X * 0.05f, pos.Z * 0.05f));
-        st.AddVertex(pos);
+        // SurfaceTool nemá SetTransform — posun na lokálne súradnice chunku ide ručne
+        st.AddVertex(pos - center);
     }
 
     private static ShaderMaterial BuildMaterial()

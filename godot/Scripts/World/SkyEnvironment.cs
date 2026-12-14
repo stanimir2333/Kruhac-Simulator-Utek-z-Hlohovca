@@ -16,6 +16,7 @@ public static class SkyEnvironment
     private static ReflectionProbe _probe;
     private static MeshInstance3D _water;
     private static float _appliedQ = -1f;
+    private static float _appliedDist = -1f;
 
     public static (DirectionalLight3D Sun, DirectionalLight3D Moon, Godot.Environment Env) Build(Node3D parent)
     {
@@ -69,12 +70,17 @@ public static class SkyEnvironment
             GlowHdrThreshold = 1.15f,
 
             FogEnabled = true,
-            FogMode = Godot.Environment.FogModeEnum.Exponential,
+            // Depth hmla: do 12 % doľahu je čisto, na konci doľahu úplne hustá.
+            // Nič za ňou sa nevykresľuje (kamera.Far + WorldCulling).
+            FogMode = Godot.Environment.FogModeEnum.Depth,
             FogLightColor = new Color(0.68f, 0.76f, 0.84f),
             FogLightEnergy = 0.9f,
-            FogDensity = 0.00012f,
-            FogAerialPerspective = 0.55f,
-            FogSkyAffect = 0.25f,
+            FogDensity = 0.0044f,
+            FogDepthBegin = 60f,
+            FogDepthEnd = 500f,
+            FogDepthCurve = 1.35f,
+            FogAerialPerspective = 0.45f,
+            FogSkyAffect = 0.15f,
 
             VolumetricFogEnabled = true,
             VolumetricFogDensity = 0.0011f,
@@ -137,6 +143,25 @@ public static class SkyEnvironment
             Apply(q);
         }
         if (_probe != null) _probe.GlobalPosition = focus;
+        ApplyDistance(GameConfig.RenderDistance);
+    }
+
+    /// <summary>Doľah/hmla zo settings: hmla zhustne presne na konci doľahu,
+    /// kamera aj visibility range končia tesne za ňou.</summary>
+    private static void ApplyDistance(float distance)
+    {
+        if (_env == null) return;
+        distance = Mathf.Clamp(distance, GameConfig.MinRenderDistance, GameConfig.MaxRenderDistance);
+        if (Mathf.IsEqualApprox(distance, _appliedDist)) return;
+        _appliedDist = distance;
+        _env.FogMode = Godot.Environment.FogModeEnum.Depth;
+        _env.FogDepthBegin = distance * 0.12f;
+        _env.FogDepthEnd = distance * 0.95f;
+        _env.FogDepthCurve = 1.35f;
+        _env.FogDensity = 2.2f / distance; // fallback pre staré uložené scény
+        _env.VolumetricFogLength = Mathf.Min(160f, distance * 0.45f);
+        if (_sun != null)
+            _sun.DirectionalShadowMaxDistance = Mathf.Min(_sun.DirectionalShadowMaxDistance, distance * 0.8f);
     }
 
     private static void Apply(float q)
@@ -144,24 +169,24 @@ public static class SkyEnvironment
         if (_env == null) return;
 
         // ---------- SSR odrazy: kroky a dosah rastú s kvalitou ----------
-        _env.SsrEnabled = q >= 0.15f;
+        _env.SsrEnabled = q >= 0.45f;
         _env.SsrMaxSteps = Mathf.RoundToInt(Mathf.Lerp(12f, 72f, q));
         _env.SsrFadeIn = Mathf.Lerp(0.30f, 0.10f, q);
-        _env.SsrFadeOut = Mathf.Lerp(10f, 60f, q);
+        _env.SsrFadeOut = Mathf.Min(Mathf.Lerp(10f, 60f, q), GameConfig.RenderDistance * 0.8f);
         _env.SsrDepthTolerance = Mathf.Lerp(0.20f, 0.05f, q);
 
         // ---------- tienenie okolia: SSAO + SSIL ----------
-        _env.SsaoEnabled = q >= 0.10f;
+        _env.SsaoEnabled = q >= 0.25f;
         _env.SsaoRadius = Mathf.Lerp(1.0f, 2.3f, q);
         _env.SsaoIntensity = 1.65f * Mathf.Lerp(0.45f, 1.1f, q);
-        _env.SsilEnabled = q >= 0.35f;
+        _env.SsilEnabled = q >= 0.55f;
         _env.SsilRadius = Mathf.Lerp(3.5f, 8f, q);
         _env.SsilIntensity = 1.5f * Mathf.Lerp(0.3f, 1.0f, q);
 
         // ---------- globálne osvetlenie (SDFGI) len na extrémnej kvalite ----------
-        _env.SdfgiEnabled = q >= 0.80f;
+        _env.SdfgiEnabled = q >= 0.90f;
         _env.SdfgiEnergy = Mathf.Lerp(0.9f, 1.35f, q);
-        _env.SdfgiMaxDistance = Mathf.Lerp(140f, 280f, q);
+        _env.SdfgiMaxDistance = Mathf.Min(Mathf.Lerp(140f, 280f, q), GameConfig.RenderDistance);
 
         // ---------- glow: CycleBloom prepisuje GlowIntensity, meníme len Strength/Bloom ----------
         _env.GlowStrength = Mathf.Lerp(0.7f, 1.55f, q);
@@ -169,14 +194,15 @@ public static class SkyEnvironment
         _env.GlowHdrThreshold = Mathf.Lerp(1.35f, 1.05f, q);
 
         // ---------- volumetrická hmla: na najnižšej kvalite vypnutá ----------
-        _env.VolumetricFogEnabled = q >= 0.25f;
+        _env.VolumetricFogEnabled = q >= 0.45f;
         _env.VolumetricFogDensity = 0.0011f * Mathf.Lerp(0.6f, 1.3f, q);
+        _env.VolumetricFogLength = Mathf.Min(160f, GameConfig.RenderDistance * 0.45f);
 
         // ---------- tiene smerového svetla ----------
         if (_sun != null)
         {
             _sun.ShadowBlur = Mathf.Lerp(0.6f, 2.0f, q);
-            _sun.DirectionalShadowMaxDistance = Mathf.Lerp(150f, 460f, q);
+            _sun.DirectionalShadowMaxDistance = Mathf.Min(Mathf.Lerp(150f, 460f, q), GameConfig.RenderDistance * 0.8f);
             _sun.DirectionalShadowBlendSplits = true;
             var fq = q < 0.25f ? RenderingServer.ShadowQuality.Hard
                    : q < 0.50f ? RenderingServer.ShadowQuality.SoftLow

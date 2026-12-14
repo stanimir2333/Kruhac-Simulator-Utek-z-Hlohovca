@@ -43,10 +43,11 @@ public static class Labels
             NoDepthTest = false,
             DoubleSided = true,
             Shaded = false,
-            VisibilityRangeEnd = 1200f,
+            VisibilityRangeEnd = GameConfig.RenderDistance,
             VisibilityRangeEndMargin = 100f,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
         };
         parent.AddChild(lbl);
+        WorldCulling.Register(lbl);
     }
 }

@@ -6,20 +6,21 @@ namespace Kruhac;
 
 /// <summary>
 /// Cesty, trasa 513, chodníky, kruháče, železnica a zábradlie mosta.
-/// Všetko je zbatchované do niekoľkých ArrayMesh draw callov.
+/// Geometria ide do ChunkBatch buniek po 300 m (WorldCulling) — za doľahom
+/// a za kamerou sa nič nevykresľuje.
 /// Port src/world/roads.js (geometria pásov, šírky z OSM).
 /// </summary>
 public static class RoadBuilder
 {
     public static void Build(HeightField hf, OsmMap map, RoutePath route, Node3D parent)
     {
-        var asphalt = new SurfaceTool(); asphalt.Begin(Mesh.PrimitiveType.Triangles);
-        var routeSt = new SurfaceTool(); routeSt.Begin(Mesh.PrimitiveType.Triangles);
-        var walkSt = new SurfaceTool(); walkSt.Begin(Mesh.PrimitiveType.Triangles);
-        var dirtSt = new SurfaceTool(); dirtSt.Begin(Mesh.PrimitiveType.Triangles);
-        var railSt = new SurfaceTool(); railSt.Begin(Mesh.PrimitiveType.Triangles);
-        var metalSt = new SurfaceTool(); metalSt.Begin(Mesh.PrimitiveType.Triangles);
-        var curbSt = new SurfaceTool(); curbSt.Begin(Mesh.PrimitiveType.Triangles);
+        var asphalt = new ChunkBatch();
+        var routeSt = new ChunkBatch();
+        var walkSt = new ChunkBatch();
+        var dirtSt = new ChunkBatch();
+        var railSt = new ChunkBatch();
+        var metalSt = new ChunkBatch();
+        var curbSt = new ChunkBatch();
 
         int roadQuads = 0;
         // 1) mestské cesty z OSM (L[0] = polovičná šírka)
@@ -52,15 +53,11 @@ public static class RoadBuilder
         GD.Print($"[cesty] {map.Roads.Count} ciest z OSM · {roadQuads} segmentov");
     }
 
-    private static void AddMesh(Node3D parent, string name, SurfaceTool st, Material mat)
-    {
-        var mesh = st.Commit();
-        if (mesh == null || mesh.GetSurfaceCount() == 0) return;
-        parent.AddChild(new MeshInstance3D { Name = name, Mesh = mesh, MaterialOverride = mat });
-    }
+    private static void AddMesh(Node3D parent, string name, ChunkBatch st, Material mat)
+        => st.CommitAll(parent, name, mat);
 
     // ---------- pás pozdĺž polyline ----------
-    private static void Ribbon(SurfaceTool st, IReadOnlyList<Vector2> pts, float halfW,
+    private static void Ribbon(ChunkBatch st, IReadOnlyList<Vector2> pts, float halfW,
                                Func<Vector2, float> yAt, float uMeters, float vMeters)
     {
         if (pts.Count < 2) return;
@@ -79,48 +76,14 @@ public static class RoadBuilder
             var bR = new Vector3(b.X - n.X * halfW, yAt(b), b.Y - n.Y * halfW);
             float u0 = 0, u1 = halfW * 2 / uMeters;
             float v0 = dist / vMeters, v1 = (dist + len) / vMeters;
-            Quad(st, aL, aR, bR, bL, u0, u1, v0, v1);
+            st.Quad(aL, aR, bR, bL, u0, u1, v0, v1);
             dist += len;
         }
     }
 
-    private static void Quad(SurfaceTool st, Vector3 a, Vector3 b, Vector3 c, Vector3 d,
-                             float u0, float u1, float v0, float v1)
-    {
-        var n = (b - a).Cross(d - a).Normalized();
-        if (n.Y < 0) n = -n;
-        Vert(st, a, n, new Vector2(u0, v0));
-        Vert(st, b, n, new Vector2(u1, v0));
-        Vert(st, c, n, new Vector2(u1, v1));
-        Vert(st, a, n, new Vector2(u0, v0));
-        Vert(st, c, n, new Vector2(u1, v1));
-        Vert(st, d, n, new Vector2(u0, v1));
-    }
-
-    private static void Vert(SurfaceTool st, Vector3 p, Vector3 n, Vector2 uv)
-    {
-        st.SetNormal(n);
-        st.SetUV(uv);
-        st.AddVertex(p);
-    }
-
-    /// <summary>Quad so zadanou normálou (zvislé steny obruby — <see cref="Quad"/>
-    /// by im preklopil normálu nahor a líce by zmizli z pohľadu z cesty).</summary>
-    private static void QuadN(SurfaceTool st, Vector3 a, Vector3 b, Vector3 c, Vector3 d,
-                              Vector3 n, float u0, float u1, float v0, float v1)
-    {
-        if ((b - a).Cross(c - a).Dot(n) < 0) (b, d) = (d, b);
-        Vert(st, a, n, new Vector2(u0, v0));
-        Vert(st, b, n, new Vector2(u1, v0));
-        Vert(st, c, n, new Vector2(u1, v1));
-        Vert(st, a, n, new Vector2(u0, v0));
-        Vert(st, c, n, new Vector2(u1, v1));
-        Vert(st, d, n, new Vector2(u0, v1));
-    }
-
     // ---------- trasa ----------
-    private static void BuildRoute(HeightField hf, RoutePath route, SurfaceTool road, SurfaceTool walk,
-                                   SurfaceTool metal, SurfaceTool curb)
+    private static void BuildRoute(HeightField hf, RoutePath route, ChunkBatch road, ChunkBatch walk,
+                                   ChunkBatch metal, ChunkBatch curb)
     {
         const float halfW = 3.5f;
         const float curbW = 0.30f;
@@ -165,19 +128,19 @@ public static class RoadBuilder
         for (int i = 1; i <= n; i++)
         {
             float v0 = (i - 1) * step / 12f, v1 = i * step / 12f;
-            Quad(road, left[i - 1], right[i - 1], right[i], left[i], 0, 1, v0, v1);
-            Quad(walk, lWalkL[i - 1], lWalkR[i - 1], lWalkR[i], lWalkL[i], 0, 1, v0, v1);
-            Quad(walk, rWalkL[i - 1], rWalkR[i - 1], rWalkR[i], rWalkL[i], 0, 1, v0, v1);
+            road.Quad(left[i - 1], right[i - 1], right[i], left[i], 0, 1, v0, v1);
+            walk.Quad(lWalkL[i - 1], lWalkR[i - 1], lWalkR[i], lWalkL[i], 0, 1, v0, v1);
+            walk.Quad(rWalkL[i - 1], rWalkR[i - 1], rWalkR[i], rWalkL[i], 0, 1, v0, v1);
 
             // obruba: zvislá čelná stena + horná plocha, obě strany
             float u0 = (i - 1) * step / 2f, u1 = i * step / 2f;
             float ch = Mathf.Cos(route.Heading[i]), sh = Mathf.Sin(route.Heading[i]);
-            QuadN(curb, lCurbA[i - 1], lCurbA[i], lCurbB[i], lCurbB[i - 1],
+            curb.QuadN(lCurbA[i - 1], lCurbA[i], lCurbB[i], lCurbB[i - 1],
                 new Vector3(ch, 0, -sh), u0, u1, 0, 0.19f);
-            QuadN(curb, lCurbB[i - 1], lCurbB[i], lCurbC[i], lCurbC[i - 1], Vector3.Up, u0, u1, 0, 0.30f);
-            QuadN(curb, rCurbA[i], rCurbA[i - 1], rCurbB[i - 1], rCurbB[i],
+            curb.QuadN(lCurbB[i - 1], lCurbB[i], lCurbC[i], lCurbC[i - 1], Vector3.Up, u0, u1, 0, 0.30f);
+            curb.QuadN(rCurbA[i], rCurbA[i - 1], rCurbB[i - 1], rCurbB[i],
                 new Vector3(-ch, 0, sh), u0, u1, 0, 0.19f);
-            QuadN(curb, rCurbC[i - 1], rCurbC[i], rCurbB[i], rCurbB[i - 1], Vector3.Up, u0, u1, 0, 0.30f);
+            curb.QuadN(rCurbC[i - 1], rCurbC[i], rCurbB[i], rCurbB[i - 1], Vector3.Up, u0, u1, 0, 0.30f);
         }
 
         // zábradlie mosta: zvislé pásy po oboch stranách mostovky
@@ -199,14 +162,14 @@ public static class RoadBuilder
                     Vector3 b = new(p1.X + r1.X, y1 + 0.2f, p1.Y + r1.Y);
                     Vector3 c = b + Vector3.Up * 1.1f;
                     Vector3 d = a + Vector3.Up * 1.1f;
-                    Quad(metal, a, b, c, d, 0, 1, 0, 1);
+                    metal.Quad(a, b, c, d, 0, 1, 0, 1);
                 }
             }
         }
     }
 
     // ---------- kruháče ----------
-    private static void BuildRoundabout(HeightField hf, Roundabout rb, SurfaceTool asphalt, SurfaceTool green)
+    private static void BuildRoundabout(HeightField hf, Roundabout rb, ChunkBatch asphalt, ChunkBatch green)
     {
         const int seg = 48;
         float outer = rb.Radius;
@@ -220,13 +183,13 @@ public static class RoadBuilder
         for (int i = 0; i < seg; i++)
         {
             float a0 = i / (float)seg * Mathf.Tau, a1 = (i + 1) / (float)seg * Mathf.Tau;
-            Quad(asphalt, At(outer, a0, 0.08f), At(inner, a0, 0.08f), At(inner, a1, 0.08f), At(outer, a1, 0.08f), 0, 1, 0, 1);
-            Quad(green, At(inner, a0, 0.12f), At(1.5f, a0, 0.12f), At(1.5f, a1, 0.12f), At(inner, a1, 0.12f), 0, 1, 0, 1);
+            asphalt.Quad(At(outer, a0, 0.08f), At(inner, a0, 0.08f), At(inner, a1, 0.08f), At(outer, a1, 0.08f), 0, 1, 0, 1);
+            green.Quad(At(inner, a0, 0.12f), At(1.5f, a0, 0.12f), At(1.5f, a1, 0.12f), At(inner, a1, 0.12f), 0, 1, 0, 1);
         }
     }
 
     // ---------- železnica ----------
-    private static void BuildRail(HeightField hf, List<Vector2> pts, SurfaceTool ballast, SurfaceTool rails)
+    private static void BuildRail(HeightField hf, List<Vector2> pts, ChunkBatch ballast, ChunkBatch rails)
     {
         if (pts.Count < 2) return;
         Ribbon(ballast, pts, 2.4f, p => hf.GetHeight(p.X, p.Y) + 0.10f, 4f, 4f);

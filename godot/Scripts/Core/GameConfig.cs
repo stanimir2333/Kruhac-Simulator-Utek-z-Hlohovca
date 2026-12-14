@@ -115,5 +115,17 @@ public static class GameConfig
     public static float PedDensity = 1f;     // multiplikátor počtu chodcov
 
     // ---------- GRAFIKA (nastavenia) ----------
-    public static float GraphicsQuality = 1f; // 0..1, ovplyvňuje odrazy a osvetlenie
+    public static float GraphicsQuality = 0.85f; // 0..1, ovplyvňuje odrazy a osvetlenie
+
+    // ---------- DOĽAH / HMLA (nastavenia) ----------
+    // Default ~500 m: kamera aj visibility range končia v hmle, nič za ňou sa
+    // nevykresľuje. Na starších telefónoch stačí stiahnuť na 200–300 m.
+    public const float DefaultRenderDistance = 500f;
+    public const float MinRenderDistance = 150f;
+    public const float MaxRenderDistance = 2500f;
+    public static float RenderDistance = DefaultRenderDistance;
+
+    /// <summary>Beží hra na telefóne/tablete? Nastavuje Main pred SettingsPanel.Init.</summary>
+    public static bool Mobile;
+    public static float DefaultGraphicsQuality => Mobile ? 0.30f : 0.80f;
 }

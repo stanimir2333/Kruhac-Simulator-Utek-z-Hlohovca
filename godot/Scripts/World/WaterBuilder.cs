@@ -13,8 +13,7 @@ public static class WaterBuilder
 {
     public static MeshInstance3D Build(HeightField hf, OsmMap map, Node3D parent)
     {
-        var st = new SurfaceTool();
-        st.Begin(Mesh.PrimitiveType.Triangles);
+        var batch = new ChunkBatch();
         int strips = 0;
         int quads = 0;
 
@@ -44,7 +43,7 @@ public static class WaterBuilder
             {
                 float seg = pts[i].DistanceTo(pts[i - 1]);
                 float v0 = dist / 18f, v1 = (dist + seg) / 18f;
-                Quad(st, left[i - 1], right[i - 1], right[i], left[i], v0, v1);
+                batch.QuadN(left[i - 1], right[i - 1], right[i], left[i], Vector3.Up, 0f, 1f, v0, v1);
                 quads++;
                 dist += seg;
             }
@@ -52,35 +51,10 @@ public static class WaterBuilder
         }
 
         if (quads == 0) return null;
-        var mesh = st.Commit();
-        var mi = new MeshInstance3D
-        {
-            Name = "Váh",
-            Mesh = mesh,
-            MaterialOverride = BuildMaterial(),
-            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
-        };
-        parent.AddChild(mi);
+        // jeden zdieľaný materiál pre všetky chunky; prvý uzol slúži SkyEnvironment
+        var first = batch.CommitAll(parent, "Váh", BuildMaterial());
         GD.Print($"[voda] {strips} pásov hladiny");
-        return mi;
-    }
-
-    private static void Quad(SurfaceTool st, Vector3 a, Vector3 b, Vector3 c, Vector3 d, float v0, float v1)
-    {
-        var n = Vector3.Up;
-        Vert(st, a, n, new Vector2(0, v0));
-        Vert(st, b, n, new Vector2(1, v0));
-        Vert(st, c, n, new Vector2(1, v1));
-        Vert(st, a, n, new Vector2(0, v0));
-        Vert(st, c, n, new Vector2(1, v1));
-        Vert(st, d, n, new Vector2(0, v1));
-    }
-
-    private static void Vert(SurfaceTool st, Vector3 p, Vector3 n, Vector2 uv)
-    {
-        st.SetNormal(n);
-        st.SetUV(uv);
-        st.AddVertex(p);
+        return first;
     }
 
     private static ShaderMaterial BuildMaterial()

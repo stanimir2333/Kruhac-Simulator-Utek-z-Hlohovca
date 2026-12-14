@@ -53,12 +53,16 @@ public partial class Main : Node3D
     private int _shotFrames;
     private float _shotTime;
     private bool _shotCamReady;
+    private float _appliedGfx = -1f;
+    private float _appliedFar = -1f;
 
     public override void _Ready()
     {
         GD.Print("Kruháč Simulator: Útek z Hlohovca · Godot port");
+        GameConfig.Mobile = OS.HasFeature("mobile") || OS.HasFeature("android") || OS.HasFeature("ios");
 
         // ---------- svet z pôvodných dát ----------
+        WorldCulling.Clear();
         World = MapLoader.Load();
         var map = World.Map;
         Route = new RoutePath(map.Route, map.RouteLength, map.Bridge, map.Streets, map.Roundabouts);
@@ -146,7 +150,7 @@ public partial class Main : Node3D
         _hud.ShowMenu(true);
 
         // ---------- kamera ----------
-        _camera = new Camera3D { Fov = 70, Near = 0.15f, Far = 9000 };
+        _camera = new Camera3D { Fov = 70, Near = 0.15f, Far = GameConfig.RenderDistance + 30f };
         AddChild(_camera);
         _camera.MakeCurrent();
         // kampaň: až teraz máme kameru — setup manageru + minimáp
@@ -423,8 +427,27 @@ public partial class Main : Node3D
     public override void _Process(double delta)
     {
         float dt = Mathf.Min((float)delta, 0.05f);
+        // ---------- doľah/hmla: kamera končí v hmle, chunky za ňou sa neposielajú do renderu ----------
+        WorldCulling.Apply(GameConfig.RenderDistance);
+        if (_camera != null)
+        {
+            float far = GameConfig.RenderDistance + 30f;
+            if (!Mathf.IsEqualApprox(far, _appliedFar)) { _appliedFar = far; _camera.Far = far; }
+        }
         // ---------- kvalita grafiky (poll nastavení) + dotykové ovládanie ----------
-        SkyEnvironment.UpdateQuality(GameConfig.GraphicsQuality,
+        float q = GameConfig.GraphicsQuality;
+        if (!Mathf.IsEqualApprox(q, _appliedGfx))
+        {
+            _appliedGfx = q;
+            var vp = GetViewport();
+            if (vp != null)
+            {
+                // staršie telefony: 3D scéna v menšom rozlíšení, bez MSAA
+                vp.Scaling3DScale = Mathf.Lerp(0.55f, 1f, q);
+                vp.Msaa3D = q < 0.2f ? Viewport.Msaa.Disabled : Viewport.Msaa.Msaa2X;
+            }
+        }
+        SkyEnvironment.UpdateQuality(q,
             new Vector3(_player.X, _player.Y + 24f, _player.Z));
         if (_touch != null)
         {

@@ -159,16 +159,11 @@ public static class VegetationBuilder
         for (int a = 0; a < 3; a++)
         {
             if (lists[a].Count == 0) continue;
-            var trunks = Instances($"Kmeny{a}", broadArch[a].Bark, lists[a], barkMats[a], false);
-            var crowns = Instances($"Koruny{a}", broadArch[a].Leaves, lists[a], leafMat, true);
-            parent.AddChild(trunks);
-            parent.AddChild(crowns);
-            first ??= crowns;
+            Instances(parent, $"Kmeny{a}", broadArch[a].Bark, lists[a], barkMats[a], false);
+            first ??= Instances(parent, $"Koruny{a}", broadArch[a].Leaves, lists[a], leafMat, true);
         }
-        var coniferTrunk = Instances("SmrekyKmeny", coniferArch.Bark, lists[3], coniferBarkMat, false);
-        var coniferCrown = Instances("Smreky", coniferArch.Leaves, lists[3], leafMat, true);
-        parent.AddChild(coniferTrunk);
-        parent.AddChild(coniferCrown);
+        Instances(parent, "SmrekyKmeny", coniferArch.Bark, lists[3], coniferBarkMat, false);
+        Instances(parent, "Smreky", coniferArch.Leaves, lists[3], leafMat, true);
 
         // ---------- padajúce listy okolo hráča ----------
         var leafFx = new TreeLeafSystem();
@@ -181,29 +176,62 @@ public static class VegetationBuilder
         return first;
     }
 
-    private static MultiMeshInstance3D Instances(string name, ArrayMesh mesh,
+    /// <summary>Stromy po bunkách 300 m (WorldCulling): jeden MultiMesh na bunku
+    /// s originom v jej strede a lokálnymi transformmi inštancií, inak by jediný
+    /// celosvetový MultiMesh posielal do renderu všetkých ~7 800 stromov vždy.</summary>
+    private static MultiMeshInstance3D Instances(Node3D parent, string name, ArrayMesh mesh,
                                                  List<(Transform3D Xf, Color Col)> list,
                                                  Material mat, bool colored)
     {
-        var mm = new MultiMesh
+        var cells = new Dictionary<long, (Vector3 Center, List<(Transform3D Xf, Color Col)> Items)>();
+        foreach (var item in list)
         {
-            TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
-            UseColors = colored,
-            Mesh = mesh,
-            InstanceCount = list.Count,
-        };
-        for (int i = 0; i < list.Count; i++)
-        {
-            mm.SetInstanceTransform(i, list[i].Xf);
-            if (colored) mm.SetInstanceColor(i, list[i].Col);
+            var o = item.Xf.Origin;
+            int cx = Mathf.FloorToInt(o.X / ChunkBatch.Cell);
+            int cz = Mathf.FloorToInt(o.Z / ChunkBatch.Cell);
+            long key = ((long)cx << 32) ^ (uint)cz;
+            if (!cells.TryGetValue(key, out var cell))
+            {
+                cell = (new Vector3((cx + 0.5f) * ChunkBatch.Cell, 0f, (cz + 0.5f) * ChunkBatch.Cell),
+                        new List<(Transform3D, Color)>());
+                cells[key] = cell;
+            }
+            cell.Items.Add(item);
         }
-        return new MultiMeshInstance3D
+
+        MultiMeshInstance3D first = null;
+        foreach (var kv in cells)
         {
-            Name = name,
-            Multimesh = mm,
-            MaterialOverride = mat,
-            CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
-        };
+            var center = kv.Value.Center;
+            var items = kv.Value.Items;
+            var mm = new MultiMesh
+            {
+                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                UseColors = colored,
+                Mesh = mesh,
+                InstanceCount = items.Count,
+            };
+            for (int i = 0; i < items.Count; i++)
+            {
+                var xf = items[i].Xf;
+                mm.SetInstanceTransform(i, new Transform3D(xf.Basis, xf.Origin - center));
+                if (colored) mm.SetInstanceColor(i, items[i].Col);
+            }
+            var mmi = new MultiMeshInstance3D
+            {
+                Name = name,
+                Multimesh = mm,
+                MaterialOverride = mat,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
+                Position = center,
+                // lokálna AABB bunky: frustum culling bez tohoto berie celý svet
+                CustomAabb = new Aabb(new Vector3(-160f, -5f, -160f), new Vector3(320f, 45f, 320f)),
+            };
+            parent.AddChild(mmi);
+            WorldCulling.Register(mmi);
+            first ??= mmi;
+        }
+        return first;
     }
 
     // ---------- PROCEDURÁLNA KORUNA ----------
