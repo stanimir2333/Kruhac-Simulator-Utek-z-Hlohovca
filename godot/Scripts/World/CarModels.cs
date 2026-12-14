@@ -157,6 +157,7 @@ public static class CarModels
         public readonly List<Vector3> P = new();
         public readonly List<Vector3> N = new();
         public readonly List<Color> C = new();
+        public readonly List<Vector2> T = new();   // UV — iba ŠPZ; prázdne = bez mapovania
 
         public void Tri(Vector3 a, Vector3 b, Vector3 c, Color col)
         {
@@ -182,6 +183,19 @@ public static class CarModels
         {
             TriN(a, b, c, n, n, n, col);
             TriN(a, c, d, n, n, n, col);
+        }
+
+        /// <summary>Stvoruholník s UV mapovaním (predná stena ŠPZ). Geometria
+        /// musí obsahovať VÝHRADNE UV quady — inak sa mapovanie poplies.</summary>
+        public void QuadUv(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 n, Color col,
+                           Vector2 ta, Vector2 tb, Vector2 tc, Vector2 td)
+        {
+            void V(Vector3 p, Vector3 nn, Color cc, Vector2 t)
+            {
+                P.Add(p); N.Add(nn); C.Add(cc); T.Add(t);
+            }
+            V(a, n, col, ta); V(b, n, col, tb); V(c, n, col, tc);
+            V(a, n, col, ta); V(c, n, col, tc); V(d, n, col, td);
         }
 
         /// <summary>Rúra medzi dvoma bodmi (volant, lúče) — kužeľový prierez.</summary>
@@ -247,6 +261,7 @@ public static class CarModels
         var amber = new Geo();
         var interior = new Geo();
         var shadow = new Geo();
+        var plate = new Geo();
         var cb = cfg.Cabin;
 
         // karoséria: hladký loft s vyšším počtom obvodových bodov
@@ -270,14 +285,14 @@ public static class CarModels
         }
 
         // nárazníky, mriežka, svetlá, ŠPZ
-        EndCap(paint, metal, rubber, lens, tail, amber, cfg.Front, 1, cfg.Head);
-        EndCap(paint, metal, rubber, lens, tail, amber, cfg.Rear, -1, cfg.Brake);
+        EndCap(paint, metal, rubber, lens, tail, amber, plate, cfg.Front, 1, cfg.Head);
+        EndCap(paint, metal, rubber, lens, tail, amber, plate, cfg.Rear, -1, cfg.Brake);
 
         Trim(paint, metal, rubber, amber, cfg);
         Cabin(interior, cfg);
         ContactShadow(shadow, cfg.Rear.Z, cfg.Front.Z, cfg.Front.W * 0.5f);
 
-        return Commit(paint, glass, metal, rubber, lens, tail, amber, interior, shadow);
+        return Commit(paint, glass, metal, rubber, lens, tail, amber, interior, shadow, plate);
     }
 
     /// <summary>Viditeľná kabína za tónovaným sklom: palubovka, volant, sedadlá.
@@ -361,18 +376,20 @@ public static class CarModels
     }
 
     private static ArrayMesh Commit(Geo paint, Geo glass, Geo metal, Geo rubber, Geo lens, Geo tail, Geo amber,
-                                    Geo interior, Geo shadow)
+                                    Geo interior, Geo shadow, Geo plate)
     {
         var mesh = new ArrayMesh();
         int surf = 0;
         AppendSurface(mesh, ref surf, paint, new StandardMaterial3D
         {
             VertexColorUseAsAlbedo = true,
-            Metallic = 0.10f,
-            Roughness = 0.42f,
+            // kovový lak: nižšia drsnosť + silnejší clearcoat — odlesky na
+            // kapote a boku robia auto „mokrým“, nie matným
+            Metallic = 0.15f,
+            Roughness = 0.32f,
             ClearcoatEnabled = true,
-            Clearcoat = 0.45f,
-            ClearcoatRoughness = 0.18f,
+            Clearcoat = 0.65f,
+            ClearcoatRoughness = 0.12f,
             // strešná kupola a spodok sú zložené z prstencov s vlastným
             // vinutím; obojstranný lak zaručí, že strecha nezmizne z pohľadu
             // zhora a cez otvor nevidno sedačky
@@ -392,7 +409,7 @@ public static class CarModels
         {
             VertexColorUseAsAlbedo = true,
             Metallic = 1.0f,
-            Roughness = 0.28f,
+            Roughness = 0.24f,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         });
         AppendSurface(mesh, ref surf, rubber, new StandardMaterial3D
@@ -446,6 +463,15 @@ public static class CarModels
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
             DisableReceiveShadows = true,
         });
+        // ŠPZ — textúrovaná značka (EU pás + znaky), posledný surface, aby
+        // hráčov override (0 = lak, 1 = sklo) ostal netknutý
+        AppendSurface(mesh, ref surf, plate, new StandardMaterial3D
+        {
+            AlbedoTexture = AssetTextures.LicensePlate(),
+            Roughness = 0.35f,
+            Metallic = 0.05f,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+        });
         return mesh;
     }
 
@@ -468,12 +494,14 @@ public static class CarModels
     private static void AppendSurface(ArrayMesh mesh, ref int surf, Geo g, Material mat)
     {
         if (g.P.Count == 0) return;
+        bool uv = g.T.Count == g.P.Count && g.T.Count > 0;
         var st = new SurfaceTool();
         st.Begin(Mesh.PrimitiveType.Triangles);
         for (int i = 0; i < g.P.Count; i++)
         {
             st.SetNormal(g.N[i]);
             st.SetColor(g.C[i]);
+            if (uv) st.SetUV(g.T[i]);
             st.AddVertex(g.P[i]);
         }
         st.Commit(mesh);
@@ -758,6 +786,25 @@ public static class CarModels
                   new Vector3(xr + side * 0.012f, c.Y - 0.028f, c.Z + 0.048f),
                   new Vector3(xr + side * 0.012f, c.Y - 0.028f, c.Z - 0.048f), Tone(0.55f));
 
+        // obruč ráfika: vyvýšený lem po obvode disku — ráfik bez neho vyzerá
+        // ako plochý papierový disk
+        const int rimSeg = 24;
+        var lipPrev = Vector3.Zero;
+        for (int i = 0; i <= rimSeg; i++)
+        {
+            float a = Mathf.Tau * i / rimSeg;
+            var p = new Vector3(xr + side * 0.012f, c.Y + Mathf.Sin(a) * rr, c.Z + Mathf.Cos(a) * rr);
+            if (i > 0) metal.Tube(lipPrev, p, 0.012f, 0.012f, ChromeCol, 5);
+            lipPrev = p;
+        }
+        // stredová matica + päť skrutiek (detail, ale čítateľný z 2 m)
+        for (int i = 0; i < 5; i++)
+        {
+            float ang = Mathf.Tau * i / 5f + 0.3f;
+            Box(metal, new Vector3(0.015f, 0.015f, 0.015f),
+                new Vector3(xr + side * 0.012f, c.Y + Mathf.Sin(ang) * rr * 0.30f, c.Z + Mathf.Cos(ang) * rr * 0.30f), Tone(0.50f));
+        }
+
         // brzdový kotúč za ráfikom (statický voči karosérii, ale vidno ho cez lúče)
         float xd = c.X - side * 0.045f;
         for (int i = 0; i < 12; i++)
@@ -783,7 +830,7 @@ public static class CarModels
     }
 
     // ---------- NÁRAZNÍK, MRIEŽKA, SVETLÁ, ŠPZ ----------
-    private static void EndCap(Geo paint, Geo metal, Geo rubber, Geo lens, Geo tail, Geo amber, EndSpec o, int dir, Vector3 L)
+    private static void EndCap(Geo paint, Geo metal, Geo rubber, Geo lens, Geo tail, Geo amber, Geo plate, EndSpec o, int dir, Vector3 L)
     {
         float zc = o.Z - dir * o.D * 0.5f;
         Box(paint, new Vector3(o.W, o.H, o.D), new Vector3(0, o.Y, zc), Tone(TonePaint));
@@ -814,7 +861,22 @@ public static class CarModels
         if (o.Plate)
         {
             Box(rubber, new Vector3(0.48f, 0.165f, 0.03f), new Vector3(0, o.Py, o.Z + dir * 0.01f), Tone(ToneDark));
-            Box(metal, new Vector3(0.42f, 0.105f, 0.02f), new Vector3(0, o.Py, o.Z + dir * 0.035f), Tone(0.82f));
+            // ŠPZ: textúrovaná predná stena (EÚ pás + znaky), nie holý plech —
+            // zrkadlenie pre zadnú stranu, aby znaky nečítali vopriaky
+            float pz = o.Z + dir * 0.027f;
+            const float hw = 0.21f, hh = 0.0525f;
+            var nrm = new Vector3(0, 0, dir);
+            var white = Tone(TonePaint);
+            var tA = new Vector2(0, 1); var tB = new Vector2(1, 1);
+            var tC = new Vector2(1, 0); var tD = new Vector2(0, 0);
+            if (dir > 0)
+                plate.QuadUv(new Vector3(-hw, o.Py - hh, pz), new Vector3(hw, o.Py - hh, pz),
+                             new Vector3(hw, o.Py + hh, pz), new Vector3(-hw, o.Py + hh, pz),
+                             nrm, white, tA, tB, tC, tD);
+            else
+                plate.QuadUv(new Vector3(hw, o.Py - hh, pz), new Vector3(-hw, o.Py - hh, pz),
+                             new Vector3(-hw, o.Py + hh, pz), new Vector3(hw, o.Py + hh, pz),
+                             nrm, white, tA, tB, tC, tD);
         }
         // smerovky na rohoch + bočné obrysové svetlo
         for (int sx = -1; sx <= 1; sx += 2)

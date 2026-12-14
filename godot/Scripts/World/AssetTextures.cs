@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Godot;
 
 namespace Kruhac;
@@ -75,12 +76,14 @@ public static class AssetTextures
         var rng = new RandomNumberGenerator { Seed = (ulong)seed };
         float S = size;
 
-        // omietka / panel: jemný šum + zvislé fľaky
+        // omietka / panel: jemný šum + zvislé fľaky + veľkoplošná škvrnitosť
         for (int y = 0; y < size; y++)
             for (int x = 0; x < size; x++)
             {
-                float n = rng.RandfRange(-0.022f, 0.022f);
+                float n = rng.RandfRange(-0.028f, 0.028f);
                 n += 0.012f * Mathf.Sin(y * 0.09f + x * 0.013f);
+                // pomalá škvrnitosť omietky — plochá farba pôsobí ako CRT pozadie
+                n += 0.020f * Mathf.Sin(x * 0.021f + seed * 0.7f) * Mathf.Sin(y * 0.017f + seed * 1.3f);
                 if (kind == FacadeKind.Industrial)
                     n += 0.03f * Mathf.Sin(x * 0.42f); // vlnitý plech
                 img.SetPixel(x, y, new Color(
@@ -95,10 +98,14 @@ public static class AssetTextures
                     img.SetPixel(x, y, c);
         }
 
+        // evidencia okien pre zvetrávanie (steky špiny pod parapetom)
+        var wins = new List<(int X0, int X1, int Y1)>();
+
         void Window(float cx, float cy, float w, float h, bool mullions, bool blinds)
         {
             int x0 = (int)(cx - w * 0.5f), x1 = (int)(cx + w * 0.5f);
             int y0 = (int)(cy - h * 0.5f), y1 = (int)(cy + h * 0.5f);
+            wins.Add((x0, x1, y1));
             // rám
             var frame = baseCol.Lightened(0.28f);
             Rect(x0 - 3, y0 - 3, x1 + 3, y1 + 3, frame);
@@ -161,6 +168,43 @@ public static class AssetTextures
                 Window(S * 0.25f, S * 0.38f, S * 0.16f, S * 0.44f, false, false);
                 Window(S * 0.75f, S * 0.38f, S * 0.16f, S * 0.44f, false, false);
                 break;
+        }
+
+        // ---------- zvetrávanie ----------
+        // špinavé steky pod oknami (dáždové stekanie z parapetu) + náhodné
+        // zvislé pramene špiny — bez nich vyzerá fasáda ako čerstvo natretá
+        foreach (var (wx0, wx1, wy1) in wins)
+        {
+            int cnt = 3 + (wx0 + wy1) % 3;
+            for (int s = 0; s < cnt; s++)
+            {
+                int sx = wx0 + (wx1 - wx0) * (s + 1) / (cnt + 1) + (wy1 * (s + 2) % 5) - 2;
+                int len = size / 8 + (wy1 * (s + 3) + wx0) % (size / 6);
+                for (int y = wy1 + 10; y < Mathf.Min(size, wy1 + 10 + len); y++)
+                {
+                    float f = 0.22f * (1f - (y - wy1 - 10) / (float)len);
+                    for (int dx = 0; dx < 2; dx++)
+                    {
+                        int px = Mathf.Clamp(sx + dx, 0, size - 1);
+                        var c = img.GetPixel(px, y);
+                        img.SetPixel(px, y, new Color(c.R * (1 - f), c.G * (1 - f), c.B * (1 - f)));
+                    }
+                }
+            }
+        }
+        // dažďové steky z hornej hrany modulu
+        for (int k = 0; k < size / 5; k++)
+        {
+            int sx = (int)(rng.Randf() * size);
+            int ys = (int)(rng.Randf() * size * 0.5f);
+            int len = (int)(size * (0.08f + rng.Randf() * 0.30f));
+            float a = 0.05f + rng.Randf() * 0.10f;
+            for (int y = ys; y < Mathf.Min(size, ys + len); y++)
+            {
+                float f = a * (1f - (y - ys) / (float)len);
+                var c = img.GetPixel(sx, y);
+                img.SetPixel(sx, y, new Color(c.R * (1 - f), c.G * (1 - f), c.B * (1 - f)));
+            }
         }
         img.GenerateMipmaps();
         return ImageTexture.CreateFromImage(img);
@@ -322,6 +366,50 @@ public static class AssetTextures
         }
         Digit(0.30f, '5');
         Digit(0.52f, '0');
+        img.GenerateMipmaps();
+        return ImageTexture.CreateFromImage(img);
+    }
+
+    /// <summary>EÚ šPZ: modrý pás s hviezdami, čierny rám a pseudo-znáky.
+    /// Generovaná za behu — žiadny externý asset; z diaľky čitateľná ako značka.</summary>
+    public static ImageTexture LicensePlate(int w = 256, int h = 128)
+    {
+        var img = Image.CreateEmpty(w, h, false, Image.Format.Rgb8);
+        img.Fill(new Color(0.93f, 0.93f, 0.90f));
+        void Rect(int x0, int y0, int x1, int y1, Color c)
+        {
+            for (int y = Mathf.Max(0, y0); y < Mathf.Min(h, y1); y++)
+                for (int x = Mathf.Max(0, x0); x < Mathf.Min(w, x1); x++)
+                    img.SetPixel(x, y, c);
+        }
+        // modrý EU pás vľavo so svetlými bodkami (hviezdy)
+        int band = (int)(w * 0.14f);
+        Rect(0, 0, band, h, new Color(0.10f, 0.16f, 0.45f));
+        for (int i = 0; i < 4; i++)
+        {
+            int cy = (int)((i + 0.5f) * h / 4f);
+            for (int dy = -3; dy <= 3; dy++)
+                for (int dx = -3; dx <= 3; dx++)
+                    if (dx * dx + dy * dy <= 9)
+                        img.SetPixel(band / 2 + dx, cy + dy, new Color(0.92f, 0.86f, 0.35f));
+        }
+        // čierny rám
+        var ink = new Color(0.09f, 0.09f, 0.10f);
+        Rect(0, 0, w, 4, ink); Rect(0, h - 4, w, h, ink);
+        Rect(0, 0, 4, h, ink); Rect(w - 4, 0, w, h, ink);
+        Rect(band, 0, band + 3, h, ink);
+        // pseudo-znáky: dva bloky (BA 123AB) z čiarkovej „sedemsegmentovky"
+        var rng = new RandomNumberGenerator { Seed = 77 };
+        for (int g = 0; g < 7; g++)
+        {
+            if (g == 2) continue; // medzera medzi blokmi
+            int gx = band + 12 + g * 26;
+            int gy0 = 26, gy1 = h - 26;
+            for (int b = 0; b < 3; b++)
+                Rect(gx + b * 7 + (int)rng.RandfRange(-1f, 1f), gy0, gx + b * 7 + 4, gy1, ink);
+            for (int b = 0; b < 2; b++)
+                Rect(gx, gy0 + 12 + b * 22, gx + 18, gy0 + 16 + b * 22, ink);
+        }
         img.GenerateMipmaps();
         return ImageTexture.CreateFromImage(img);
     }

@@ -109,4 +109,11 @@ public static class GameConfig
         "RÁDIO HLOHOVEC", "RÁDIO FEVER", "RÁDIO POPU", "RÁDIO 'YOU WERE NEVER MEANT TO HEAR THIS'",
         "RÁDIO HAVA NAGILA", "RÁDIO UBUNTU", "RÁDIO RATNOVCE",
     };
+
+    // ---------- HUSTOTA OBYVATEĽOV (nastavenia) ----------
+    public static float TrafficDensity = 1f; // multiplikátor počtu áut v premávke
+    public static float PedDensity = 1f;     // multiplikátor počtu chodcov
+
+    // ---------- GRAFIKA (nastavenia) ----------
+    public static float GraphicsQuality = 1f; // 0..1, ovplyvňuje odrazy a osvetlenie
 }

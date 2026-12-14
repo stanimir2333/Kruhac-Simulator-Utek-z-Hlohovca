@@ -4,9 +4,10 @@ using Godot;
 namespace Kruhac;
 
 /// <summary>
-/// Nastavenia [Esc]: hlasitosť, citlivosť myši, bloom, FPS strop.
-/// Ukladá sa do user://kruhac_settings.cfg. Port zjednodušenej časti
-/// src/ui/settings.js (web rieši aj VRAM/rozšírenia; Godot si ich drží sám).
+/// Nastavenia [Esc]: hlasitosť, citlivosť myši, hustota áut/chodcov,
+/// kvalita grafiky, bloom, FPS strop. Ukladá sa do user://kruhac_settings.cfg.
+/// Port zjednodušenej časti src/ui/settings.js (web rieši aj VRAM/rozšírenia;
+/// Godot si ich drží sám).
 /// </summary>
 public partial class SettingsPanel : CanvasLayer
 {
@@ -15,7 +16,8 @@ public partial class SettingsPanel : CanvasLayer
     public int FpsCap { get; private set; }
 
     private Control _root;
-    private HSlider _vol, _sens;
+    private HSlider _vol, _sens, _traffic, _peds, _gfx;
+    private Label _lblTraffic, _lblPed, _gfxSub;
     private OptionButton _fps;
     private Button _bloom;
     private Action _cycleBloom;
@@ -33,7 +35,7 @@ public partial class SettingsPanel : CanvasLayer
         bg.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         _root.AddChild(bg);
 
-        var panel = new Panel { Position = new Vector2(500, 210), Size = new Vector2(600, 470) };
+        var panel = new Panel { Position = new Vector2(500, 100), Size = new Vector2(600, 700) };
         var sb = new StyleBoxFlat
         {
             BgColor = new Color(0.04f, 0.06f, 0.09f, 0.97f),
@@ -56,12 +58,29 @@ public partial class SettingsPanel : CanvasLayer
         _sens = Slider(panel, new Rect2(50, 205, 500, 24), 0.25f, 2.5f, 0.05f, 1f);
         _sens.ValueChanged += v => { Sensitivity = (float)v; Save(); };
 
-        _bloom = new Button { Position = new Vector2(50, 250), Size = new Vector2(500, 48), Text = "BLOOM: prepnúť (VYP → SLABÝ → JASNÝ)" };
+        // ---------- hustota sveta + kvalita grafiky (GameConfig static polia) ----------
+        _lblTraffic = MkLabel(panel, "", 17, Colors.White, new Rect2(50, 245, 500, 24));
+        _traffic = Slider(panel, new Rect2(50, 273, 500, 24), 0f, 3f, 0.25f, GameConfig.TrafficDensity);
+        _traffic.ValueChanged += v => { GameConfig.TrafficDensity = (float)v; TrafficLabel(); Save(); };
+        TrafficLabel();
+
+        _lblPed = MkLabel(panel, "", 17, Colors.White, new Rect2(50, 309, 500, 24));
+        _peds = Slider(panel, new Rect2(50, 337, 500, 24), 0f, 3f, 0.25f, GameConfig.PedDensity);
+        _peds.ValueChanged += v => { GameConfig.PedDensity = (float)v; PedLabel(); Save(); };
+        PedLabel();
+
+        MkLabel(panel, "KVALITA GRAFIKY", 17, Colors.White, new Rect2(50, 373, 300, 24));
+        _gfx = Slider(panel, new Rect2(50, 401, 500, 24), 0f, 1f, 0.05f, GameConfig.GraphicsQuality);
+        _gfxSub = MkLabel(panel, "", 14, new Color(0.65f, 0.8f, 0.95f), new Rect2(50, 428, 500, 40));
+        _gfx.ValueChanged += v => { GameConfig.GraphicsQuality = (float)v; GfxLabel(); Save(); };
+        GfxLabel();
+
+        _bloom = new Button { Position = new Vector2(50, 480), Size = new Vector2(500, 48), Text = "BLOOM: prepnúť (VYP → SLABÝ → JASNÝ)" };
         _bloom.Pressed += () => { _cycleBloom?.Invoke(); };
         panel.AddChild(_bloom);
 
-        MkLabel(panel, "FPS STROP", 17, Colors.White, new Rect2(50, 315, 200, 24));
-        _fps = new OptionButton { Position = new Vector2(50, 345), Size = new Vector2(500, 44) };
+        MkLabel(panel, "FPS STROP", 17, Colors.White, new Rect2(50, 545, 200, 24));
+        _fps = new OptionButton { Position = new Vector2(50, 573), Size = new Vector2(500, 44) };
         _fps.AddItem("Neobmedzené", 0);
         _fps.AddItem("60 FPS", 1);
         _fps.AddItem("120 FPS", 2);
@@ -74,7 +93,7 @@ public partial class SettingsPanel : CanvasLayer
         };
         panel.AddChild(_fps);
 
-        var close = new Button { Position = new Vector2(50, 405), Size = new Vector2(500, 44), Text = "ZAVRIEŤ [ESC]" };
+        var close = new Button { Position = new Vector2(50, 630), Size = new Vector2(500, 44), Text = "ZAVRIEŤ [ESC]" };
         close.Pressed += () => Close();
         panel.AddChild(close);
 
@@ -120,6 +139,23 @@ public partial class SettingsPanel : CanvasLayer
         Save();
     }
 
+    // ---------- popisky sliderov hustoty a kvality ----------
+    private static string Pct(float v) => v <= 0.01f ? "VYP." : $"{Mathf.RoundToInt(v * 100f)} %";
+
+    private void TrafficLabel() => _lblTraffic.Text = $"HUSTOTA AUT · {Pct(GameConfig.TrafficDensity)}";
+
+    private void PedLabel() => _lblPed.Text = $"HUSTOTA CHODCOV · {Pct(GameConfig.PedDensity)}";
+
+    private void GfxLabel()
+    {
+        float q = GameConfig.GraphicsQuality;
+        _gfxSub.Text = q < 0.05f ? "Najrýchlejšie: žiadne odrazy, krátke tiene, bez volumetrickej hmly"
+            : q < 0.35f ? "Nízka: krátke odrazy, menej tienenia okolia"
+            : q < 0.65f ? "Stredná: odrazy na vode (sonda), mäkké tienenie okolia"
+            : q < 0.9f ? "Vysoká: dlhé SSR odrazy, SSIL osvetlenie, tiene až do diaľky"
+            : "Extrémna: zrkadlová voda, globálne osvetlenie SDFGI, najdlhšie odrazy";
+    }
+
     public void Toggle() { if (Open) Close(); else OpenPanel(); }
 
     public void OpenPanel()
@@ -140,6 +176,9 @@ public partial class SettingsPanel : CanvasLayer
         cfg.SetValue("audio", "volume", _vol?.Value ?? 0.8);
         cfg.SetValue("input", "sens", _sens?.Value ?? 1.0);
         cfg.SetValue("video", "fps", _fps?.Selected ?? 0);
+        cfg.SetValue("video", "quality", _gfx?.Value ?? 1.0);
+        cfg.SetValue("game", "traffic", _traffic?.Value ?? 1.0);
+        cfg.SetValue("game", "ped", _peds?.Value ?? 1.0);
         cfg.Save(CfgPath);
     }
 
@@ -151,9 +190,15 @@ public partial class SettingsPanel : CanvasLayer
             float vol = cfg.GetValue("audio", "volume", 0.8f).AsSingle();
             Sensitivity = cfg.GetValue("input", "sens", 1f).AsSingle();
             FpsCap = cfg.GetValue("video", "fps", 0).AsInt32() switch { 1 => 60, 2 => 120, 3 => 144, _ => 0 };
+            GameConfig.TrafficDensity = Mathf.Clamp(cfg.GetValue("game", "traffic", 1f).AsSingle(), 0f, 3f);
+            GameConfig.PedDensity = Mathf.Clamp(cfg.GetValue("game", "ped", 1f).AsSingle(), 0f, 3f);
+            GameConfig.GraphicsQuality = Mathf.Clamp(cfg.GetValue("video", "quality", 1f).AsSingle(), 0f, 1f);
             if (_vol != null) _vol.Value = vol;
             if (_sens != null) _sens.Value = Sensitivity;
             if (_fps != null) _fps.Selected = cfg.GetValue("video", "fps", 0).AsInt32();
+            if (_traffic != null) _traffic.Value = GameConfig.TrafficDensity;
+            if (_peds != null) _peds.Value = GameConfig.PedDensity;
+            if (_gfx != null) _gfx.Value = GameConfig.GraphicsQuality;
         }
         ApplyVolume(_vol?.Value ?? 0.8);
         Engine.MaxFps = FpsCap;

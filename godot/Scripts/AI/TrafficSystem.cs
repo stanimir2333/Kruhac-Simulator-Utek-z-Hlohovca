@@ -4,9 +4,12 @@ using Godot;
 namespace Kruhac;
 
 /// <summary>
-/// Civilná doprava: 44 áut v jednom MultiMesh draw calle. Autá jazdia po
-/// cestnej sieti z OSM, brzdia pred hráčom aj pred sebou, a v kruháčoch
-/// prepnú na kruhovú dráhu a dávajú prednosť. Port src/ai/traffic.js (zjednodušený).
+/// Civilná doprava: až 128 áut v jednom MultiMesh draw calle na typ karosérie.
+/// Autá jazdia po cestnej sieti z OSM, brzdia pred hráčom aj pred sebou, a v
+/// kruháčoch prepnú na kruhovú dráhu a dávajú prednosť. Aktívny počet sa číta
+/// živo z GameConfig.TrafficDensity každý snímok — posúvač v nastaveniach platí
+/// okamžite (nadbytočné autá sa skryú, uvoľnené sa hneď zapojia). Port
+/// src/ai/traffic.js (zjednodušený).
 /// </summary>
 public partial class TrafficSystem : Node3D
 {
@@ -25,7 +28,12 @@ public partial class TrafficSystem : Node3D
         public float Scale = 1;
         public int Vt;         // typ karosérie (CarModels.Types)
         public int Slot;       // index v MultiMesh-i svojho typu
+        public bool Hidden;    // skryté nad rámec aktívnej hustoty
     }
+
+    private const int MaxCars = 128;  // kapacita inštancií (horná hranica hustoty)
+    private const int BaseCars = 88;  // počet pri hustote 1.0 (~2× pôvodných 44)
+    private static readonly Transform3D ZeroXf = new(Basis.Identity.Scaled(Vector3.Zero), Vector3.Zero);
 
     private List<RoadLine> _roads = new();
     private List<Car> _cars = new();
@@ -64,7 +72,7 @@ public partial class TrafficSystem : Node3D
             new Color(0.55f, 0.56f, 0.58f), new Color(0.20f, 0.45f, 0.25f),
             new Color(0.86f, 0.62f, 0.08f), new Color(0.45f, 0.18f, 0.52f),
         };
-        for (int i = 0; i < 44; i++)
+        for (int i = 0; i < MaxCars; i++)
         {
             int ri = _rng.RandiRange(0, _roads.Count - 1);
             _cars.Add(new Car
@@ -107,7 +115,7 @@ public partial class TrafficSystem : Node3D
             int ci = colorIdx[c.Vt]++;
             _mm[c.Vt].SetInstanceColor(c.Slot, colors[(i + ci) % colors.Length]);
         }
-        GD.Print($"[doprava] {_cars.Count} áut na {_roads.Count} cestách · typy {perType[0]}/{perType[1]}/{perType[2]}/{perType[3]}");
+        GD.Print($"[doprava] {_cars.Count} áut na {_roads.Count} cestách · typy {perType[0]}/{perType[1]}/{perType[2]}/{perType[3]} · hustota {GameConfig.TrafficDensity:F2} → aktívnych {Mathf.Clamp((int)(BaseCars * GameConfig.TrafficDensity), 8, _cars.Count)}");
     }
 
     private void BuildNextTable()
@@ -148,10 +156,23 @@ public partial class TrafficSystem : Node3D
     {
         if (_mm[0] == null && _mm[1] == null && _mm[2] == null && _mm[3] == null) return;
         Positions.Clear();
+        // aktívny počet sa číta každý snímok — posúvač hustoty platí okamžite
+        int want = Mathf.Clamp((int)(BaseCars * GameConfig.TrafficDensity), 8, _cars.Count);
         Vector2 pp = new(player.X, player.Z);
         for (int ci = 0; ci < _cars.Count; ci++)
         {
             var car = _cars[ci];
+            if (ci >= want)
+            {
+                // nad rámec hustoty: auto sa skryje a nerobí AI (slot ostáva jeho)
+                if (!car.Hidden)
+                {
+                    car.Hidden = true;
+                    _mm[car.Vt].SetInstanceTransform(car.Slot, ZeroXf);
+                }
+                continue;
+            }
+            car.Hidden = false;
             var pts = _roads[car.Road].Points;
             Vector2 pos = Sample(pts, car.T);
             Vector2 fwd = Forward(pts, car.T, car.Dir);

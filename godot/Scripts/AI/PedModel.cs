@@ -100,6 +100,74 @@ public static class PedModel
         skin.Ellipsoid(hand, new Vector3(0.036f, 0.058f, 0.030f), Skin, 7, 10, 0.95f, 0.15f);
     }
 
+    // ---------- časti animovaného chodca (MultiMesh na časť, pivoty v kĺboch) ----------
+    // Biela vertex farba = podklad, ktorý prefarbí inštančná farba (tričko, rifle,
+    // pokožka, vlasy). Tmavé časti (oči, topánky) ostanú tmavé pri akejkoľvek
+    // inštancii, lebo sa násobia farbou blízko nuly.
+    public const float HipY = 0.94f;
+    public const float KneeY = 0.51f;
+    public const float HipX = 0.095f;
+
+    private static readonly Color White = new(1f, 1f, 1f);
+
+    /// <summary>Boky (rifle) — absolútne Y, statická časť na koreni tela.</summary>
+    public static void AddHipsPart(Geo g)
+    {
+        g.LoftY(new[]
+        {
+            (0.86f, 0.150f, 0.100f), (0.94f, 0.163f, 0.107f), (1.02f, 0.158f, 0.104f),
+        }, White, 14, 0.82f);
+    }
+
+    /// <summary>Hlava + krk + tvár. Biela pokožka = inštančná farba, oči tmavé.</summary>
+    public static void AddHeadPart(Geo g)
+    {
+        g.Tube(new Vector3(0, 1.40f, 0), new Vector3(0, 1.525f, 0.004f), 0.058f, 0.052f, SkinDark, 10, caps: false);
+        g.Ellipsoid(new Vector3(0, 1.625f, 0.006f), new Vector3(0.088f, 0.115f, 0.096f), White, 12, 16, 0.92f, 0.16f);
+        g.Ellipsoid(new Vector3(0, 1.585f, 0.022f), new Vector3(0.066f, 0.055f, 0.078f), White, 8, 12, 0.9f, 0.1f);
+        foreach (int s in new[] { -1, 1 })
+            g.Ellipsoid(new Vector3(s * 0.087f, 1.632f, 0.002f), new Vector3(0.016f, 0.032f, 0.022f), SkinDark, 6, 8, 1f, 0.1f);
+        g.Ellipsoid(new Vector3(0, 1.622f, 0.095f), new Vector3(0.017f, 0.026f, 0.020f), White, 5, 7, 1f, 0.05f);
+        foreach (int s in new[] { -1, 1 })
+        {
+            g.Ellipsoid(new Vector3(s * 0.034f, 1.648f, 0.084f), new Vector3(0.012f, 0.011f, 0.010f), Eye, 4, 6, 1f, 0f);
+            g.Ellipsoid(new Vector3(s * 0.034f, 1.671f, 0.082f), new Vector3(0.021f, 0.005f, 0.008f), Eye, 3, 5, 1f, 0f);
+        }
+    }
+
+    /// <summary>Vlasy — samostatná časť, inštančná farba = farba vlasov.</summary>
+    public static void AddHairPart(Geo g)
+    {
+        g.Ellipsoid(new Vector3(0, 1.688f, -0.012f), new Vector3(0.092f, 0.070f, 0.100f), White, 9, 14, 0.88f, 0.14f, 0.03f, 1.3f);
+        g.Ellipsoid(new Vector3(0, 1.615f, -0.052f), new Vector3(0.086f, 0.075f, 0.060f), White, 8, 12, 0.9f, 0.12f);
+    }
+
+    /// <summary>Stehno, pivot v kyčli (0,0,0) = (±HipX, HipY) v priestore tela.</summary>
+    public static void AddUpperLeg(Geo g, int side)
+    {
+        g.Tube(new Vector3(0, -0.04f, 0), new Vector3(side * 0.012f, -0.44f, 0.002f), 0.088f, 0.066f, White, 10, caps: false);
+    }
+
+    /// <summary>Lýtko + topánka, pivot v kolene = (±0.098, KneeY). Topánka ostáva tmavá.</summary>
+    public static void AddLowerLeg(Geo g, int side)
+    {
+        g.Tube(new Vector3(0, -0.02f, 0), new Vector3(side * 0.004f, -0.41f, 0.010f), 0.066f, 0.044f, White, 10, caps: false);
+        g.RoundedBox(new Vector3(side * 0.006f, -0.455f, 0.055f), new Vector3(0.115f, 0.11f, 0.29f), Shoe, 0.34f);
+    }
+
+    /// <summary>Nadúdie v rukáve, pivot v ramene = (±ShoulderX, ShoulderY).</summary>
+    public static void AddUpperArmPart(Geo g, int side)
+    {
+        g.Tube(new Vector3(side * 0.006f, 0.008f, 0), new Vector3(side * 0.050f, -0.295f, 0.012f), 0.060f, 0.048f, White, 10, caps: false);
+    }
+
+    /// <summary>Predlaktie + dlaň (pokožka), pivot v lakti = rameno + (side·0.050, −0.295, 0.012).</summary>
+    public static void AddLowerArmPart(Geo g, int side)
+    {
+        g.Tube(new Vector3(side * 0.004f, -0.010f, 0.002f), new Vector3(side * 0.068f, -0.245f, 0.018f), 0.044f, 0.033f, White, 9, caps: false);
+        g.Ellipsoid(new Vector3(side * 0.072f, -0.297f, 0.022f), new Vector3(0.036f, 0.058f, 0.030f), White, 7, 10, 0.95f, 0.15f);
+    }
+
     /// <summary>Hotová hlava s čiapkou (Peter) — čiapka sedí nad vlasmi.</summary>
     public static void AddCap(Geo g, Color col)
     {

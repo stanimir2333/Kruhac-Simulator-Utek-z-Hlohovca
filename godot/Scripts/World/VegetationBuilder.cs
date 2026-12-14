@@ -4,14 +4,24 @@ using Godot;
 namespace Kruhac;
 
 /// <summary>
-/// Stromy z osmExtra.json cez MultiMeshInstance3D. Dve sady: listnaté (A/B/C/Ave)
-/// a ihličnaté (T). Každá sada = kmeň + koruna, teda dokopy 4 inštancované
-/// draw cally pre celý svet; farba a mierka sú per-instancia.
-/// Ihličnany mali predtým rovnakú guľu ako listnáče — teraz majú vrstvené
-/// kužele, listnáče šesť prekrytých lalokov so šumom.
+/// Stromy z osmExtra.json cez MultiMeshInstance3D. Listnaté stromy sú teraz
+/// procedurálne vetvené: kmeň s koreňovým nábehom a 3 úrovne rozvetvenia
+/// (konáre → vetvičky → výhonky) s náhodným náklonom, koruna z alfa-testovaných
+/// listových kvádrov zoskupených na koncoch vetiev. Štyri archetypy (3 listnaté
+/// + smrek), každý = 2 inštancované draw cally (kôra + koruna), farba a mierka
+/// sú per-instancia. Okolo hráča padajú listy (TreeLeafSystem).
 /// </summary>
 public static class VegetationBuilder
 {
+    /// <summary>Jeden archetyp stromu: dva meshe (kôra, koruna) + rozmery koruny.</summary>
+    private sealed class Archetype
+    {
+        public ArrayMesh Bark;
+        public ArrayMesh Leaves;
+        public float CrownR;   // polomer koruny (pre padajúce listy)
+        public float Height;   // výška stromu (pre padajúce listy)
+    }
+
     private sealed class Occupancy
     {
         private readonly Dictionary<long, List<int>> _cells = new();
@@ -60,26 +70,42 @@ public static class VegetationBuilder
     public static MultiMeshInstance3D Build(HeightField hf, WorldData world, RoutePath route, Node3D parent)
     {
         var occ = new Occupancy(BuildingBuilder.Colliders);
-        var broad = new List<(Transform3D Xf, Color Col)>(world.Trees.Count);
-        var conifer = new List<(Transform3D Xf, Color Col)>(world.Trees.T.Count);
+        var lists = new List<(Transform3D Xf, Color Col)>[4];
+        for (int i = 0; i < 4; i++) lists[i] = new List<(Transform3D, Color)>();
+        // polohy listnatých stromov pre padajúce listy (pos, polomer koruny, výška koruny)
+        var spots = new List<(Vector3 Pos, float R, float Top)>();
+
+        var broadArch = new[]
+        {
+            BuildBroadleaf(1101, 2.5f),  // dub: mohutný kmeň, široká koruna
+            BuildBroadleaf(2202, 2.0f),  // buk: nižší, rozložitý
+            BuildBroadleaf(3303, 3.1f),  // lipa (avenúry): vyšší kmeň
+        };
+        var coniferArch = BuildConifer(4404);
 
         var rng = new RandomNumberGenerator { Seed = 770031 };
         int skippedBld = 0, skippedWet = 0, skippedRoad = 0;
 
-        bool Place(Vector2 p, bool avenue, float scLo, float scHi, out Transform3D xf)
+        bool Place(Vector2 p, bool avenue, float scLo, float scHi, out Transform3D xf, out float sc)
         {
             xf = default;
+            sc = 0f;
             if (occ.Inside(p)) { skippedBld++; return false; }
             if (hf.WaterDist2(p.X, p.Y) < 49f) { skippedWet++; return false; }
             if (!avenue && route.NearestS(p) < 6f) { skippedRoad++; return false; }
             float y = hf.GetHeight(p.X, p.Y);
             if (y < -0.5f) { skippedWet++; return false; }
-            float sc = rng.RandfRange(scLo, scHi);
+            sc = rng.RandfRange(scLo, scHi);
             float rx = 0.85f + rng.Randf() * 0.32f;
             float ry = 0.80f + rng.Randf() * 0.38f;
             float rz = 0.85f + rng.Randf() * 0.32f;
             float rot = rng.Randf() * Mathf.Tau;
-            var basis = new Basis(Vector3.Up, rot).Scaled(new Vector3(sc * rx, sc * ry, sc * rz));
+            var basis = new Basis(Vector3.Up, rot);
+            // mierny náklon celého stromu — žiadne dva stromy nestoja rovnako
+            var tiltAxis = new Vector3(rng.RandfRange(-1f, 1f), 0f, rng.RandfRange(-1f, 1f));
+            if (tiltAxis.LengthSquared() > 0.001f)
+                basis = new Basis(tiltAxis.Normalized(), rng.RandfRange(0f, 0.07f)) * basis;
+            basis = basis.Scaled(new Vector3(sc * rx, sc * ry, sc * rz));
             xf = new Transform3D(basis, new Vector3(p.X, y - 0.25f, p.Y));
             return true;
         }
@@ -87,7 +113,8 @@ public static class VegetationBuilder
         // ---------- LISTNATÉ ----------
         void Broad(Vector2 p, int variant, bool avenue)
         {
-            if (!Place(p, avenue, variant == 3 ? 1.35f : 0.95f, variant == 3 ? 1.90f : 1.32f, out var xf)) return;
+            int archIdx = variant == 3 ? 2 : variant;
+            if (!Place(p, avenue, variant == 3 ? 1.35f : 0.95f, variant == 3 ? 1.90f : 1.32f, out var xf, out float sc)) return;
             // Albedo je v lineárnom priestore: 0,42 „zelená“ z webu vyšla ako
             // mätová. Tmavšie hodnoty držia stromy v reálnej zeleni.
             Color col = variant switch
@@ -98,14 +125,17 @@ public static class VegetationBuilder
                 _ => new Color(0.075f, 0.175f, 0.050f),
             };
             col = col.Lightened(rng.RandfRange(-0.02f, 0.045f));
-            broad.Add((xf, col));
+            lists[archIdx].Add((xf, col));
+            // padajúce listy: poloha pri zemi + rozmery koruny archetypu
+            var arch = broadArch[archIdx];
+            spots.Add((new Vector3(p.X, hf.GetHeight(p.X, p.Y), p.Y), arch.CrownR * sc, arch.Height * sc + 0.25f));
         }
 
         void Conifer(Vector2 p)
         {
-            if (!Place(p, false, 1.15f, 1.95f, out var xf)) return;
+            if (!Place(p, false, 1.15f, 1.95f, out var xf, out _)) return;
             var col = new Color(0.045f, 0.115f, 0.052f).Lightened(rng.RandfRange(-0.015f, 0.03f));
-            conifer.Add((xf, col));
+            lists[3].Add((xf, col));
         }
 
         foreach (var p in world.Trees.A) Broad(p, 0, false);
@@ -114,32 +144,41 @@ public static class VegetationBuilder
         foreach (var p in world.Trees.Ave) Broad(p, 0, true);
         foreach (var p in world.Trees.T) Conifer(p);
 
-        var barkMat = new StandardMaterial3D { AlbedoColor = new Color(0.32f, 0.24f, 0.17f), Roughness = 0.95f };
-        var leafMat = new StandardMaterial3D
+        // ---------- materiály ----------
+        // kôra mierne odtieňovaná per archetyp (dub svetlejší, lipa šedšia)
+        var barkMats = new StandardMaterial3D[]
         {
-            VertexColorUseAsAlbedo = true,
-            AlbedoTexture = AssetTextures.FoliageNoise(),
-            Roughness = 0.88f,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-            // priehľadové presvetlenie listov (fake translucency)
-            BacklightEnabled = true,
-            Backlight = new Color(0.12f, 0.22f, 0.06f),
+            new() { AlbedoColor = new Color(0.33f, 0.25f, 0.17f), Roughness = 0.95f },
+            new() { AlbedoColor = new Color(0.28f, 0.21f, 0.15f), Roughness = 0.95f },
+            new() { AlbedoColor = new Color(0.30f, 0.24f, 0.19f), Roughness = 0.95f },
         };
-        leafMat.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmaps;
+        var coniferBarkMat = new StandardMaterial3D { AlbedoColor = new Color(0.26f, 0.19f, 0.14f), Roughness = 0.95f };
+        var leafMat = FoliageMaterial();
 
-        var broadCanopy = Instances("Koruny", BuildBroadleafCanopy(), broad, leafMat, true);
-        var broadTrunk = Instances("Kmeny", BuildTrunkMesh(false), broad, barkMat, false);
-        var coniferCanopy = Instances("Smreky", BuildConiferCanopy(), conifer, leafMat, true);
-        var coniferTrunk = Instances("SmrekyKmeny", BuildTrunkMesh(true), conifer,
-            new StandardMaterial3D { AlbedoColor = new Color(0.26f, 0.19f, 0.14f), Roughness = 0.95f }, false);
-
-        parent.AddChild(broadTrunk);
-        parent.AddChild(broadCanopy);
+        MultiMeshInstance3D first = null;
+        for (int a = 0; a < 3; a++)
+        {
+            if (lists[a].Count == 0) continue;
+            var trunks = Instances($"Kmeny{a}", broadArch[a].Bark, lists[a], barkMats[a], false);
+            var crowns = Instances($"Koruny{a}", broadArch[a].Leaves, lists[a], leafMat, true);
+            parent.AddChild(trunks);
+            parent.AddChild(crowns);
+            first ??= crowns;
+        }
+        var coniferTrunk = Instances("SmrekyKmeny", coniferArch.Bark, lists[3], coniferBarkMat, false);
+        var coniferCrown = Instances("Smreky", coniferArch.Leaves, lists[3], leafMat, true);
         parent.AddChild(coniferTrunk);
-        parent.AddChild(coniferCanopy);
-        GD.Print($"[vegetácia] {broad.Count + conifer.Count} stromov ({conifer.Count} ihličnanov) inštancovaných · " +
+        parent.AddChild(coniferCrown);
+
+        // ---------- padajúce listy okolo hráča ----------
+        var leafFx = new TreeLeafSystem();
+        leafFx.Init(hf, spots, leafMat);
+        parent.AddChild(leafFx);
+
+        GD.Print($"[vegetácia] {lists[0].Count + lists[1].Count + lists[2].Count + lists[3].Count} stromov " +
+                 $"({lists[3].Count} ihličnanov, 4 archetypy) inštancovaných · " +
                  $"vynechané: budovy {skippedBld}, voda {skippedWet}, trasa {skippedRoad}");
-        return broadCanopy;
+        return first;
     }
 
     private static MultiMeshInstance3D Instances(string name, ArrayMesh mesh,
@@ -167,36 +206,217 @@ public static class VegetationBuilder
         };
     }
 
-    /// <summary>
-    /// Kmeň s rozšírenou pätou (koreňový nábeh) a plynulým zúžením — dutý
-    /// valec z CylinderMesh mal kolmý rez 90° a stromy stáli na palici.
-    /// </summary>
-    private static ArrayMesh BuildTrunkMesh(bool conifer)
-    {
-        var st = new SurfaceTool();
-        st.Begin(Mesh.PrimitiveType.Triangles);
-        // (výška, polomer): prvé dva prstence tvoria koreňový rozšírený nábeh
-        float[] ys = conifer
-            ? new[] { 0f, 0.16f, 0.45f, 1.6f, 2.9f, 4.25f }
-            : new[] { 0f, 0.14f, 0.42f, 1.1f, 2.2f, 2.95f };
-        float[] rs = conifer
-            ? new[] { 0.40f, 0.30f, 0.22f, 0.18f, 0.12f, 0.055f }
-            : new[] { 0.52f, 0.38f, 0.28f, 0.21f, 0.15f, 0.10f };
-        Tapered(st, ys, rs, conifer ? 12 : 14);
-        if (conifer) return st.Commit();
+    // ---------- PROCEDURÁLNA KORUNA ----------
 
-        // tri konáre, aby koruna nestála na kolmej palici
-        var branch = new CylinderMesh
+    /// <summary>Listnatý archetyp: kmeň s koreňovým nábehom + rekurzívne
+    /// vetvenie (3 úrovne) a listové klastríky na koncoch vetiev.</summary>
+    private static Archetype BuildBroadleaf(int seed, float trunkTop)
+    {
+        var rng = new RandomNumberGenerator { Seed = (ulong)seed };
+        var bark = new SurfaceTool();
+        bark.Begin(Mesh.PrimitiveType.Triangles);
+        var leaf = new SurfaceTool();
+        leaf.Begin(Mesh.PrimitiveType.Triangles);
+
+        // kmeň: koreňová pätka, plynulé zúženie po trunkTop
+        float[] ys = { 0f, 0.15f, 0.5f, trunkTop * 0.6f, trunkTop };
+        float[] rs = { 0.34f, 0.26f, 0.21f, 0.18f, 0.15f };
+        Tapered(bark, ys, rs, 12);
+
+        // hlavné rozvetvenie z vrcholu kmeňa, mierne naklonené
+        var dir = new Vector3(rng.RandfRange(-0.25f, 0.25f), 1f, rng.RandfRange(-0.25f, 0.25f)).Normalized();
+        Grow(bark, leaf, new Vector3(0f, trunkTop, 0f), dir, 1.7f, 0.14f, 3, rng);
+
+        bark.GenerateNormals();
+        leaf.GenerateNormals();
+        return new Archetype
         {
-            TopRadius = 0.038f, BottomRadius = 0.085f, Height = 1.6f,
-            RadialSegments = 6, Rings = 2,
+            Bark = bark.Commit(),
+            Leaves = leaf.Commit(),
+            CrownR = 2.3f,
+            Height = trunkTop + 4.6f,
         };
-        st.AppendFrom(branch, 0, new Transform3D(new Basis(Vector3.Back, 0.55f), new Vector3(0.42f, 2.55f, 0.10f)));
-        st.AppendFrom(branch, 0, new Transform3D(new Basis(Vector3.Right, 0.50f), new Vector3(-0.32f, 2.75f, -0.22f)));
-        st.AppendFrom(branch, 0, new Transform3D(new Basis(Vector3.Forward, 0.45f), new Vector3(0.06f, 2.95f, 0.36f)));
-        st.AppendFrom(branch, 0, new Transform3D(new Basis(Vector3.Back, 0.62f) * new Basis(Vector3.Right, 0.25f),
-            new Vector3(-0.10f, 2.45f, 0.30f)));
-        return st.Commit();
+    }
+
+    /// <summary>Rekurzívny konár: segment kôry + pri depth 0 listový klastrík.
+    /// Každá úroveň sa rozdvojí až trojí s náhodným sklonom a dĺžkou.</summary>
+    private static void Grow(SurfaceTool bark, SurfaceTool leaf, Vector3 start, Vector3 dir,
+                             float len, float rad, int depth, RandomNumberGenerator rng)
+    {
+        var end = start + dir * len;
+        Segment(bark, start, dir, len, rad, rad * 0.62f, depth >= 2 ? 8 : depth == 1 ? 6 : 5, rng);
+        if (depth <= 0)
+        {
+            LeafCluster(leaf, end + dir * 0.2f, 0.55f + rad * 2.5f, rng);
+            return;
+        }
+        int forks = depth == 3 ? 3 : (rng.Randf() < 0.35f ? 3 : 2);
+        for (int f = 0; f < forks; f++)
+        {
+            // konáre sa rozchádzajú do šírky, vetvičky mieria aj hore (fototropizmus)
+            float spread = depth >= 2 ? rng.RandfRange(0.55f, 0.95f) : rng.RandfRange(0.40f, 0.75f);
+            var d = ForkDir(dir, spread, rng);
+            d = (d + Vector3.Up * 0.22f).Normalized();
+            Grow(bark, leaf, end - dir * len * 0.08f, d,
+                 len * rng.RandfRange(0.62f, 0.78f), rad * 0.58f, depth - 1, rng);
+        }
+        // časť vetvičiek dostane klastrík aj na polovičke — koruna nie je dutá
+        if (depth == 1 && rng.Randf() < 0.7f)
+            LeafCluster(leaf, end, 0.45f, rng);
+    }
+
+    /// <summary>Zmení smer konára: náhodný rolovací uhol okolo osi + sklon.</summary>
+    private static Vector3 ForkDir(Vector3 dir, float ang, RandomNumberGenerator rng)
+    {
+        Vector3 a = Mathf.Abs(dir.Y) < 0.9f ? Vector3.Up : Vector3.Right;
+        Vector3 perp = dir.Cross(a).Normalized();
+        Vector3 rolled = new Basis(dir, rng.Randf() * Mathf.Tau) * perp;
+        return (new Basis(rolled, ang) * dir).Normalized();
+    }
+
+    /// <summary>Zúžený valec pozdĺž ľubovoľnej osi (3 prstence, stredný chveje sa).</summary>
+    private static void Segment(SurfaceTool st, Vector3 start, Vector3 dir, float len,
+                                float r0, float r1, int seg, RandomNumberGenerator rng)
+    {
+        var up = dir.Normalized();
+        Vector3 a = Mathf.Abs(up.Y) < 0.9f ? Vector3.Up : Vector3.Right;
+        var u = up.Cross(a).Normalized();
+        var v = up.Cross(u);
+        var ring = new Vector3[3, seg];
+        for (int r = 0; r < 3; r++)
+        {
+            float t = r * 0.5f;
+            float rad = Mathf.Lerp(r0, r1, t);
+            var c = start + up * (len * t);
+            if (r == 1)
+                c += new Vector3(rng.RandfRange(-1f, 1f), rng.RandfRange(-1f, 1f), rng.RandfRange(-1f, 1f)) * (0.04f * len);
+            for (int i = 0; i < seg; i++)
+            {
+                float ang = Mathf.Tau * i / seg;
+                ring[r, i] = c + (u * Mathf.Cos(ang) + v * Mathf.Sin(ang)) * rad;
+            }
+        }
+        for (int r = 0; r < 2; r++)
+            for (int i = 0; i < seg; i++)
+            {
+                int j = (i + 1) % seg;
+                st.AddVertex(ring[r, i]);
+                st.AddVertex(ring[r + 1, i]);
+                st.AddVertex(ring[r, j]);
+                st.AddVertex(ring[r, j]);
+                st.AddVertex(ring[r + 1, i]);
+                st.AddVertex(ring[r + 1, j]);
+            }
+    }
+
+    /// <summary>Klastrík listov: 8–12 náhodne natočených kvádrov s alfa textúrou
+    /// v guľovom oblaku; šum jasu dodáva variáciu odtieňov zelené.</summary>
+    private static void LeafCluster(SurfaceTool st, Vector3 center, float radius, RandomNumberGenerator rng)
+    {
+        int n = 8 + (int)(rng.Randf() * 5f);
+        for (int q = 0; q < n; q++)
+        {
+            var off = new Vector3(rng.RandfRange(-1f, 1f), rng.RandfRange(-0.7f, 0.7f), rng.RandfRange(-1f, 1f)) * radius;
+            float s = rng.RandfRange(0.30f, 0.55f);
+            var ax = new Vector3(rng.RandfRange(-1f, 1f), rng.RandfRange(-1f, 1f), rng.RandfRange(-1f, 1f));
+            if (ax.LengthSquared() < 0.001f) ax = Vector3.Right;
+            ax = ax.Normalized();
+            Vector3 a = Mathf.Abs(ax.Y) < 0.9f ? Vector3.Up : Vector3.Right;
+            var bx = ax.Cross(a).Normalized();
+            var by = ax.Cross(bx);
+            float k = rng.RandfRange(0.78f, 1.12f);
+            st.SetColor(new Color(k, k, k));
+            var c = center + off;
+            st.SetUV(new Vector2(0, 0)); st.AddVertex(c - bx * s - by * s);
+            st.SetUV(new Vector2(1, 0)); st.AddVertex(c + bx * s - by * s);
+            st.SetUV(new Vector2(1, 1)); st.AddVertex(c + bx * s + by * s);
+            st.SetUV(new Vector2(0, 0)); st.AddVertex(c - bx * s - by * s);
+            st.SetUV(new Vector2(1, 1)); st.AddVertex(c + bx * s + by * s);
+            st.SetUV(new Vector2(0, 1)); st.AddVertex(c - bx * s + by * s);
+        }
+    }
+
+    /// <summary>Ihličnan: kmeň s koreňovým nábehom, prasleny krátkych previsnutých
+    /// konárov a štyri vrstvy kužeľov s rozstrapkaným obvodom (ihličie).</summary>
+    private static Archetype BuildConifer(int seed)
+    {
+        var rng = new RandomNumberGenerator { Seed = (ulong)seed };
+        var bark = new SurfaceTool();
+        bark.Begin(Mesh.PrimitiveType.Triangles);
+        Tapered(bark, new[] { 0f, 0.16f, 0.45f, 1.6f, 2.9f, 4.25f },
+                new[] { 0.40f, 0.30f, 0.22f, 0.18f, 0.12f, 0.055f }, 10);
+
+        // prasleny konárov — smrek nemá holú palicu
+        for (int w = 0; w < 4; w++)
+        {
+            float y = 1.5f + w * 0.85f;
+            int nb = 3 + (w % 2);
+            for (int b = 0; b < nb; b++)
+            {
+                float ang = Mathf.Tau * b / nb + w * 0.7f;
+                var d = new Vector3(Mathf.Cos(ang), -0.30f - w * 0.03f, Mathf.Sin(ang)).Normalized();
+                Segment(bark, new Vector3(0f, y, 0f) + d * 0.1f, d, 1.15f - w * 0.18f, 0.05f, 0.018f, 5, rng);
+            }
+        }
+
+        var leaf = new SurfaceTool();
+        leaf.Begin(Mesh.PrimitiveType.Triangles);
+        Tier(leaf, 2.05f, 2.55f, 1.42f, 1.3f);
+        Tier(leaf, 3.20f, 2.30f, 1.18f, 2.7f);
+        Tier(leaf, 4.25f, 2.05f, 0.92f, 4.1f);
+        Tier(leaf, 5.15f, 1.95f, 0.62f, 5.9f);
+        bark.GenerateNormals();
+        leaf.GenerateNormals();
+        return new Archetype { Bark = bark.Commit(), Leaves = leaf.Commit(), CrownR = 1.6f, Height = 7.9f };
+    }
+
+    /// <summary>Materiál listov: alfa-scizor test s procedurálnou textúrou
+    /// listových tvarov, per-instancia zelená × per-vertex tieňovanie,
+    /// falošná translucencia zozadu (Backlight).</summary>
+    private static StandardMaterial3D FoliageMaterial()
+    {
+        var m = new StandardMaterial3D
+        {
+            VertexColorUseAsAlbedo = true,
+            AlbedoTexture = LeafCardTexture(),
+            Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor,
+            AlphaScissorThreshold = 0.5f,
+            Roughness = 0.9f,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            BacklightEnabled = true,
+            Backlight = new Color(0.12f, 0.22f, 0.06f),
+        };
+        m.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmaps;
+        return m;
+    }
+
+    /// <summary>64×64 procedurálna textúra: nepriehľadné elipsy (listy) na
+    /// priehľadnom pozadí — alfa test vyžlokuje korunu do nepravidelných sivšť.</summary>
+    private static Texture2D LeafCardTexture()
+    {
+        int size = 64;
+        var img = Image.CreateEmpty(size, size, false, Image.Format.Rgba8);
+        img.Fill(new Color(0f, 0f, 0f, 0f));
+        var rng = new RandomNumberGenerator { Seed = 4477 };
+        for (int i = 0; i < 10; i++)
+        {
+            float cx = rng.RandfRange(0.2f, 0.8f) * size;
+            float cy = rng.RandfRange(0.2f, 0.8f) * size;
+            float rw = rng.RandfRange(6f, 13f);
+            float rh = rw * rng.RandfRange(0.45f, 0.7f);
+            float ang = rng.Randf() * Mathf.Tau, ca = Mathf.Cos(ang), sa = Mathf.Sin(ang);
+            float g = rng.RandfRange(0.75f, 1.05f);
+            var col = new Color(0.30f * g, 0.42f * g, 0.16f * g, 1f);
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = x - cx, dy = y - cy;
+                    float u = (dx * ca + dy * sa) / rw, v = (-dx * sa + dy * ca) / rh;
+                    if (u * u + v * v <= 1f) img.SetPixel(x, y, col);
+                }
+        }
+        img.GenerateMipmaps();
+        return ImageTexture.CreateFromImage(img);
     }
 
     /// <summary>Zvislý kmeň z prstencov (výška, polomer), s vrchnou aj spodnou
@@ -231,44 +451,10 @@ public static class VegetationBuilder
             st.AddVertex(bottom); st.AddVertex(pos[0, j]); st.AddVertex(pos[0, i]);
             st.AddVertex(top); st.AddVertex(pos[last, i]); st.AddVertex(pos[last, j]);
         }
-        st.GenerateNormals();
     }
 
-    /// <summary>
-    /// Koruna listnáča: šesť prekrytých, zdeformovaných elipsoidov v rôznych
-    /// výškach. Sféry z webu vyzerali ako lízanky; šum na polomere a nižšie
-    /// odtiene spodku dajú objem aj bez textúry.
-    /// </summary>
-    private static ArrayMesh BuildBroadleafCanopy()
-    {
-        var st = new SurfaceTool();
-        st.Begin(Mesh.PrimitiveType.Triangles);
-        int baseIdx = 0;
-        baseIdx += Blob(st, baseIdx, new Vector3(0f, 3.35f, 0f), new Vector3(1.72f, 1.28f, 1.62f), 1.7f, 1.00f, 9, 8);
-        baseIdx += Blob(st, baseIdx, new Vector3(0.96f, 4.05f, 0.34f), new Vector3(1.02f, 0.86f, 0.96f), 4.1f, 1.05f, 7, 6);
-        baseIdx += Blob(st, baseIdx, new Vector3(-0.88f, 3.90f, -0.32f), new Vector3(0.98f, 0.82f, 0.92f), 7.3f, 0.95f, 7, 6);
-        baseIdx += Blob(st, baseIdx, new Vector3(0.10f, 4.55f, -0.52f), new Vector3(0.86f, 0.72f, 0.82f), 2.9f, 1.10f, 6, 5);
-        baseIdx += Blob(st, baseIdx, new Vector3(-0.34f, 4.22f, 0.86f), new Vector3(0.80f, 0.66f, 0.76f), 5.5f, 1.04f, 6, 5);
-        Blob(st, baseIdx, new Vector3(1.20f, 3.55f, -0.58f), new Vector3(0.74f, 0.62f, 0.72f), 8.6f, 0.92f, 6, 5);
-        st.GenerateNormals();
-        return st.Commit();
-    }
-
-    /// <summary>Ihličnan: štyri vrstvy kužeľov s rozstrapkaným obvodom.</summary>
-    private static ArrayMesh BuildConiferCanopy()
-    {
-        var st = new SurfaceTool();
-        st.Begin(Mesh.PrimitiveType.Triangles);
-        int idx = 0;
-        idx += Tier(st, idx, 2.05f, 2.55f, 1.42f, 1.3f);
-        idx += Tier(st, idx, 3.20f, 2.30f, 1.18f, 2.7f);
-        idx += Tier(st, idx, 4.25f, 2.05f, 0.92f, 4.1f);
-        Tier(st, idx, 5.15f, 1.95f, 0.62f, 5.9f);
-        st.GenerateNormals();
-        return st.Commit();
-    }
-
-    private static int Tier(SurfaceTool st, int baseIdx, float yBase, float h, float rad, float seed)
+    /// <summary>Ihličnanová vrstva: kužeľ s rozstrapkaným obvodom a tieňovaním.</summary>
+    private static void Tier(SurfaceTool st, float yBase, float h, float rad, float seed)
     {
         const int lat = 3, lon = 10;
         var pos = new Vector3[lat + 1, lon + 1];
@@ -289,7 +475,6 @@ public static class VegetationBuilder
                 shade[i, j] = Mathf.Lerp(0.55f, 1.0f, t);
             }
         }
-        // neindexovaný zápis (kmeň aj koruna v jednom SurfaceTool nesmú miešať indexy)
         void V(int i, int j)
         {
             float k = shade[i, j];
@@ -303,45 +488,5 @@ public static class VegetationBuilder
                 V(i, j); V(i + 1, j); V(i, j + 1);
                 V(i, j + 1); V(i + 1, j); V(i + 1, j + 1);
             }
-        _ = baseIdx;
-        return 0;
-    }
-
-    private static int Blob(SurfaceTool st, int baseIdx, Vector3 center, Vector3 radii, float seed, float shade, int lat, int lon)
-    {
-        for (int i = 0; i <= lat; i++)
-        {
-            float theta = Mathf.Pi * i / lat;
-            for (int j = 0; j <= lon; j++)
-            {
-                float phi = Mathf.Tau * j / lon;
-                // deterministický šum: žiadne dve vetvy nevyzerajú rovnako
-                float n = 1f
-                    + 0.16f * Mathf.Sin(phi * 2.7f + seed) * Mathf.Sin(theta * 3.1f + seed * 1.7f)
-                    + 0.07f * Mathf.Sin(phi * 5.3f + theta * 4.1f + seed * 2.3f);
-                float sx = Mathf.Sin(theta) * Mathf.Cos(phi);
-                float sy = Mathf.Cos(theta);
-                float sz = Mathf.Sin(theta) * Mathf.Sin(phi);
-                var p = center + new Vector3(sx * radii.X * n, sy * radii.Y * n, sz * radii.Z * n);
-                // spodok koruny tmavší, vrchol svetlejší
-                float k = Mathf.Lerp(0.66f, 1.10f, (sy + 1f) * 0.5f) * shade;
-                st.SetColor(new Color(k, k, k));
-                st.SetUV(new Vector2(phi / Mathf.Tau, theta / Mathf.Pi));
-                st.AddVertex(p);
-            }
-        }
-        for (int i = 0; i < lat; i++)
-        {
-            for (int j = 0; j < lon; j++)
-            {
-                int a = baseIdx + i * (lon + 1) + j;
-                int b = a + 1;
-                int c = a + (lon + 1);
-                int d = c + 1;
-                st.AddIndex(a); st.AddIndex(c); st.AddIndex(b);
-                st.AddIndex(b); st.AddIndex(c); st.AddIndex(d);
-            }
-        }
-        return (lat + 1) * (lon + 1);
     }
 }

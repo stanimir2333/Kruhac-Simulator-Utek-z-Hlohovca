@@ -32,6 +32,7 @@ public partial class Main : Node3D
     private OnFoot _onfoot;
     private Garage _garage;
     private SettingsPanel _settings;
+    private TouchControls _touch;
     private WeatherFx _weather;
     private BridgeLights _bridgeLights;
     private ShaderMaterial _terrainMat;
@@ -69,7 +70,7 @@ public partial class Main : Node3D
         var terrainMesh = TerrainBuilder.Build(Heights, this);
         _terrainMat = terrainMesh?.MaterialOverride as ShaderMaterial;
         RoadBuilder.Build(Heights, map, Route, this);
-        WaterBuilder.Build(Heights, map, this);
+        SkyEnvironment.SetWater(WaterBuilder.Build(Heights, map, this));
         BuildingBuilder.Build(Heights, map, Route, this);
         VegetationBuilder.Build(Heights, World, Route, this);
         Labels.Build(Heights, map, Route, this);
@@ -179,6 +180,9 @@ public partial class Main : Node3D
         _settings = new SettingsPanel();
         AddChild(_settings);
         _settings.Init(CycleBloom);
+        _touch = new TouchControls();
+        AddChild(_touch);
+        _touch.Init();
         _onfoot = new OnFoot();
         AddChild(_onfoot);
         _onfoot.Init(_player, Heights, Route, _camera, _peds, _weapons, _hud, () => _settings.Sensitivity);
@@ -419,6 +423,15 @@ public partial class Main : Node3D
     public override void _Process(double delta)
     {
         float dt = Mathf.Min((float)delta, 0.05f);
+        // ---------- kvalita grafiky (poll nastavení) + dotykové ovládanie ----------
+        SkyEnvironment.UpdateQuality(GameConfig.GraphicsQuality,
+            new Vector3(_player.X, _player.Y + 24f, _player.Z));
+        if (_touch != null)
+        {
+            _touch.LookMode = _onfoot?.Active ?? false;
+            // mapa nechá ovládanie zapnuté — MAPA tlačidlo ju vie zavrieť
+            _touch.Paused = _paused && !(_hud?.BigMapVisible ?? false);
+        }
         if (_started && !_paused)
         {
             _traffic.Update(dt, _player);

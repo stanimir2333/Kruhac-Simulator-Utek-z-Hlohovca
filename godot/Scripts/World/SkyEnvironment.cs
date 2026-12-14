@@ -5,11 +5,21 @@ namespace Kruhac;
 /// <summary>
 /// Atmosféra: ProceduralSkyMaterial, ACES tonemapping, exponeciálna aj
 /// volumetrická hmla, Glow a smerové slnko s PCF soft tieňmi.
+/// Navyše škáluje efekty podľa GameConfig.GraphicsQuality (0 = rýchle,
+/// 1 = extrém: dlhé SSR odrazy, SSIL, SDFGI, ReflectionProbe nad hráčom).
 /// </summary>
 public static class SkyEnvironment
 {
+    private static Godot.Environment _env;
+    private static DirectionalLight3D _sun;
+    private static Node3D _parent;
+    private static ReflectionProbe _probe;
+    private static MeshInstance3D _water;
+    private static float _appliedQ = -1f;
+
     public static (DirectionalLight3D Sun, DirectionalLight3D Moon, Godot.Environment Env) Build(Node3D parent)
     {
+        _parent = parent;
         var skyMat = new ProceduralSkyMaterial
         {
             SkyTopColor = new Color(0.22f, 0.42f, 0.74f),
@@ -75,6 +85,7 @@ public static class SkyEnvironment
             VolumetricFogAmbientInject = 0.6f,
             VolumetricFogSkyAffect = 0.25f,
         };
+        _env = env;
         parent.AddChild(new WorldEnvironment { Name = "Prostredie", Environment = env });
 
         var sun = new DirectionalLight3D
@@ -93,6 +104,7 @@ public static class SkyEnvironment
             DirectionalShadowBlendSplits = true,
             SkyMode = DirectionalLight3D.SkyModeEnum.LightAndSky,
         };
+        _sun = sun;
         parent.AddChild(sun);
 
         // Mesačný svit: v noci má svet smer, inak je mesto iba plochá modrá kaša.
@@ -107,5 +119,105 @@ public static class SkyEnvironment
         };
         parent.AddChild(moon);
         return (sun, moon, env);
+    }
+
+    /// <summary>Hladina z WaterBuilder — pre škálovanie odrazov podľa kvality.</summary>
+    public static void SetWater(MeshInstance3D water) => _water = water;
+
+    /// <summary>
+    /// Poll kvality grafiky: volá Main každý snímok. Zmena hodnoty prepíše
+    /// nastavenia prostredia; poloha sondy nasleduje hráča vždy.
+    /// </summary>
+    public static void UpdateQuality(float q, Vector3 focus)
+    {
+        q = Mathf.Clamp(q, 0f, 1f);
+        if (!Mathf.IsEqualApprox(q, _appliedQ))
+        {
+            _appliedQ = q;
+            Apply(q);
+        }
+        if (_probe != null) _probe.GlobalPosition = focus;
+    }
+
+    private static void Apply(float q)
+    {
+        if (_env == null) return;
+
+        // ---------- SSR odrazy: kroky a dosah rastú s kvalitou ----------
+        _env.SsrEnabled = q >= 0.15f;
+        _env.SsrMaxSteps = Mathf.RoundToInt(Mathf.Lerp(12f, 72f, q));
+        _env.SsrFadeIn = Mathf.Lerp(0.30f, 0.10f, q);
+        _env.SsrFadeOut = Mathf.Lerp(10f, 60f, q);
+        _env.SsrDepthTolerance = Mathf.Lerp(0.20f, 0.05f, q);
+
+        // ---------- tienenie okolia: SSAO + SSIL ----------
+        _env.SsaoEnabled = q >= 0.10f;
+        _env.SsaoRadius = Mathf.Lerp(1.0f, 2.3f, q);
+        _env.SsaoIntensity = 1.65f * Mathf.Lerp(0.45f, 1.1f, q);
+        _env.SsilEnabled = q >= 0.35f;
+        _env.SsilRadius = Mathf.Lerp(3.5f, 8f, q);
+        _env.SsilIntensity = 1.5f * Mathf.Lerp(0.3f, 1.0f, q);
+
+        // ---------- globálne osvetlenie (SDFGI) len na extrémnej kvalite ----------
+        _env.SdfgiEnabled = q >= 0.80f;
+        _env.SdfgiEnergy = Mathf.Lerp(0.9f, 1.35f, q);
+        _env.SdfgiMaxDistance = Mathf.Lerp(140f, 280f, q);
+
+        // ---------- glow: CycleBloom prepisuje GlowIntensity, meníme len Strength/Bloom ----------
+        _env.GlowStrength = Mathf.Lerp(0.7f, 1.55f, q);
+        _env.GlowBloom = Mathf.Lerp(0.05f, 0.16f, q);
+        _env.GlowHdrThreshold = Mathf.Lerp(1.35f, 1.05f, q);
+
+        // ---------- volumetrická hmla: na najnižšej kvalite vypnutá ----------
+        _env.VolumetricFogEnabled = q >= 0.25f;
+        _env.VolumetricFogDensity = 0.0011f * Mathf.Lerp(0.6f, 1.3f, q);
+
+        // ---------- tiene smerového svetla ----------
+        if (_sun != null)
+        {
+            _sun.ShadowBlur = Mathf.Lerp(0.6f, 2.0f, q);
+            _sun.DirectionalShadowMaxDistance = Mathf.Lerp(150f, 460f, q);
+            _sun.DirectionalShadowBlendSplits = true;
+            var fq = q < 0.25f ? RenderingServer.ShadowQuality.Hard
+                   : q < 0.50f ? RenderingServer.ShadowQuality.SoftLow
+                   : q < 0.75f ? RenderingServer.ShadowQuality.SoftMedium
+                   : q < 0.95f ? RenderingServer.ShadowQuality.SoftHigh
+                   : RenderingServer.ShadowQuality.SoftUltra;
+            RenderingServer.DirectionalSoftShadowFilterSetQuality(fq);
+        }
+
+        // ---------- ReflectionProbe: zrkadlové odrazy okolia (vodná hladina) ----------
+        bool wantProbe = q >= 0.55f;
+        if (wantProbe && _probe == null)
+        {
+            _probe = new ReflectionProbe
+            {
+                Name = "SondaOdrazov",
+                Size = new Vector3(170f, 100f, 170f),
+                BoxProjection = true,
+                Intensity = 1.0f,
+                EnableShadows = false,
+                // voda je priesvitná a nezúčastňuje sa SSR — zrkadlovosť na nej
+                // dosiahneme iba sondou, preto musí odrážať priebežne
+                UpdateMode = ReflectionProbe.UpdateModeEnum.Always,
+            };
+            _parent?.AddChild(_probe);
+        }
+        else if (!wantProbe && _probe != null)
+        {
+            _probe.QueueFree();
+            _probe = null;
+        }
+        if (_probe != null)
+        {
+            _probe.Intensity = Mathf.Lerp(0.7f, 1.4f, q);
+            // nižšie kvality: sonda zachytí okolie raz a nechá ho do next UpdateMode.Always
+            _probe.UpdateMode = q >= 0.55f ? ReflectionProbe.UpdateModeEnum.Always
+                                           : ReflectionProbe.UpdateModeEnum.Once;
+        }
+
+        // ---------- voda: pokojnejšia hladina pri vysokej kvalite = zrkadlo ----------
+        if (_water?.MaterialOverride is ShaderMaterial m)
+            m.SetShaderParameter("ripple_strength", Mathf.Lerp(0.30f, 0.08f, q));
     }
 }

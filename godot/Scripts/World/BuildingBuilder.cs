@@ -280,9 +280,12 @@ public static class BuildingBuilder
     }
 
     // ---------- steny ----------
-    // Stena sa skladá z troch pásov: tmavý sokel (0,55 m), hlavná fasáda
-    // a svetlá rímsa pod strechou. Je to len rozdelenie quadu, takže detail
-    // nestojí ani jeden draw call navyše — farba sa násobí s fasádnou textúrou.
+    // Stena sa skladá z pásov: tmavý sokel (0,55 m), mach pri päte (zelenkastá
+    // škvrna vytrácajúca sa do ~1 m nad terénom), hlavná fasáda, špinavý pás
+    // pod rímsou a svetlá rímsa pod strechou. Každá stena má navyše jemný
+    // náhodný odtieň, aby fasády neboli všetky z jednej farby. Je to len
+    // rozdelenie quadu, takže detail nestojí ani jeden draw call navyše —
+    // farba sa násobí s fasádnou textúrou.
     private static void AppendWalls(SurfaceTool st, BuildingData b, float y0, float y1,
                                     Color tint, List<Vector3> collision)
     {
@@ -293,6 +296,12 @@ public static class BuildingBuilder
         float cornice = Mathf.Min(0.24f, (y1 - y0) * 0.12f);
         var plinthCol = new Color(0.40f, 0.38f, 0.35f);
         var corniceCol = tint.Lightened(0.10f);
+        // deterministický generátor zvetrávania — rovnaká budova = rovnaké škvrny
+        var rng = new RandomNumberGenerator { Seed = (ulong)(uint)((int)(b.ObBCenter.X * 0.31f) * 73856093 ^ (int)(b.ObBCenter.Y * 0.57f) * 19349663) };
+        float grimeBand = Mathf.Min(0.85f, (y1 - y0) * 0.16f);   // špina pod rímsou
+        const float MossTop = 1.65f;                              // ~1 m nad terénom (y0+0,6)
+        const int MossSteps = 6;
+        var moss = new Color(0.30f, 0.37f, 0.20f);
         for (int i = 0; i < n; i++)
         {
             Vector2 a = fp[i], c = fp[(i + 1) % n];
@@ -300,8 +309,25 @@ public static class BuildingBuilder
             if (len < 0.05f) continue;
             var nrm = new Vector3(-(c.Y - a.Y), 0, c.X - a.X).Normalized();
             float u0 = dist / 3f, u1 = (dist + len) / 3f;
+            // jemný náhodný odtieň steny — fasády nie sú všetky rovnaké
+            float noise = rng.RandfRange(0.95f, 1.05f);
+            var wallCol = new Color(
+                Mathf.Clamp(tint.R * noise, 0f, 1f), Mathf.Clamp(tint.G * noise, 0f, 1f),
+                Mathf.Clamp(tint.B * noise, 0f, 1f));
+            // sokel + mach pri päte: zelenkastá škvrna od terénu, hore vynehnáva
             WallStrip(st, a, c, y0, y0 + plinth, y0, u0, u1, nrm, plinthCol);
-            WallStrip(st, a, c, y0 + plinth, y1 - cornice, y0, u0, u1, nrm, tint);
+            float mg0 = y0 + plinth, mg1 = y0 + 0.6f + MossTop;
+            for (int s = 0; s < MossSteps; s++)
+            {
+                float fa = (float)s / MossSteps, fb = (s + 1) / (float)MossSteps;
+                var mc = wallCol.Lerp(moss, 0.50f * (1f - fa));
+                WallStrip(st, a, c, Mathf.Lerp(mg0, mg1, fa), Mathf.Lerp(mg0, mg1, fb), y0, u0, u1, nrm, mc);
+            }
+            // hlavná fasáda + dva tmavnúce pásy špiny pod rímsou
+            WallStrip(st, a, c, mg1, y1 - cornice - grimeBand, y0, u0, u1, nrm, wallCol);
+            var grime = wallCol.Darkened(0.22f);
+            WallStrip(st, a, c, y1 - cornice - grimeBand, y1 - cornice - grimeBand * 0.45f, y0, u0, u1, nrm, wallCol.Lerp(grime, 0.5f));
+            WallStrip(st, a, c, y1 - cornice - grimeBand * 0.45f, y1 - cornice, y0, u0, u1, nrm, grime);
             WallStrip(st, a, c, y1 - cornice, y1, y0, u0, u1, nrm, corniceCol);
 
             var pa = new Vector3(a.X, y0, a.Y);
