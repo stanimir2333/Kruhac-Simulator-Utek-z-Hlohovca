@@ -44,17 +44,19 @@ public sealed class Geo
         TriN(a, c, d, n, n, n, col);
     }
 
-    /// <summary>Štvoruholník s automatickým pretočením podľa normály (Godot = CCW).</summary>
+    /// <summary>Štvoruholník s automatickým pretočením podľa normály (Godot = CW).</summary>
     public void QuadFace(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 n, Color col)
     {
-        if ((b - a).Cross(c - a).Dot(n) < 0) (b, d) = (d, b);
+        if ((b - a).Cross(c - a).Dot(n) > 0) (b, d) = (d, b);
         QuadN(a, b, c, d, n, col);
     }
 
-    /// <summary>Trojuholník, ktorý si sám otočí vinutie tak, aby sedelo s normálami.</summary>
+    /// <summary>Trojuholník, ktorý si sám otočí vinutie tak, aby sedelo s normálami.
+    /// Godot berie prednú stranu CW (vpravo rukovaný kríž pozerá von), preto
+    /// kladný dot s normálou znamená opačné vinutie a swapuje sa.</summary>
     public void TriAuto(Vector3 a, Vector3 b, Vector3 c, Vector3 na, Vector3 nb, Vector3 nc, Color col)
     {
-        if ((b - a).Cross(c - a).Dot(na + nb + nc) < 0)
+        if ((b - a).Cross(c - a).Dot(na + nb + nc) > 0)
         {
             (b, c) = (c, b);
             (nb, nc) = (nc, nb);
@@ -136,6 +138,61 @@ public sealed class Geo
             }
     }
 
+    /// <summary>Prstenec / torus (voliteľne iba oblúk) okolo osi. Používa sa na
+    /// obruče kolies, lem blatníka, madlá, rúčky a ozdobné prstence.</summary>
+    public void Torus(Vector3 center, Vector3 axis, float majorR, float minorR, Color col,
+                      int majorSeg = 24, int minorSeg = 8, float arcStart = 0f,
+                      float arcEnd = Mathf.Tau, Vector3? startDir = null)
+    {
+        axis = axis.LengthSquared() > 1e-12f ? axis.Normalized() : Vector3.Up;
+        Vector3 u;
+        if (startDir.HasValue)
+        {
+            u = startDir.Value - axis * startDir.Value.Dot(axis);
+            if (u.LengthSquared() < 1e-10f) u = axis.Cross(Vector3.Right);
+        }
+        else
+        {
+            u = Mathf.Abs(axis.Dot(Vector3.Up)) > 0.95f ? Vector3.Right : Vector3.Up.Cross(axis);
+        }
+        u = u.Normalized();
+        Vector3 v = axis.Cross(u).Normalized();
+        var pos = new Vector3[majorSeg + 1, minorSeg + 1];
+        var nrm = new Vector3[majorSeg + 1, minorSeg + 1];
+        float span = arcEnd - arcStart;
+        for (int i = 0; i <= majorSeg; i++)
+        {
+            float a = arcStart + span * i / majorSeg;
+            Vector3 radial = u * Mathf.Cos(a) + v * Mathf.Sin(a);
+            for (int j = 0; j <= minorSeg; j++)
+            {
+                float b = Mathf.Tau * j / minorSeg;
+                Vector3 n = radial * Mathf.Cos(b) + axis * Mathf.Sin(b);
+                pos[i, j] = center + radial * (majorR + minorR * Mathf.Cos(b)) + axis * (minorR * Mathf.Sin(b));
+                nrm[i, j] = n;
+            }
+        }
+        for (int i = 0; i < majorSeg; i++)
+            for (int j = 0; j < minorSeg; j++)
+            {
+                TriAuto(pos[i, j], pos[i + 1, j], pos[i + 1, j + 1], nrm[i, j], nrm[i + 1, j], nrm[i + 1, j + 1], col);
+                TriAuto(pos[i, j], pos[i + 1, j + 1], pos[i, j + 1], nrm[i, j], nrm[i + 1, j + 1], nrm[i, j + 1], col);
+            }
+        if (Mathf.Abs(span - Mathf.Tau) > 1e-4f)
+        {
+            // otvorený oblúk: uzavri oba konce vejárom okolo stredu prierezu
+            for (int e = 0; e <= 1; e++)
+            {
+                int i = e == 0 ? 0 : majorSeg;
+                Vector3 radial = u * Mathf.Cos(arcStart + span * i / majorSeg) + v * Mathf.Sin(arcStart + span * i / majorSeg);
+                Vector3 c = center + radial * majorR;
+                Vector3 n = (e == 0 ? -v : v);
+                for (int j = 0; j < minorSeg; j++)
+                    TriAuto(c, pos[i, j], pos[i, j + 1], n, n, n, col);
+            }
+        }
+    }
+
     /// <summary>Rúra/kužeľ medzi dvoma bodmi s eliptickým prierezom.</summary>
     public void Tube(Vector3 a, Vector3 b, float ra, float rb, Color col, int seg = 10,
                      float edge = 0.5f, bool caps = true)
@@ -180,6 +237,16 @@ public sealed class Geo
     public void LoftY(IReadOnlyList<(float Y, float Rx, float Rz)> rings, Color col, int seg = 16,
                       float shape = 0.8f, bool caps = true)
     {
+        var r4 = new (float Y, float Rx, float Rz, float Cx, float Cz)[rings.Count];
+        for (int i = 0; i < rings.Count; i++) r4[i] = (rings[i].Y, rings[i].Rx, rings[i].Rz, 0f, 0f);
+        LoftYProfile(r4, col, seg, shape, caps);
+    }
+
+    /// <summary>Loft s posunutým stredom každého prstenca (čelo, nos, päta, hruď).
+    /// Normály sa počítajú z plochy medzi prstencami, takže prechody sú hladké.</summary>
+    public void LoftYProfile(IReadOnlyList<(float Y, float Rx, float Rz, float Cx, float Cz)> rings,
+                             Color col, int seg = 16, float shape = 0.8f, bool caps = true)
+    {
         int nr = rings.Count;
         if (nr < 2) return;
         var pos = new Vector3[nr, seg];
@@ -192,12 +259,24 @@ public sealed class Geo
                 float t = Mathf.Tau * i / seg;
                 float cx = Mathf.Cos(t), sz = Mathf.Sin(t);
                 pos[r, i] = new Vector3(
-                    ring.Rx * Mathf.Sign(cx) * Mathf.Pow(Mathf.Abs(cx), shape),
+                    ring.Cx + ring.Rx * Mathf.Sign(cx) * Mathf.Pow(Mathf.Abs(cx), shape),
                     ring.Y,
-                    ring.Rz * Mathf.Sign(sz) * Mathf.Pow(Mathf.Abs(sz), shape));
-                float nx = cx / Mathf.Max(1e-4f, ring.Rx);
-                float nz = sz / Mathf.Max(1e-4f, ring.Rz);
-                nrm[r, i] = new Vector3(nx, 0, nz).Normalized();
+                    ring.Cz + ring.Rz * Mathf.Sign(sz) * Mathf.Pow(Mathf.Abs(sz), shape));
+            }
+        }
+        for (int r = 0; r < nr; r++)
+        {
+            int rp = Mathf.Max(0, r - 1), rn = Mathf.Min(nr - 1, r + 1);
+            for (int i = 0; i < seg; i++)
+            {
+                int ip = (i - 1 + seg) % seg, inx = (i + 1) % seg;
+                Vector3 tang = pos[r, inx] - pos[r, ip];
+                Vector3 slope = pos[rn, i] - pos[rp, i];
+                Vector3 n = slope.Cross(tang);
+                Vector3 radial = pos[r, i] - new Vector3(rings[r].Cx, rings[r].Y, rings[r].Cz);
+                if (n.LengthSquared() < 1e-12f) n = radial.LengthSquared() > 1e-12f ? radial : Vector3.Up;
+                if (n.Dot(radial) < 0) n = -n;
+                nrm[r, i] = n.Normalized();
             }
         }
         for (int r = 0; r < nr - 1; r++)
@@ -209,7 +288,10 @@ public sealed class Geo
             }
         if (caps)
         {
-            Vector3 top = new(0, rings[nr - 1].Y, 0), bot = new(0, rings[0].Y, 0);
+            var topRing = rings[nr - 1];
+            var botRing = rings[0];
+            Vector3 top = new(topRing.Cx, topRing.Y, topRing.Cz);
+            Vector3 bot = new(botRing.Cx, botRing.Y, botRing.Cz);
             for (int i = 0; i < seg; i++)
             {
                 int j = (i + 1) % seg;

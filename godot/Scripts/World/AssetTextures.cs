@@ -328,16 +328,19 @@ public static class AssetTextures
     /// vyzerala ako prázdny plech.</summary>
     public static ImageTexture SpeedSign(int size = 128)
     {
-        var img = Image.CreateEmpty(size, size, false, Image.Format.Rgb8);
-        img.Fill(new Color(0.94f, 0.94f, 0.92f));
+        // RGBA: mimo kruhu je priehľadné pozadie, takže dopravná značka je naozaj
+        // okrúhla (predtým svietil biely štvorec okolo červeného prstenca).
+        var img = Image.CreateEmpty(size, size, false, Image.Format.Rgba8);
+        img.Fill(new Color(0.94f, 0.94f, 0.92f, 0f));
         float c = size * 0.5f;
         for (int y = 0; y < size; y++)
             for (int x = 0; x < size; x++)
             {
                 float r = new Vector2(x + 0.5f - c, y + 0.5f - c).Length() / size;
-                if (r > 0.47f) img.SetPixel(x, y, new Color(0.10f, 0.10f, 0.10f));
-                else if (r > 0.40f && r <= 0.47f) img.SetPixel(x, y, new Color(0.72f, 0.06f, 0.05f));
-                else if (r > 0.34f) img.SetPixel(x, y, new Color(0.80f, 0.80f, 0.78f));
+                if (r > 0.468f) img.SetPixel(x, y, new Color(0.10f, 0.10f, 0.10f, 0f));
+                else if (r > 0.400f) img.SetPixel(x, y, new Color(0.72f, 0.06f, 0.05f, 1f));
+                else if (r > 0.340f) img.SetPixel(x, y, new Color(0.92f, 0.92f, 0.90f, 1f));
+                else img.SetPixel(x, y, new Color(0.94f, 0.94f, 0.92f, 1f));
             }
 
         void Rect(float x0, float y0, float w, float h, Color col)

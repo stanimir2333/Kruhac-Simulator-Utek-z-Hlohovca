@@ -235,7 +235,9 @@ public partial class Main : Node3D
             if (arg == "--shotpanel") { _shotMode = true; _shotKind = 8; StartGame(); }
             if (arg == "--shotcar") { _shotMode = true; _shotKind = 9; StartGame(); }
             if (arg == "--shotroof") { _shotMode = true; _shotKind = 10; StartGame(); }
-                                if (arg == "--shottent") { _shotMode = true; _shotKind = 12; StartGame(); }
+            if (arg == "--shottent") { _shotMode = true; _shotKind = 12; StartGame(); }
+            if (arg == "--shotped") { _shotMode = true; _shotKind = 31; StartGame(); }
+            if (arg == "--shotprops") { _shotMode = true; _shotKind = 32; StartGame(); }
             if (arg == "--drive")
             {
                 _player.DebugDrive = true;
@@ -557,6 +559,33 @@ public partial class Main : Node3D
                     _camera.Fov = 62;
                 }
             }
+            if (_shotKind == 31)
+            {
+                // detail postavy (Peter): kontrola anatomického modelu a tváre
+                _hud.Visible = false;
+                _env.FogEnabled = false;
+                _env.VolumetricFogEnabled = false;
+                if (_peter.Label != null) _peter.Label.Visible = false;
+                Vector3 pp = _peter.Position;
+                _camera.Position = pp + new Vector3(1.25f, 1.28f, 2.55f);
+                _camera.LookAt(pp + new Vector3(0f, 1.02f, 0f));
+                _camera.Fov = 36f;
+            }
+            if (_shotKind == 32)
+            {
+                // detail Ulice: zastávka, lampa, značka a obrubník na jednom zábere
+                _hud.Visible = false;
+                _env.FogEnabled = false;
+                _env.VolumetricFogEnabled = false;
+                float ss = Route.Length * 0.18f;
+                Vector2 sp = Route.Pose(ss, 8.5f, out _);
+                float sy = Heights.WheelGroundY(sp.X, sp.Y, ss, 8.5f);
+                Vector2 cp = Route.Pose(ss - 9f, 0.5f, out _);
+                float cy = Heights.WheelGroundY(cp.X, cp.Y, ss - 9f, 0.5f);
+                _camera.Position = new Vector3(cp.X, cy + 2.6f, cp.Y);
+                _camera.LookAt(new Vector3(sp.X, sy + 1.45f, sp.Y));
+                _camera.Fov = 56f;
+            }
             if (_shotTime >= 4f)
             {
                 GD.Print($"[shot] hráč {_player.X:F1},{_player.Y:F1},{_player.Z:F1} heading {_player.Heading:F2} · rýchlosť {_player.Kmh:F1} km/h · kolízie {_player.CollisionHits} · kamera {_camera.Position}");
@@ -577,6 +606,8 @@ public partial class Main : Node3D
                     21 => "/tmp/opencode/kruhac_castle.png",
                     22 => "/tmp/opencode/kruhac_bridge.png",
                     23 => "/tmp/opencode/kruhac_hud.png",
+                    31 => "/tmp/opencode/kruhac_ped.png",
+                    32 => "/tmp/opencode/kruhac_props.png",
                     _ => "/tmp/opencode/kruhac_shot.png",
                 };
                 img.SavePng(file);

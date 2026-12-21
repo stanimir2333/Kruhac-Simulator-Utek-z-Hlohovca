@@ -67,7 +67,7 @@ public partial class CharacterRig : Node3D
         {
             VertexColorUseAsAlbedo = true,
             Roughness = 0.82f,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            MetallicSpecular = 0.35f,
         };
 
         _body = new Node3D { Name = "Body" };
@@ -75,43 +75,30 @@ public partial class CharacterRig : Node3D
 
         // panva (rifle) sedí priamo v tele, trup sa nakláňa nad ňou
         var pelvis = new Geo();
-        pelvis.LoftY(new[]
-        {
-            (0.84f, 0.150f, 0.100f), (0.94f, 0.163f, 0.107f), (1.02f, 0.156f, 0.103f),
-        }, PedModel.Pants, 14, 0.82f);
+        PedModel.AddHipsGeometry(pelvis, Vector3.Zero, PedModel.Pants);
         AddMesh(_body, pelvis, mat, Vector3.Zero);
 
         // ---------- trup (kĺb v bokoch, 0,95 m) ----------
         _torso = new Node3D { Name = "TorsoPivot", Position = new Vector3(0, 0.95f, 0) };
         _body.AddChild(_torso);
         var torso = new Geo();
-        torso.LoftY(new[]
-        {
-            (0.00f, 0.152f, 0.101f), (0.11f, 0.150f, 0.099f), (0.21f, 0.164f, 0.108f),
-            (0.32f, 0.188f, 0.120f), (0.41f, 0.202f, 0.126f), (0.465f, 0.196f, 0.118f),
-            (0.495f, 0.110f, 0.086f),
-        }, torsoCol, 18, 0.80f);
+        PedModel.AddTorsoGeometry(torso, Vector3.Zero, torsoCol, true);
         if (!IsPeter)
-        {
-            // zips + vrecko mikiny + kapucňa za krkom
-            var dark = torsoCol.Darkened(0.35f);
-            torso.Tube(new Vector3(0, 0.10f, 0.118f), new Vector3(0, 0.44f, 0.126f), 0.010f, 0.010f, dark, 6, caps: false);
-            torso.RoundedBox(new Vector3(0, 0.13f, 0.105f), new Vector3(0.20f, 0.09f, 0.045f), dark, 0.3f);
-            torso.Ellipsoid(new Vector3(0, 0.47f, -0.085f), new Vector3(0.105f, 0.075f, 0.055f), torsoCol.Darkened(0.12f), 8, 12, 0.9f, 0.15f);
-        }
+            // kapucňa za krkom (mikina JÁ)
+            torso.Ellipsoid(new Vector3(0, 0.47f, -0.085f), new Vector3(0.105f, 0.075f, 0.055f), torsoCol.Darkened(0.16f), 10, 14, 0.9f, 0.15f);
         else
-        {
             // reflexný pruh vesty
-            torso.Tube(new Vector3(-0.16f, 0.30f, 0.118f), new Vector3(0.16f, 0.30f, 0.118f), 0.016f, 0.016f,
+            torso.Tube(new Vector3(-0.16f, 0.30f, 0.120f), new Vector3(0.16f, 0.30f, 0.120f), 0.016f, 0.016f,
                 new Color(0.85f, 0.88f, 0.90f), 6, caps: false);
-        }
         AddMesh(_torso, torso, mat, Vector3.Zero);
 
         // ---------- hlava (kĺb v krku, 1,45 m) ----------
         _head = new Node3D { Name = "HeadPivot", Position = new Vector3(0, 0.50f, 0) };
         _torso.AddChild(_head);
         var head = new Geo();
-        BuildHead(head, skin, hairCol, IsPeter);
+        Vector3 headOffset = new(0, -1.45f, 0);
+        PedModel.AddHeadGeometry(head, headOffset, skin, IsPeter);
+        PedModel.AddHairGeometry(head, headOffset, hairCol, IsPeter, new Color(1f, 0.62f, 0.04f), true);
         AddMesh(_head, head, mat, Vector3.Zero);
 
         // ---------- ruky: rameno -> lakeť -> predlaktie + dlaň ----------
@@ -125,30 +112,6 @@ public partial class CharacterRig : Node3D
         BuildAnimations();
     }
 
-    private void BuildHead(Geo g, Color skin, Color hairCol, bool cap)
-    {
-        // súradnice relatívne ku HeadPivot (absolútne − 1,45 m)
-        g.Tube(new Vector3(0, -0.06f, 0), new Vector3(0, 0.07f, 0.004f), 0.058f, 0.052f, skin.Darkened(0.1f), 10, caps: false);
-        g.Ellipsoid(new Vector3(0, 0.175f, 0.006f), new Vector3(0.088f, 0.115f, 0.096f), skin, 12, 16, 0.92f, 0.16f);
-        g.Ellipsoid(new Vector3(0, 0.135f, 0.022f), new Vector3(0.066f, 0.055f, 0.078f), skin, 8, 12, 0.9f, 0.1f);
-        foreach (int s in new[] { -1, 1 })
-        {
-            g.Ellipsoid(new Vector3(s * 0.087f, 0.182f, 0.002f), new Vector3(0.016f, 0.032f, 0.022f), skin.Darkened(0.08f), 6, 8, 1f, 0.1f);
-            g.Ellipsoid(new Vector3(s * 0.034f, 0.198f, 0.084f), new Vector3(0.012f, 0.011f, 0.010f), PedModel.Eye, 4, 6, 1f, 0f);
-            g.Ellipsoid(new Vector3(s * 0.034f, 0.221f, 0.082f), new Vector3(0.021f, 0.005f, 0.008f), hairCol, 3, 5, 1f, 0f);
-        }
-        g.Ellipsoid(new Vector3(0, 0.172f, 0.095f), new Vector3(0.017f, 0.026f, 0.020f), skin, 5, 7, 1f, 0.05f);
-        // vlasy
-        g.Ellipsoid(new Vector3(0, 0.238f, -0.012f), new Vector3(0.092f, 0.070f, 0.100f), hairCol, 9, 14, 0.88f, 0.14f, 0.03f, 1.3f);
-        g.Ellipsoid(new Vector3(0, 0.165f, -0.052f), new Vector3(0.086f, 0.075f, 0.060f), hairCol, 8, 12, 0.9f, 0.12f);
-        if (cap)
-        {
-            var capCol = new Color(1f, 0.62f, 0.04f);
-            g.Ellipsoid(new Vector3(0, 0.244f, -0.006f), new Vector3(0.096f, 0.072f, 0.100f), capCol, 8, 14, 0.9f, 0.12f);
-            g.RoundedBox(new Vector3(0, 0.222f, 0.108f), new Vector3(0.150f, 0.020f, 0.105f), capCol.Darkened(0.12f), 0.3f);
-        }
-    }
-
     private (Node3D Shoulder, Node3D Elbow) BuildArm(Node3D parent, int side, Color sleeve, Color skin, Material mat, string shoulderName, string elbowName)
     {
         float sx = side;
@@ -158,37 +121,31 @@ public partial class CharacterRig : Node3D
             Position = new Vector3(sx * PedModel.ShoulderX, PedModel.ShoulderY - 0.95f, 0),
         };
         parent.AddChild(shoulder);
-        Vector3 elbowLocal = new(sx * 0.050f, -0.295f, 0.012f);
+        Vector3 elbowLocal = PedModel.ElbowOffset(side);
         var upper = new Geo();
-        upper.Tube(new Vector3(sx * 0.006f, 0.010f, 0), elbowLocal, 0.062f, 0.048f, sleeve, 10, caps: false);
-        upper.Tube(elbowLocal, elbowLocal + new Vector3(sx * 0.004f, -0.060f, 0.002f), 0.048f, 0.045f, sleeve, 10, caps: false);
+        PedModel.AddUpperArmPart(upper, side, sleeve);
         AddMesh(shoulder, upper, mat, Vector3.Zero);
 
         var elbow = new Node3D { Name = elbowName, Position = elbowLocal };
         shoulder.AddChild(elbow);
         var fore = new Geo();
-        Vector3 wristLocal = new(sx * 0.018f, -0.240f, 0.018f);
-        fore.Tube(new Vector3(sx * 0.004f, -0.055f, 0.002f), wristLocal, 0.044f, 0.033f, skin, 9, caps: false);
-        fore.Ellipsoid(wristLocal + new Vector3(sx * 0.004f, -0.052f, 0.004f),
-            new Vector3(0.036f, 0.058f, 0.030f), skin, 7, 10, 0.95f, 0.15f);
+        PedModel.AddLowerArmPart(fore, side, skin);
         AddMesh(elbow, fore, mat, Vector3.Zero);
         return (shoulder, elbow);
     }
 
     private (Node3D Hip, Node3D Knee) BuildLeg(Node3D parent, int side, Color shoeCol, Material mat, string hipName, string kneeName)
     {
-        float sx = side;
-        var hip = new Node3D { Name = hipName, Position = new Vector3(sx * 0.088f, 0.95f, 0) };
+        var hip = new Node3D { Name = hipName, Position = PedModel.Hip(side) };
         parent.AddChild(hip);
         var thigh = new Geo();
-        thigh.Tube(new Vector3(0, -0.02f, 0), new Vector3(sx * 0.010f, -0.42f, 0.002f), 0.088f, 0.062f, PedModel.Pants, 10, caps: false);
+        PedModel.AddUpperLeg(thigh, side, PedModel.Pants);
         AddMesh(hip, thigh, mat, Vector3.Zero);
 
-        var knee = new Node3D { Name = kneeName, Position = new Vector3(sx * 0.010f, -0.45f, 0.002f) };
+        var knee = new Node3D { Name = kneeName, Position = PedModel.KneeOffset(side) };
         hip.AddChild(knee);
         var calf = new Geo();
-        calf.Tube(new Vector3(0, -0.06f, 0), new Vector3(sx * 0.004f, -0.40f, 0.010f), 0.066f, 0.044f, PedModel.Pants, 10, caps: false);
-        calf.RoundedBox(new Vector3(sx * 0.002f, -0.445f, 0.055f), new Vector3(0.115f, 0.11f, 0.29f), shoeCol, 0.34f);
+        PedModel.AddLowerLeg(calf, side, PedModel.Pants, shoeCol);
         AddMesh(knee, calf, mat, Vector3.Zero);
         return (hip, knee);
     }

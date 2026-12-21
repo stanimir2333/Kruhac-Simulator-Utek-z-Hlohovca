@@ -133,8 +133,10 @@ public sealed class ChunkBatch
         foreach (var kv in _tools)
         {
             var center = _centers[kv.Key];
-            var mesh = WorldCulling.CommitShifted(kv.Value, center);
-            if (mesh == null) continue;
+            // vrcholy sú už lokálne (Vert odčítava center) — commit bez ďalšieho posunu,
+            // inak by mesh skončil posunutý o celý center bunky bokom
+            var mesh = kv.Value.Commit();
+            if (mesh == null || mesh.GetSurfaceCount() == 0) continue;
             var mi = new MeshInstance3D
             {
                 Name = name,

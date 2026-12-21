@@ -129,16 +129,11 @@ public partial class PlayerVehicle : Node3D
         var paint = new StandardMaterial3D
         {
             AlbedoColor = new Color(1.0f, 0.36f, 0.02f),
-            Metallic = 0.10f,
-            Roughness = 0.44f,
-            ClearcoatEnabled = true,
-            Clearcoat = 0.40f,
-            ClearcoatRoughness = 0.18f,
+            Metallic = 0.18f,
+            Roughness = 0.42f,
+            ClearcoatEnabled = false,
+            MetallicSpecular = 0.45f,
             VertexColorUseAsAlbedo = true,
-            // rovnaký dôvod ako v CarModels: strecha karosérie je prstenec
-            // s vlastným vinutím a pri jednostrannom materiáli sa z pohľadu
-            // zhora stratí (vidno cez ňu sedačky)
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         };
         _paintMat = paint;
         var glass = new StandardMaterial3D

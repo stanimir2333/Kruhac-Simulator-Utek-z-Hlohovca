@@ -513,7 +513,7 @@ public partial class PedestrianSystem : Node3D
             {
                 VertexColorUseAsAlbedo = true,
                 Roughness = 0.80f,
-                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                MetallicSpecular = 0.35f,
             };
             AddChild(mmi);
         }

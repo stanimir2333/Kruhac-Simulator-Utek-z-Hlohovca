@@ -156,7 +156,7 @@ public partial class Passenger : Node3D
         {
             VertexColorUseAsAlbedo = true,
             Roughness = 0.78f,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            MetallicSpecular = 0.35f,
         };
         parent.AddChild(new MeshInstance3D
         {
