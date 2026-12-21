@@ -129,7 +129,7 @@ internal partial class TouchPad : Control
         _btns.Add(new Btn { Label = "RÚČKA", Round = true, Key = Key.Space,
             Center = new Vector2(_vpSize.X - r * 1.4f - 40f, _vpSize.Y * 0.90f), Radius = r * 0.7f });
 
-        // horná lišta vpravo: ZBRAŇ / MAPA / REŠTART
+        // horná lišta vpravo: ZBRAŇ / MAPA / REŠTART / ESC
         float bw = 130f, bh = 50f, gap = 10f;
         float x = _vpSize.X - bw - 14f;
         _btns.Add(new Btn { Label = "ZBRAŇ", Fire = true, Rect = new Rect2(x, 14f, bw, bh) });
@@ -137,6 +137,8 @@ internal partial class TouchPad : Control
         _btns.Add(new Btn { Label = "MAPA", Key = Key.M, OneShot = true, Rect = new Rect2(x, 14f, bw, bh) });
         x -= bw + gap;
         _btns.Add(new Btn { Label = "REŠTART", Key = Key.R, OneShot = true, Rect = new Rect2(x, 14f, bw, bh) });
+        x -= bw + gap;
+        _btns.Add(new Btn { Label = "ESC", Key = Key.Escape, OneShot = true, Rect = new Rect2(x, 14f, bw, bh) });
 
         // štart z menu / prehodenie do pešieho režimu
         _btns.Add(new Btn { Label = "ŠTART/PEŠO", Key = Key.Enter, OneShot = true,

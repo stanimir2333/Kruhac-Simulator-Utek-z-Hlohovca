@@ -20,12 +20,13 @@ public partial class SettingsPanel : CanvasLayer
     private Label _lblTraffic, _lblPed, _gfxSub, _lblDist, _distSub;
     private OptionButton _fps;
     private Button _bloom;
-    private Action _cycleBloom;
+    private Action _cycleBloom, _onClose;
     private const string CfgPath = "user://kruhac_settings.cfg";
 
-    public void Init(Action cycleBloom)
+    public void Init(Action cycleBloom, Action onClose = null)
     {
         _cycleBloom = cycleBloom;
+        _onClose = onClose;
         Layer = 22;
         _root = new Control { Visible = false, MouseFilter = Control.MouseFilterEnum.Stop };
         _root.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
@@ -102,7 +103,7 @@ public partial class SettingsPanel : CanvasLayer
         panel.AddChild(_fps);
 
         var close = new Button { Position = new Vector2(50, 700), Size = new Vector2(500, 44), Text = "ZAVRIEŤ [ESC]" };
-        close.Pressed += () => Close();
+        close.Pressed += () => { Close(); _onClose?.Invoke(); };
         panel.AddChild(close);
 
         Load();

@@ -185,7 +185,7 @@ public partial class Main : Node3D
         _weapons.Init(_camera, _peds, _hud, _sfx, this);
         _settings = new SettingsPanel();
         AddChild(_settings);
-        _settings.Init(CycleBloom);
+        _settings.Init(CycleBloom, () => SetPaused(false));
         _touch = new TouchControls();
         AddChild(_touch);
         _touch.Init();
