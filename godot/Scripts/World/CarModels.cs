@@ -154,6 +154,7 @@ public static class CarModels
     // ---------- GEOMETRIA ----------
     private sealed class Geo
     {
+        public static bool LowDetail = false;
         public readonly List<Vector3> P = new();
         public readonly List<Vector3> N = new();
         public readonly List<Color> C = new();
@@ -196,6 +197,23 @@ public static class CarModels
         public void RoundedBox(Vector3 center, Vector3 size, Color col, float bevel = 0.18f)
         {
             Vector3 h = size * 0.5f;
+            if (LowDetail)
+            {
+                Vector3[] k =
+                {
+                    center + new Vector3(-h.X, -h.Y, -h.Z), center + new Vector3(h.X, -h.Y, -h.Z),
+                    center + new Vector3(h.X, -h.Y, h.Z), center + new Vector3(-h.X, -h.Y, h.Z),
+                    center + new Vector3(-h.X, h.Y, -h.Z), center + new Vector3(h.X, h.Y, -h.Z),
+                    center + new Vector3(h.X, h.Y, h.Z), center + new Vector3(-h.X, h.Y, h.Z),
+                };
+                QuadFace(k[0], k[1], k[2], k[3], Vector3.Down, col);
+                QuadFace(k[4], k[7], k[6], k[5], Vector3.Up, col);
+                QuadFace(k[0], k[4], k[5], k[1], Vector3.Forward, col);
+                QuadFace(k[3], k[2], k[6], k[7], Vector3.Back, col);
+                QuadFace(k[0], k[3], k[7], k[4], Vector3.Left, col);
+                QuadFace(k[1], k[5], k[6], k[2], Vector3.Right, col);
+                return;
+            }
             float t = Mathf.Min(Mathf.Min(h.X, h.Y), h.Z) * Mathf.Clamp(bevel, 0f, 0.45f);
             void Face(Vector3 n, Vector3 u, Vector3 v, float du, float dv)
             {
@@ -229,6 +247,7 @@ public static class CarModels
                           int majorSeg = 20, int minorSeg = 7, float arcStart = 0f,
                           float arcEnd = Mathf.Tau, Vector3? startDir = null)
         {
+            if (LowDetail) { majorSeg = Mathf.Max(4, majorSeg / 2); minorSeg = Mathf.Max(3, minorSeg / 2); }
             axis = axis.LengthSquared() > 1e-12f ? axis.Normalized() : Vector3.Up;
             Vector3 u;
             if (startDir.HasValue)
@@ -291,6 +310,7 @@ public static class CarModels
         /// <summary>Rúra medzi dvoma bodmi (volant, lúče) — kužeľový prierez.</summary>
         public void Tube(Vector3 a, Vector3 b, float r0, float r1, Color col, int seg = 8, bool caps = false)
         {
+            if (LowDetail) seg = Mathf.Max(4, seg / 2);
             Vector3 axis = b - a;
             if (axis.LengthSquared() < 1e-9f) return;
             axis = axis.Normalized();
@@ -339,7 +359,15 @@ public static class CarModels
     /// Hráčove auto má kolesá ako samostatné uzly (otáčajú sa a zatáčajú), preto
     /// sa do jeho karosérie pečené kolesá nepridávajú.
     /// </param>
-    public static ArrayMesh Build(int type, bool withWheels = true)
+    public static ArrayMesh Build(int type, bool withWheels = true, bool lod = false)
+    {
+        // lod = AI doprava (ľahký mesh); hráč a misijné autá stavajú plný detail
+        Geo.LowDetail = lod;
+        try { return BuildInternal(type, withWheels, lod); }
+        finally { Geo.LowDetail = false; }
+    }
+
+    private static ArrayMesh BuildInternal(int type, bool withWheels, bool lod)
     {
         var cfg = Types[type];
         var paint = new Geo();
@@ -354,13 +382,13 @@ public static class CarModels
         var plate = new Geo();
         var cb = cfg.Cabin;
 
-        // karoséria: Catmull-Rom prechod medzi stanicami + 64 obvodových bodov.
-        // Pôvodný loft mal medzi 12 stanicami viditeľné lomy a príliš hranaté boky.
-        Hull(paint, SmoothStations(cfg.Hull, 3), 64, 0.56f);
+        // karoséria: Catmull-Rom prechod medzi stanicami + obvodové body.
+        // Lod (AI doprava) má riedku mriežku, hráč a misie plnú.
+        Hull(paint, SmoothStations(cfg.Hull, lod ? 1 : 3), lod ? 20 : 64, 0.56f);
 
         // kabína: sklenený pás + strecha
-        var br = MakePlanRing(cb.B0, cb.B1, cb.Bh, cb.R, 12, 5);
-        var tr = MakePlanRing(cb.T0, cb.T1, cb.Th, cb.R * 0.85f, 12, 5);
+        var br = MakePlanRing(cb.B0, cb.B1, cb.Bh, cb.R, lod ? 6 : 12, 5);
+        var tr = MakePlanRing(cb.T0, cb.T1, cb.Th, cb.R * 0.85f, lod ? 6 : 12, 5);
         Band(paint, glass, br, cb.Yb, tr, cb.Yt, cb, cb.Yb + 0.034f);
         RoofCap(paint, tr.Pts, cb.Yt, cb.Roof, cb.Scales);
 
@@ -372,7 +400,11 @@ public static class CarModels
             Well(rubber, sx * 0.79f, 0.33f, w.Y, cfg.ArchR + 0.012f);
             // lem blatníka: vymedzí otvor kolesa, bez neho guma splývala s lakom
             ArchLip(paint, w.X + sx * 0.116f, sx, 0.33f, w.Y, cfg.ArchR + 0.026f);
-            if (withWheels) WheelDetailed(rubber, metal, new Vector3(w.X, 0.33f, w.Y), 0.33f, 0.30f);
+            if (withWheels)
+            {
+                if (lod) WheelLow(rubber, metal, new Vector3(w.X, 0.33f, w.Y), 0.33f, 0.30f);
+                else WheelDetailed(rubber, metal, new Vector3(w.X, 0.33f, w.Y), 0.33f, 0.30f);
+            }
         }
 
         // nárazníky, mriežka, svetlá, ŠPZ
@@ -380,7 +412,7 @@ public static class CarModels
         EndCap(paint, metal, rubber, lens, tail, amber, plate, cfg.Rear, -1, cfg.Brake);
 
         Trim(paint, metal, rubber, amber, cfg);
-        Cabin(interior, cfg);
+        if (!lod) Cabin(interior, cfg);
         ContactShadow(shadow, cfg.Rear.Z, cfg.Front.Z, cfg.Front.W * 0.5f);
 
         return Commit(paint, glass, metal, rubber, lens, tail, amber, interior, shadow, plate);
@@ -932,6 +964,39 @@ public static class CarModels
             Vector3 p0 = new(xd, c.Y + Mathf.Sin(a0) * radius * 0.55f, c.Z + Mathf.Cos(a0) * radius * 0.55f);
             Vector3 p1 = new(xd, c.Y + Mathf.Sin(a1) * radius * 0.55f, c.Z + Mathf.Cos(a1) * radius * 0.55f);
             metal.Tri(new Vector3(xd, c.Y, c.Z), p0, p1, Tone(0.42f));
+        }
+    }
+
+    /// <summary>Ľahké koleso pre AI dopravu: 12-segmentová guma + plochý ráfik.
+    /// Plné koleso s drážkami, lúčmi a brzdovým kotúčom má hráč a misie.</summary>
+    private static void WheelLow(Geo rubber, Geo metal, Vector3 c, float radius, float width)
+    {
+        const int seg = 12;
+        float x0 = c.X - width * 0.5f, x1 = c.X + width * 0.5f;
+        var cc0 = new Vector3(x0, c.Y, c.Z);
+        var cc1 = new Vector3(x1, c.Y, c.Z);
+        for (int i = 0; i < seg; i++)
+        {
+            float a0 = Mathf.Tau * i / seg, a1 = Mathf.Tau * (i + 1) / seg;
+            float s0 = Mathf.Sin(a0), co0 = Mathf.Cos(a0), s1 = Mathf.Sin(a1), co1 = Mathf.Cos(a1);
+            var p0 = new Vector3(x0, c.Y + s0 * radius, c.Z + co0 * radius);
+            var p1 = new Vector3(x0, c.Y + s1 * radius, c.Z + co1 * radius);
+            var q0 = new Vector3(x1, c.Y + s0 * radius, c.Z + co0 * radius);
+            var q1 = new Vector3(x1, c.Y + s1 * radius, c.Z + co1 * radius);
+            rubber.Quad(p0, q0, q1, p1, RubberCol);
+            rubber.Tri(cc0, p1, p0, RubberCol);
+            rubber.Tri(cc1, q0, q1, RubberCol);
+        }
+        float side = Mathf.Sign(c.X == 0 ? 1f : c.X);
+        float xr = c.X + side * (width * 0.5f + 0.012f);
+        float rr = radius * 0.60f;
+        var ctr = new Vector3(xr, c.Y, c.Z);
+        for (int i = 0; i < seg; i++)
+        {
+            float a0 = Mathf.Tau * i / seg, a1 = Mathf.Tau * (i + 1) / seg;
+            var p0 = new Vector3(xr, c.Y + Mathf.Sin(a0) * rr, c.Z + Mathf.Cos(a0) * rr);
+            var p1 = new Vector3(xr, c.Y + Mathf.Sin(a1) * rr, c.Z + Mathf.Cos(a1) * rr);
+            metal.Tri(ctr, p0, p1, ChromeCol);
         }
     }
 

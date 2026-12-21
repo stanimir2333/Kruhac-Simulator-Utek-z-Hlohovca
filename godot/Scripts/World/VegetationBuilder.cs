@@ -249,7 +249,7 @@ public static class VegetationBuilder
         // kmeň: koreňová pätka, plynulé zúženie po trunkTop
         float[] ys = { 0f, 0.15f, 0.5f, trunkTop * 0.6f, trunkTop };
         float[] rs = { 0.34f, 0.26f, 0.21f, 0.18f, 0.15f };
-        Tapered(bark, ys, rs, 12);
+        Tapered(bark, ys, rs, 8);
 
         // hlavné rozvetvenie z vrcholu kmeňa, mierne naklonené
         var dir = new Vector3(rng.RandfRange(-0.25f, 0.25f), 1f, rng.RandfRange(-0.25f, 0.25f)).Normalized();
@@ -272,13 +272,13 @@ public static class VegetationBuilder
                              float len, float rad, int depth, RandomNumberGenerator rng)
     {
         var end = start + dir * len;
-        Segment(bark, start, dir, len, rad, rad * 0.62f, depth >= 2 ? 8 : depth == 1 ? 6 : 5, rng);
+        Segment(bark, start, dir, len, rad, rad * 0.62f, depth >= 2 ? 5 : depth == 1 ? 4 : 3, rng);
         if (depth <= 0)
         {
             LeafCluster(leaf, end + dir * 0.2f, 0.55f + rad * 2.5f, rng);
             return;
         }
-        int forks = depth == 3 ? 3 : (rng.Randf() < 0.35f ? 3 : 2);
+        int forks = depth == 3 ? 2 : (rng.Randf() < 0.30f ? 3 : 2);
         for (int f = 0; f < forks; f++)
         {
             // konáre sa rozchádzajú do šírky, vetvičky mieria aj hore (fototropizmus)
@@ -289,7 +289,7 @@ public static class VegetationBuilder
                  len * rng.RandfRange(0.62f, 0.78f), rad * 0.58f, depth - 1, rng);
         }
         // časť vetvičiek dostane klastrík aj na polovičke — koruna nie je dutá
-        if (depth == 1 && rng.Randf() < 0.7f)
+        if (depth == 1 && rng.Randf() < 0.55f)
             LeafCluster(leaf, end, 0.45f, rng);
     }
 
@@ -310,42 +310,40 @@ public static class VegetationBuilder
         Vector3 a = Mathf.Abs(up.Y) < 0.9f ? Vector3.Up : Vector3.Right;
         var u = up.Cross(a).Normalized();
         var v = up.Cross(u);
-        var ring = new Vector3[3, seg];
-        for (int r = 0; r < 3; r++)
+        // dva prstence (vstup a výstup) — stredový prstenec zdvíhal počet
+        // trojuholníkov na dvojnásobok a pri korune nebol vidno
+        var ring = new Vector3[2, seg];
+        for (int r = 0; r < 2; r++)
         {
-            float t = r * 0.5f;
-            float rad = Mathf.Lerp(r0, r1, t);
-            var c = start + up * (len * t);
-            if (r == 1)
-                c += new Vector3(rng.RandfRange(-1f, 1f), rng.RandfRange(-1f, 1f), rng.RandfRange(-1f, 1f)) * (0.04f * len);
+            float rad = Mathf.Lerp(r0, r1, r);
+            var c = start + up * (len * r);
             for (int i = 0; i < seg; i++)
             {
                 float ang = Mathf.Tau * i / seg;
                 ring[r, i] = c + (u * Mathf.Cos(ang) + v * Mathf.Sin(ang)) * rad;
             }
         }
-        for (int r = 0; r < 2; r++)
-            for (int i = 0; i < seg; i++)
-            {
-                int j = (i + 1) % seg;
-                st.AddVertex(ring[r, i]);
-                st.AddVertex(ring[r + 1, i]);
-                st.AddVertex(ring[r, j]);
-                st.AddVertex(ring[r, j]);
-                st.AddVertex(ring[r + 1, i]);
-                st.AddVertex(ring[r + 1, j]);
-            }
+        for (int i = 0; i < seg; i++)
+        {
+            int j = (i + 1) % seg;
+            st.AddVertex(ring[0, i]);
+            st.AddVertex(ring[1, i]);
+            st.AddVertex(ring[0, j]);
+            st.AddVertex(ring[0, j]);
+            st.AddVertex(ring[1, i]);
+            st.AddVertex(ring[1, j]);
+        }
     }
 
     /// <summary>Klastrík listov: 8–12 náhodne natočených kvádrov s alfa textúrou
     /// v guľovom oblaku; šum jasu dodáva variáciu odtieňov zelené.</summary>
     private static void LeafCluster(SurfaceTool st, Vector3 center, float radius, RandomNumberGenerator rng)
     {
-        int n = 8 + (int)(rng.Randf() * 5f);
+        int n = 6 + (int)(rng.Randf() * 4f);
         for (int q = 0; q < n; q++)
         {
             var off = new Vector3(rng.RandfRange(-1f, 1f), rng.RandfRange(-0.7f, 0.7f), rng.RandfRange(-1f, 1f)) * radius;
-            float s = rng.RandfRange(0.30f, 0.55f);
+            float s = rng.RandfRange(0.36f, 0.64f);
             var ax = new Vector3(rng.RandfRange(-1f, 1f), rng.RandfRange(-1f, 1f), rng.RandfRange(-1f, 1f));
             if (ax.LengthSquared() < 0.001f) ax = Vector3.Right;
             ax = ax.Normalized();
@@ -372,7 +370,7 @@ public static class VegetationBuilder
         var bark = new SurfaceTool();
         bark.Begin(Mesh.PrimitiveType.Triangles);
         Tapered(bark, new[] { 0f, 0.16f, 0.45f, 1.6f, 2.9f, 4.25f },
-                new[] { 0.40f, 0.30f, 0.22f, 0.18f, 0.12f, 0.055f }, 10);
+                new[] { 0.40f, 0.30f, 0.22f, 0.18f, 0.12f, 0.055f }, 7);
 
         // prasleny konárov — smrek nemá holú palicu
         for (int w = 0; w < 4; w++)
@@ -383,7 +381,7 @@ public static class VegetationBuilder
             {
                 float ang = Mathf.Tau * b / nb + w * 0.7f;
                 var d = new Vector3(Mathf.Cos(ang), -0.30f - w * 0.03f, Mathf.Sin(ang)).Normalized();
-                Segment(bark, new Vector3(0f, y, 0f) + d * 0.1f, d, 1.15f - w * 0.18f, 0.05f, 0.018f, 5, rng);
+                Segment(bark, new Vector3(0f, y, 0f) + d * 0.1f, d, 1.15f - w * 0.18f, 0.05f, 0.018f, 4, rng);
             }
         }
 
@@ -484,7 +482,7 @@ public static class VegetationBuilder
     /// <summary>Ihličnanová vrstva: kužeľ s rozstrapkaným obvodom a tieňovaním.</summary>
     private static void Tier(SurfaceTool st, float yBase, float h, float rad, float seed)
     {
-        const int lat = 3, lon = 10;
+        const int lat = 2, lon = 7;
         var pos = new Vector3[lat + 1, lon + 1];
         var shade = new float[lat + 1, lon + 1];
         for (int i = 0; i <= lat; i++)

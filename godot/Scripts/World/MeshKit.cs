@@ -18,6 +18,10 @@ public sealed class Geo
 
     public int Count => P.Count;
 
+    /// <summary>Nízky detail pre davových chodcov a AI dopravu: menej segmentov,
+    /// bez skosení. Hráč, Peter a misijné modely stavajú s false (plný detail).</summary>
+    public static bool LowDetail = false;
+
     public void Tri(Vector3 a, Vector3 b, Vector3 c, Color col)
     {
         Vector3 n = (b - a).Cross(c - a);
@@ -67,6 +71,25 @@ public sealed class Geo
     /// <summary>Krabica so zrazenými hranami — každá stena má 4 vnútorné vrcholy.</summary>
     public void RoundedBox(Vector3 center, Vector3 size, Color col, float bevel = 0.12f)
     {
+        if (LowDetail)
+        {
+            // nízky detail: obyčajný box (6 quadow) namiesto 30 quadow so skosením
+            Vector3 hh = size * 0.5f;
+            Vector3[] k =
+            {
+                center + new Vector3(-hh.X, -hh.Y, -hh.Z), center + new Vector3(hh.X, -hh.Y, -hh.Z),
+                center + new Vector3(hh.X, -hh.Y, hh.Z), center + new Vector3(-hh.X, -hh.Y, hh.Z),
+                center + new Vector3(-hh.X, hh.Y, -hh.Z), center + new Vector3(hh.X, hh.Y, -hh.Z),
+                center + new Vector3(hh.X, hh.Y, hh.Z), center + new Vector3(-hh.X, hh.Y, hh.Z),
+            };
+            QuadN(k[0], k[1], k[2], k[3], Vector3.Down, col);
+            QuadN(k[4], k[7], k[6], k[5], Vector3.Up, col);
+            QuadN(k[0], k[4], k[5], k[1], Vector3.Forward, col);
+            QuadN(k[3], k[2], k[6], k[7], Vector3.Back, col);
+            QuadN(k[0], k[3], k[7], k[4], Vector3.Left, col);
+            QuadN(k[1], k[5], k[6], k[2], Vector3.Right, col);
+            return;
+        }
         Vector3 h = size * 0.5f;
         float t = Mathf.Min(Mathf.Min(h.X, h.Y), h.Z) * Mathf.Clamp(bevel, 0f, 0.45f);
         // 6 stien: +X, −X, +Y, −Y, +Z, −Z (vnútorný obdĺžnik so skosenou hranou)
@@ -104,6 +127,7 @@ public sealed class Geo
     public void Ellipsoid(Vector3 center, Vector3 radii, Color col, int lat = 10, int lon = 14,
                           float shape = 1f, float shade = 0.22f, float noise = 0f, float seed = 0f)
     {
+        if (LowDetail) { lat = Mathf.Max(3, lat / 2); lon = Mathf.Max(4, lon / 2); }
         var pos = new List<Vector3>();
         var nrm = new List<Vector3>();
         for (int i = 0; i <= lat; i++)
@@ -144,6 +168,7 @@ public sealed class Geo
                       int majorSeg = 24, int minorSeg = 8, float arcStart = 0f,
                       float arcEnd = Mathf.Tau, Vector3? startDir = null)
     {
+        if (LowDetail) { majorSeg = Mathf.Max(4, majorSeg / 2); minorSeg = Mathf.Max(3, minorSeg / 2); }
         axis = axis.LengthSquared() > 1e-12f ? axis.Normalized() : Vector3.Up;
         Vector3 u;
         if (startDir.HasValue)
@@ -197,6 +222,7 @@ public sealed class Geo
     public void Tube(Vector3 a, Vector3 b, float ra, float rb, Color col, int seg = 10,
                      float edge = 0.5f, bool caps = true)
     {
+        if (LowDetail) seg = Mathf.Max(4, seg / 2);
         Vector3 axis = b - a;
         if (axis.LengthSquared() < 1e-10f) return;
         axis = axis.Normalized();
@@ -247,6 +273,7 @@ public sealed class Geo
     public void LoftYProfile(IReadOnlyList<(float Y, float Rx, float Rz, float Cx, float Cz)> rings,
                              Color col, int seg = 16, float shape = 0.8f, bool caps = true)
     {
+        if (LowDetail) seg = Mathf.Max(6, seg / 2);
         int nr = rings.Count;
         if (nr < 2) return;
         var pos = new Vector3[nr, seg];

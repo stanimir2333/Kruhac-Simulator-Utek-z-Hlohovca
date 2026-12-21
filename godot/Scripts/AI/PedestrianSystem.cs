@@ -172,10 +172,20 @@ public partial class PedestrianSystem : Node3D
         if (_mm[0] == null || !Active) return;
         int want = ActiveCount();
         Vector2 fp = new(focus.X, focus.Z);
+        // vzdialenostné cullovanie: chodec ďalej ako doľah sa vôbec nekreslí ani
+        // neanimuje (MultiMesh je celosvetový, bez toho by sa posielalo všetkých 192)
+        float cullR = Mathf.Min(GameConfig.RenderDistance * 0.8f, 320f);
+        float cull2 = cullR * cullR;
         for (int i = 0; i < _peds.Count; i++)
         {
             var p = _peds[i];
             if (i >= want)
+            {
+                if (!p.Hidden) { HideInstance(i); p.Hidden = true; }
+                continue;
+            }
+            float ddx = p.Pos.X - fp.X, ddz = p.Pos.Y - fp.Y;
+            if (ddx * ddx + ddz * ddz > cull2)
             {
                 if (!p.Hidden) { HideInstance(i); p.Hidden = true; }
                 continue;
@@ -481,18 +491,24 @@ public partial class PedestrianSystem : Node3D
         var geo = new Geo[PartCount];
         for (int k = 0; k < PartCount; k++) geo[k] = new Geo();
 
-        PedModel.AddTorso(geo[PTorso], new Color(1f, 1f, 1f));
-        PedModel.AddHipsPart(geo[PHips]);
-        PedModel.AddHeadPart(geo[PHead]);
-        PedModel.AddHairPart(geo[PHair]);
-        PedModel.AddUpperArmPart(geo[PUArmL], -1);
-        PedModel.AddUpperArmPart(geo[PUArmR], 1);
-        PedModel.AddLowerArmPart(geo[PLArmL], -1);
-        PedModel.AddLowerArmPart(geo[PLArmR], 1);
-        PedModel.AddUpperLeg(geo[PULegL], -1);
-        PedModel.AddUpperLeg(geo[PULegR], 1);
-        PedModel.AddLowerLeg(geo[PLLegL], -1);
-        PedModel.AddLowerLeg(geo[PLLegR], 1);
+        // davoví chodci = nízky detail (plný model drží Peter a cutscény)
+        Geo.LowDetail = true;
+        try
+        {
+            PedModel.AddTorso(geo[PTorso], new Color(1f, 1f, 1f));
+            PedModel.AddHipsPart(geo[PHips]);
+            PedModel.AddHeadPart(geo[PHead]);
+            PedModel.AddHairPart(geo[PHair]);
+            PedModel.AddUpperArmPart(geo[PUArmL], -1);
+            PedModel.AddUpperArmPart(geo[PUArmR], 1);
+            PedModel.AddLowerArmPart(geo[PLArmL], -1);
+            PedModel.AddLowerArmPart(geo[PLArmR], 1);
+            PedModel.AddUpperLeg(geo[PULegL], -1);
+            PedModel.AddUpperLeg(geo[PULegR], 1);
+            PedModel.AddLowerLeg(geo[PLLegL], -1);
+            PedModel.AddLowerLeg(geo[PLLegR], 1);
+        }
+        finally { Geo.LowDetail = false; }
 
         for (int k = 0; k < PartCount; k++)
         {

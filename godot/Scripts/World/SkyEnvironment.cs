@@ -17,6 +17,7 @@ public static class SkyEnvironment
     private static MeshInstance3D _water;
     private static float _appliedQ = -1f;
     private static float _appliedDist = -1f;
+    private static Vector3 _probePos = new(1e9f, 0f, 0f);
 
     public static (DirectionalLight3D Sun, DirectionalLight3D Moon, Godot.Environment Env) Build(Node3D parent)
     {
@@ -142,7 +143,13 @@ public static class SkyEnvironment
             _appliedQ = q;
             Apply(q);
         }
-        if (_probe != null) _probe.GlobalPosition = focus;
+        // Sonda odrazov: re-render 6 stien scény je drahý, preto sa posúva len
+        // keď sa hráč vzdiali > 40 m (Once mód sa prekreslí pri zmene transformu).
+        if (_probe != null && _probePos.DistanceSquaredTo(focus) > 40f * 40f)
+        {
+            _probePos = focus;
+            _probe.GlobalPosition = focus;
+        }
         ApplyDistance(GameConfig.RenderDistance);
     }
 
@@ -224,10 +231,12 @@ public static class SkyEnvironment
                 Intensity = 1.0f,
                 EnableShadows = false,
                 // voda je priesvitná a nezúčastňuje sa SSR — zrkadlovosť na nej
-                // dosiahneme iba sondou, preto musí odrážať priebežne
-                UpdateMode = ReflectionProbe.UpdateModeEnum.Always,
+                // dosiahneme sondou. Once = prekreslí sa len pri zmene polohy
+                // (viď UpdateQuality), nie 6× za snímok ako Always.
+                UpdateMode = ReflectionProbe.UpdateModeEnum.Once,
             };
             _parent?.AddChild(_probe);
+            _probePos = new Vector3(1e9f, 0f, 0f);
         }
         else if (!wantProbe && _probe != null)
         {
@@ -237,9 +246,8 @@ public static class SkyEnvironment
         if (_probe != null)
         {
             _probe.Intensity = Mathf.Lerp(0.7f, 1.4f, q);
-            // nižšie kvality: sonda zachytí okolie raz a nechá ho do next UpdateMode.Always
-            _probe.UpdateMode = q >= 0.55f ? ReflectionProbe.UpdateModeEnum.Always
-                                           : ReflectionProbe.UpdateModeEnum.Once;
+            _probe.UpdateMode = ReflectionProbe.UpdateModeEnum.Once;
+            _probePos = new Vector3(1e9f, 0f, 0f); // vynúti prvý odraz po zmene kvality
         }
 
         // ---------- voda: pokojnejšia hladina pri vysokej kvalite = zrkadlo ----------

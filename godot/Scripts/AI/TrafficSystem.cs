@@ -29,6 +29,7 @@ public partial class TrafficSystem : Node3D
         public int Vt;         // typ karosérie (CarModels.Types)
         public int Slot;       // index v MultiMesh-i svojho typu
         public bool Hidden;    // skryté nad rámec aktívnej hustoty
+        public bool Culled;    // skryté lebo je ďaleko od hráča (distance cull)
     }
 
     private const int MaxCars = 128;  // kapacita inštancií (horná hranica hustoty)
@@ -101,7 +102,7 @@ public partial class TrafficSystem : Node3D
             {
                 TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
                 UseColors = true,
-                Mesh = CarModels.Build(t),
+                Mesh = CarModels.Build(t, lod: true),
                 InstanceCount = perType[t],
             };
             _mmi[t].Multimesh = _mm[t];
@@ -159,6 +160,9 @@ public partial class TrafficSystem : Node3D
         // aktívny počet sa číta každý snímok — posúvač hustoty platí okamžite
         int want = Mathf.Clamp((int)(BaseCars * GameConfig.TrafficDensity), 8, _cars.Count);
         Vector2 pp = new(player.X, player.Z);
+        // vizuálny distance cull: autá ďalej ako doľah sa neposielajú do MultiMeshu
+        float cullR = Mathf.Min(GameConfig.RenderDistance * 0.85f, 420f);
+        float cull2 = cullR * cullR;
         for (int ci = 0; ci < _cars.Count; ci++)
         {
             var car = _cars[ci];
@@ -174,7 +178,24 @@ public partial class TrafficSystem : Node3D
             }
             car.Hidden = false;
             var pts = _roads[car.Road].Points;
-            Vector2 pos = Sample(pts, car.T);
+            // distance cull: auto ďaleko od hráča sa neanimuje ani nekreslí
+            // (ušetrí CPU na O(n²) brzdení aj GPU inštancie ďaleko v hmle)
+            Vector2 curPos = car.Mode == 0
+                ? Sample(pts, car.T)
+                : _map.Rounds[car.Round].Center +
+                  new Vector2(Mathf.Cos(car.Angle), Mathf.Sin(car.Angle)) * (_map.Rounds[car.Round].Radius + 4f);
+            float pdx = curPos.X - pp.X, pdz = curPos.Y - pp.Y;
+            if (pdx * pdx + pdz * pdz > cull2)
+            {
+                if (!car.Culled)
+                {
+                    car.Culled = true;
+                    _mm[car.Vt].SetInstanceTransform(car.Slot, ZeroXf);
+                }
+                continue;
+            }
+            car.Culled = false;
+            Vector2 pos = curPos;
             Vector2 fwd = Forward(pts, car.T, car.Dir);
             float target = 13f;
 

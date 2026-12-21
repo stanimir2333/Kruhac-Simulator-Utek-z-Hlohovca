@@ -55,6 +55,8 @@ public partial class Main : Node3D
     private bool _shotCamReady;
     private float _appliedGfx = -1f;
     private float _appliedFar = -1f;
+    private bool _perf;
+    private float _perfT;
 
     public override void _Ready()
     {
@@ -245,6 +247,12 @@ public partial class Main : Node3D
                 _player.DebugSteer = 0.25f;
             }
             if (arg == "--selftest") RunSelfTest();
+            if (arg == "--perf")
+            {
+                _perf = true;
+                StartGame();
+                PrintPerfBreakdown();
+            }
         }
     }
 
@@ -375,6 +383,50 @@ public partial class Main : Node3D
         GD.Print($"[warp] s={s:F1} -> {q.X:F1},{q.Y:F1} h={h:F2}");
     }
 
+    private void PrintPerfBreakdown()
+    {
+        var byName = new System.Collections.Generic.Dictionary<string, (long Tris, int Nodes)>();
+        void Walk(Node n)
+        {
+            long tris = 0;
+            if (n is MultiMeshInstance3D mmi && mmi.Multimesh?.Mesh != null)
+            {
+                long one = 0;
+                for (int s = 0; s < mmi.Multimesh.Mesh.GetSurfaceCount(); s++)
+                {
+                    var arr = mmi.Multimesh.Mesh.SurfaceGetArrays(s);
+                    var idx = arr[(int)Mesh.ArrayType.Index].AsInt32Array();
+                    if (idx.Length > 0) one += idx.Length / 3;
+                    else one += arr[(int)Mesh.ArrayType.Vertex].AsVector3Array().Length / 3;
+                }
+                tris = one * mmi.Multimesh.InstanceCount;
+            }
+            else if (n is MeshInstance3D mi && mi.Mesh != null)
+            {
+                for (int s = 0; s < mi.Mesh.GetSurfaceCount(); s++)
+                {
+                    var arr = mi.Mesh.SurfaceGetArrays(s);
+                    var idx = arr[(int)Mesh.ArrayType.Index].AsInt32Array();
+                    if (idx.Length > 0) tris += idx.Length / 3;
+                    else tris += arr[(int)Mesh.ArrayType.Vertex].AsVector3Array().Length / 3;
+                }
+            }
+            string key = n.Name.ToString();
+            while (key.Length > 0 && key[^1] >= '0' && key[^1] <= '9') key = key[..^1];
+            if (tris > 0)
+            {
+                if (!byName.TryGetValue(key, out var e)) e = (0, 0);
+                byName[key] = (e.Tris + tris, e.Nodes + 1);
+            }
+            foreach (Node c in n.GetChildren()) Walk(c);
+        }
+        foreach (Node c in GetChildren()) Walk(c);
+        var list = new System.Collections.Generic.List<(string Key, long Tris, int Nodes)>();
+        foreach (var kv in byName) list.Add((kv.Key, kv.Value.Tris, kv.Value.Nodes));
+        list.Sort((a, b) => b.Tris.CompareTo(a.Tris));
+        foreach (var (k, t, n) in list) GD.Print($"[perf-src] {k}: {t} tris in {n} nodes");
+    }
+
     /// <summary>Headless kontrola kľúčových herných ciest (misie, cheaty, rádio, HUD).</summary>
     private void RunSelfTest()
     {
@@ -429,6 +481,17 @@ public partial class Main : Node3D
     public override void _Process(double delta)
     {
         float dt = Mathf.Min((float)delta, 0.05f);
+        if (_perf)
+        {
+            _perfT += (float)delta;
+            if (_perfT >= 1f)
+            {
+                _perfT -= 1f;
+                GD.Print($"[perf] {Engine.GetFramesPerSecond():F0} fps · " +
+                         $"{RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.TotalDrawCallsInFrame)} DC · " +
+                         $"{RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.TotalPrimitivesInFrame)} tri");
+            }
+        }
         // ---------- doľah/hmla: kamera končí v hmle, chunky za ňou sa neposielajú do renderu ----------
         WorldCulling.Apply(GameConfig.RenderDistance);
         if (_camera != null)
