@@ -916,6 +916,8 @@ public partial class Main : Node3D
             _skyMat.SkyHorizonColor = new Color(0.05f, 0.07f, 0.14f).Lerp(new Color(0.72f, 0.80f, 0.88f), Mathf.Clamp(elev + 0.15f, 0, 1));
         }
         _isDay = elev > 0;
+        // okná budov sa rozsvietia pri súmraku (deň = 0, noc = 1)
+        BuildingBuilder.SetNight(Mathf.Clamp((0.12f - elev) / 0.28f, 0f, 1f));
     }
 
     private void SetDay(bool day)

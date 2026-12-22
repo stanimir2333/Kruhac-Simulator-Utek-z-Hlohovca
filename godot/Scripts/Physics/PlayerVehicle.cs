@@ -129,10 +129,12 @@ public partial class PlayerVehicle : Node3D
         var paint = new StandardMaterial3D
         {
             AlbedoColor = new Color(1.0f, 0.36f, 0.02f),
-            Metallic = 0.18f,
-            Roughness = 0.42f,
-            ClearcoatEnabled = false,
-            MetallicSpecular = 0.45f,
+            Metallic = 0.28f,
+            Roughness = 0.34f,
+            ClearcoatEnabled = true,
+            Clearcoat = 0.9f,
+            ClearcoatRoughness = 0.06f,
+            MetallicSpecular = 0.52f,
             VertexColorUseAsAlbedo = true,
         };
         _paintMat = paint;

@@ -35,6 +35,24 @@ public static class BuildingBuilder
     }
 
     private static readonly Dictionary<(int Zone, int Cx, int Cz), Batch> Batches = new();
+    // Materiály prevzorkované podľa zóny — držia sa staticky, aby ich
+    // SetNight() mohol v noci rozsvietiť bez prerábania celého sveta.
+    private static readonly StandardMaterial3D[] ZoneMats = new StandardMaterial3D[6];
+    private static readonly StandardMaterial3D[] RoofMats = new StandardMaterial3D[6];
+    private static float _night = -1f;
+
+    /// <summary>0 = deň (okná nesvietia), 1 = noc (teplé svetlo v oknách).
+    /// Volá Main.ApplyDayPhase(); emisná mapa je súčasť povrchu fasády,
+    /// takže nepribúda ani jeden draw call.</summary>
+    public static void SetNight(float night)
+    {
+        night = Mathf.Clamp(night, 0f, 1f);
+        if (Mathf.Abs(night - _night) < 0.002f) return;
+        _night = night;
+        float energy = night * 2.2f;
+        for (int z = 0; z < 6; z++)
+            if (ZoneMats[z] != null) ZoneMats[z].EmissionEnergyMultiplier = energy;
+    }
 
     /// <summary>Vráti (a pri prvom použití založí) batch pre zónu + bunku.</summary>
     private static Batch GetBatch(int zone, Vector2 pos)
@@ -159,17 +177,15 @@ public static class BuildingBuilder
 
         // materiály + uzly: jeden MeshInstance3D na zónu A bunku, origin v strede
         // bunky (vrcholy sú lokálne), aby dištančný culling vedel vynechať štvrť
-        var zoneMats = new StandardMaterial3D[6];
-        var roofMats = new StandardMaterial3D[6];
         int drawn = 0;
         foreach (var kv in Batches)
         {
             int z = kv.Key.Zone;
             var b = kv.Value;
-            zoneMats[z] ??= ZoneMaterial(z);
-            roofMats[z] ??= RoofMaterial(z);
-            drawn += AddChunk(parent, b, "Budovy", b.Walls, zoneMats[z]);
-            drawn += AddChunk(parent, b, "Strechy", b.Roofs, roofMats[z]);
+            ZoneMats[z] ??= ZoneMaterial(z);
+            RoofMats[z] ??= RoofMaterial(z);
+            drawn += AddChunk(parent, b, "Budovy", b.Walls, ZoneMats[z]);
+            drawn += AddChunk(parent, b, "Strechy", b.Roofs, RoofMats[z]);
         }
 
         if (collisionFaces.Count > 0)
@@ -863,13 +879,30 @@ public static class BuildingBuilder
             2 => AssetTextures.IndustrialFacade(512, new Color(0.62f, 0.64f, 0.66f)),
             _ => AssetTextures.HouseFacade(512, new Color(0.88f, 0.85f, 0.78f)),
         };
-        m.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmaps;
+        m.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic;
         m.Uv1Triplanar = false;
         // reliéf okenných rámov a škár (Sobel zo svetlosti fasády) — bez neho
         // vyzerala fasáda ako namaľovaná na skle
         m.NormalEnabled = true;
         m.NormalTexture = AssetTextures.NormalFromAlbedo(m.AlbedoTexture, 1.4f);
         m.NormalScale = 0.8f;
+        // sklo je hladké, omietka matná — odvodené zo svetlosti fasády
+        m.RoughnessTexture = AssetTextures.RoughnessFromAlbedo(m.AlbedoTexture);
+        m.Roughness = 1.0f;
+        // emisia okien: v noci fasády ožijú teplými oknami (SetNight)
+        m.EmissionEnabled = true;
+        m.Emission = Colors.White;
+        m.EmissionOperator = BaseMaterial3D.EmissionOperatorEnum.Add;
+        m.EmissionTexture = zone switch
+        {
+            1 => AssetTextures.PanelEmission(512),
+            0 => AssetTextures.HouseEmission(512),
+            3 => AssetTextures.CivicEmission(512),
+            4 => AssetTextures.CivicEmission(512),
+            2 => AssetTextures.IndustrialEmission(512),
+            _ => AssetTextures.HouseEmission(512),
+        };
+        m.EmissionEnergyMultiplier = 0f;
         return m;
     }
 
@@ -884,7 +917,7 @@ public static class BuildingBuilder
             // ktorý trojuholník patrí ktorému dielu strechy
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         };
-        m.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmaps;
+        m.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic;
         return m;
     }
 }

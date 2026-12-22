@@ -506,12 +506,14 @@ public static class CarModels
         AppendSurface(mesh, ref surf, paint, new StandardMaterial3D
         {
             VertexColorUseAsAlbedo = true,
-            // kovový lak: nižšia drsnosť + silnejší clearcoat — odlesky na
-            // kapote a boku robia auto „mokrým“, nie matným
-            Metallic = 0.18f,
-            Roughness = 0.42f,
-            ClearcoatEnabled = false,
-            MetallicSpecular = 0.48f,
+            // kovový lak: nižšia drsnosť + clearcoat (dvojvrstvový lak) —
+            // odlesky na kapote a boku robia auto „mokrým“, nie matným
+            Metallic = 0.28f,
+            Roughness = 0.36f,
+            ClearcoatEnabled = true,
+            Clearcoat = 0.85f,
+            ClearcoatRoughness = 0.07f,
+            MetallicSpecular = 0.52f,
         });
         AppendSurface(mesh, ref surf, glass, new StandardMaterial3D
         {

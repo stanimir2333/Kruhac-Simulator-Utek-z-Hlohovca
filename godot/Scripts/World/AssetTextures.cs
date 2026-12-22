@@ -238,6 +238,133 @@ public static class AssetTextures
         return Facade(size, baseCol, FacadeKind.Civic, 53);
     }
 
+    // ---------- EMISIA OKIEN (NOC) ----------
+    // Rovnaká mriežka okien ako Facade() — v noci sa rozsvietia teplé okná.
+    // Emisná mapa je čierna všade okrem okien, takže stojí 0 draw callov
+    // navyše (jeden povrch fasády, len pribudne druhá textúra).
+    private static ImageTexture Emission(int size, FacadeKind kind)
+    {
+        var img = Image.CreateEmpty(size, size, false, Image.Format.Rgb8);
+        img.Fill(Colors.Black);
+        float S = size;
+
+        void LitWindow(float cx, float cy, float w, float h, bool mullions, bool blinds,
+                       Color warm, float bright)
+        {
+            int x0 = (int)(cx - w * 0.5f), x1 = (int)(cx + w * 0.5f);
+            int y0 = (int)(cy - h * 0.5f), y1 = (int)(cy + h * 0.5f);
+            for (int y = Mathf.Max(0, y0); y < Mathf.Min(size, y1); y++)
+                for (int x = Mathf.Max(0, x0); x < Mathf.Min(size, x1); x++)
+                {
+                    float u = (x - x0) / Mathf.Max(1f, x1 - x0);
+                    float v = (y - y0) / Mathf.Max(1f, y1 - y0);
+                    // nerovnomerné osvetlenie miestnosti (lampa, záclona, TV)
+                    float g = 0.78f + 0.22f * (1f - Mathf.Abs(v - 0.62f) * 1.6f);
+                    g *= 0.84f + 0.16f * Mathf.Sin(u * 7.0f + y * 0.11f);
+                    if (blinds && v < 0.32f) g *= 0.10f;      // žalúzie hore
+                    if (mullions && Mathf.Abs(u - 0.5f) < 0.030f) g *= 0.06f;
+                    if (mullions && Mathf.Abs(v - 0.55f) < 0.024f) g *= 0.06f;
+                    // jemná tmavá linka pod okenným rámom
+                    if (v > 0.94f) g *= 0.55f;
+                    img.SetPixel(x, y, new Color(warm.R * g * bright, warm.G * g * bright, warm.B * g * bright));
+                }
+        }
+
+        var warm = new Color(1.0f, 0.78f, 0.46f);
+        var warmWhite = new Color(1.0f, 0.90f, 0.72f);
+        var cool = new Color(0.70f, 0.82f, 1.0f);
+        switch (kind)
+        {
+            case FacadeKind.Panel:
+                LitWindow(S * 0.52f, S * 0.33f, S * 0.42f, S * 0.38f, true, true, warm, 1.0f);
+                break;
+            case FacadeKind.House:
+                // jedno okno rozsvietené, druhé stlmené (záclona) — domy nežiaria rovnako
+                LitWindow(S * 0.27f, S * 0.30f, S * 0.24f, S * 0.30f, true, true, warm, 1.0f);
+                LitWindow(S * 0.71f, S * 0.30f, S * 0.24f, S * 0.30f, true, true, warmWhite, 0.55f);
+                break;
+            case FacadeKind.Industrial:
+                // pásové okná: segmenty sa striedajú (niektoré dielne svietia, iné sú tmavé)
+                int segW = (int)(S * 0.16f);
+                int xa = 0, k = 0;
+                while (xa < size)
+                {
+                    int xb = Mathf.Min(size, xa + segW);
+                    int y0 = (int)(S * 0.245f), y1 = (int)(S * 0.295f);
+                    float lit = (k % 3 == 0) ? 0.30f : 0.95f;
+                    for (int y = y0; y < y1; y++)
+                        for (int x = xa + 3; x < xb - 3; x++)
+                        {
+                            float v = (y - y0) / Mathf.Max(1f, y1 - y0);
+                            float g = lit * (0.72f + 0.28f * (1f - Mathf.Abs(v - 0.55f) * 1.8f));
+                            var c = (k % 4 == 1) ? cool : warmWhite;
+                            img.SetPixel(x, y, new Color(c.R * g, c.G * g, c.B * g));
+                        }
+                    xa = xb; k++;
+                }
+                break;
+            default: // Civic — vysoké úzke okná, chodba a kancelária
+                LitWindow(S * 0.25f, S * 0.38f, S * 0.16f, S * 0.44f, false, false, warmWhite, 0.95f);
+                LitWindow(S * 0.75f, S * 0.38f, S * 0.16f, S * 0.44f, false, false, warm, 0.85f);
+                break;
+        }
+        img.GenerateMipmaps();
+        return ImageTexture.CreateFromImage(img);
+    }
+
+    public static ImageTexture PanelEmission(int size = 512) => Emission(size, FacadeKind.Panel);
+    public static ImageTexture HouseEmission(int size = 512) => Emission(size, FacadeKind.House);
+    public static ImageTexture IndustrialEmission(int size = 512) => Emission(size, FacadeKind.Industrial);
+    public static ImageTexture CivicEmission(int size = 512) => Emission(size, FacadeKind.Civic);
+
+    /// <summary>Hrubosť odvodená zo svetlosti fasády: sklo je tmavé a hladké,
+    /// omietka svetlá a matná. Grayscale do všetkých kanálov (Godot číta G).</summary>
+    public static ImageTexture RoughnessFromAlbedo(Texture2D tex)
+    {
+        if (tex == null) return null;
+        var img = tex.GetImage();
+        if (img == null) return null;
+        if (img.IsCompressed()) img.Decompress();
+        img.Convert(Image.Format.Rgb8);
+        int w = img.GetWidth(), h = img.GetHeight();
+        var outImg = Image.CreateEmpty(w, h, false, Image.Format.Rgb8);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                Color c = img.GetPixel(x, y);
+                float lum = c.R * 0.299f + c.G * 0.587f + c.B * 0.114f;
+                float r = Mathf.Lerp(0.16f, 0.88f, Mathf.Clamp((lum - 0.16f) / 0.34f, 0f, 1f));
+                outImg.SetPixel(x, y, new Color(r, r, r));
+            }
+        outImg.GenerateMipmaps();
+        return ImageTexture.CreateFromImage(outImg);
+    }
+
+    /// <summary>Kôra stromu: pozdĺžne brázdy, priečne praskliny a zrno.
+    /// Sivé odtiene (tint dodá materiál), aby nahrádzala plochú hnedú.</summary>
+    public static ImageTexture Bark(int size = 256, int seed = 61)
+    {
+        var img = Image.CreateEmpty(size, size, false, Image.Format.Rgb8);
+        var rng = new RandomNumberGenerator { Seed = (ulong)seed };
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float fx = x / (float)size * Mathf.Tau;
+                float fy = y / (float)size * Mathf.Tau;
+                float ridge = Mathf.Abs(Mathf.Sin(fx * 5f + Mathf.Sin(fy * 2f + seed * 0.37f) * 1.1f));
+                ridge = Mathf.Pow(ridge, 0.55f);
+                float g = 0.56f + 0.44f * ridge;
+                g *= 0.84f + 0.20f * Mathf.Sin(fy * 4f + Mathf.Sin(fx * 3f + seed) * 1.4f);
+                float crack = Mathf.Pow(Mathf.Abs(Mathf.Sin(fy * 7f + Mathf.Sin(fx * 2f + seed) * 0.8f)), 8f);
+                g -= crack * 0.34f;
+                g += rng.RandfRange(-0.035f, 0.035f);
+                g = Mathf.Clamp(g, 0.12f, 1.0f);
+                img.SetPixel(x, y, new Color(g, g * 0.97f, g * 0.92f));
+            }
+        img.GenerateMipmaps();
+        return ImageTexture.CreateFromImage(img);
+    }
+
     /// <summary>Strešná krytina: tmavý štrk / plech s jemnými pruhmi.</summary>
     public static ImageTexture RoofTexture(int size = 256, int seed = 71)
     {

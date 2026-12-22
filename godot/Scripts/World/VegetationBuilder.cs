@@ -145,15 +145,30 @@ public static class VegetationBuilder
         foreach (var p in world.Trees.T) Conifer(p);
 
         // ---------- materiály ----------
+        // kôra: procedurálna textúra brázd + normálová mapa (Sobel) — plochý
+        // hnedý kmeň bol pri chodníku prvý, čo prezradil procedurálny svet
+        var barkTex = AssetTextures.Bark(256, 61);
+        var barkNrm = AssetTextures.NormalFromAlbedo(barkTex, 2.4f);
+        StandardMaterial3D BarkMat(Color tint) => new()
+        {
+            AlbedoColor = tint,
+            AlbedoTexture = barkTex,
+            NormalEnabled = barkNrm != null,
+            NormalTexture = barkNrm,
+            NormalScale = 1.15f,
+            Roughness = 0.95f,
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
+        };
         // kôra mierne odtieňovaná per archetyp (dub svetlejší, lipa šedšia)
         var barkMats = new StandardMaterial3D[]
         {
-            new() { AlbedoColor = new Color(0.33f, 0.25f, 0.17f), Roughness = 0.95f },
-            new() { AlbedoColor = new Color(0.28f, 0.21f, 0.15f), Roughness = 0.95f },
-            new() { AlbedoColor = new Color(0.30f, 0.24f, 0.19f), Roughness = 0.95f },
+            BarkMat(new Color(0.46f, 0.35f, 0.24f)),
+            BarkMat(new Color(0.40f, 0.30f, 0.22f)),
+            BarkMat(new Color(0.44f, 0.36f, 0.29f)),
         };
-        var coniferBarkMat = new StandardMaterial3D { AlbedoColor = new Color(0.26f, 0.19f, 0.14f), Roughness = 0.95f };
-        var leafMat = FoliageMaterial();
+        var coniferBarkMat = BarkMat(new Color(0.36f, 0.26f, 0.20f));
+        var leafMat = FoliageMaterial(LeafCardTexture());
+        var needleMat = FoliageMaterial(NeedleCardTexture());
 
         MultiMeshInstance3D first = null;
         for (int a = 0; a < 3; a++)
@@ -163,7 +178,7 @@ public static class VegetationBuilder
             first ??= Instances(parent, $"Koruny{a}", broadArch[a].Leaves, lists[a], leafMat, true);
         }
         Instances(parent, "SmrekyKmeny", coniferArch.Bark, lists[3], coniferBarkMat, false);
-        Instances(parent, "Smreky", coniferArch.Leaves, lists[3], leafMat, true);
+        Instances(parent, "Smreky", coniferArch.Leaves, lists[3], needleMat, true);
 
         // ---------- padajúce listy okolo hráča ----------
         var leafFx = new TreeLeafSystem();
@@ -323,15 +338,23 @@ public static class VegetationBuilder
                 ring[r, i] = c + (u * Mathf.Cos(ang) + v * Mathf.Sin(ang)) * rad;
             }
         }
+        // UV pre textúru kôry: U 2× okolo obvodu, V po dĺžke konára
+        float v1 = len * 1.1f;
+        void V(Vector3 p, float u, float v)
+        {
+            st.SetUV(new Vector2(u, v));
+            st.AddVertex(p);
+        }
         for (int i = 0; i < seg; i++)
         {
             int j = (i + 1) % seg;
-            st.AddVertex(ring[0, i]);
-            st.AddVertex(ring[1, i]);
-            st.AddVertex(ring[0, j]);
-            st.AddVertex(ring[0, j]);
-            st.AddVertex(ring[1, i]);
-            st.AddVertex(ring[1, j]);
+            float u0 = i / (float)seg * 2f, u1 = (i + 1) / (float)seg * 2f;
+            V(ring[0, i], u0, 0f);
+            V(ring[1, i], u0, v1);
+            V(ring[0, j], u1, 0f);
+            V(ring[0, j], u1, 0f);
+            V(ring[1, i], u0, v1);
+            V(ring[1, j], u1, v1);
         }
     }
 
@@ -396,50 +419,94 @@ public static class VegetationBuilder
         return new Archetype { Bark = bark.Commit(), Leaves = leaf.Commit(), CrownR = 1.6f, Height = 7.9f };
     }
 
-    /// <summary>Materiál listov: alfa-scizor test s procedurálnou textúrou
-    /// listových tvarov, per-instancia zelená × per-vertex tieňovanie,
-    /// falošná translucencia zozadu (Backlight).</summary>
-    private static StandardMaterial3D FoliageMaterial()
+    /// <summary>Materiál listov: shader foliage.gdshader — alfa-scizor textúra,
+    /// per-instancia zelená × per-vertex tieňovanie, falošná translucencia
+    /// zozadu (Backlight) a vietor vo vertex shadere. Bez shadera (chýba súbor)
+    /// padá na StandardMaterial3D, aby stromy nikdy nezmizli.</summary>
+    private static Material FoliageMaterial(Texture2D tex)
     {
-        var m = new StandardMaterial3D
+        var shader = GD.Load<Shader>("res://Shaders/foliage.gdshader");
+        if (shader != null)
+        {
+            var sm = new ShaderMaterial { Shader = shader };
+            sm.SetShaderParameter("leaf_tex", tex);
+            sm.SetShaderParameter("backlight_color", new Vector3(0.10f, 0.19f, 0.05f));
+            sm.SetShaderParameter("wind_strength", 1.0f);
+            sm.SetShaderParameter("alpha_scissor", 0.5f);
+            return sm;
+        }
+        return new StandardMaterial3D
         {
             VertexColorUseAsAlbedo = true,
-            AlbedoTexture = LeafCardTexture(),
+            AlbedoTexture = tex,
             Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor,
             AlphaScissorThreshold = 0.5f,
             Roughness = 0.9f,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
             BacklightEnabled = true,
             Backlight = new Color(0.12f, 0.22f, 0.06f),
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmaps,
         };
-        m.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmaps;
-        return m;
     }
 
-    /// <summary>64×64 procedurálna textúra: nepriehľadné elipsy (listy) na
-    /// priehľadnom pozadí — alfa test vyžlokuje korunu do nepravidelných sivšť.</summary>
+    /// <summary>128×128 procedurálna textúra listovej karty: 18 elipsových listov
+    /// s tmavou žilou na priehľadnom pozadí. Svetlá neutrálna zeleň — odtieň
+    /// dodáva per-instancia farba (tmavý strom nevyhorí na čierno).</summary>
     private static Texture2D LeafCardTexture()
+    {
+        int size = 128;
+        var img = Image.CreateEmpty(size, size, false, Image.Format.Rgba8);
+        img.Fill(new Color(0f, 0f, 0f, 0f));
+        var rng = new RandomNumberGenerator { Seed = 4477 };
+        for (int i = 0; i < 18; i++)
+        {
+            float cx = rng.RandfRange(0.14f, 0.86f) * size;
+            float cy = rng.RandfRange(0.14f, 0.86f) * size;
+            float rw = rng.RandfRange(11f, 22f);
+            float rh = rw * rng.RandfRange(0.42f, 0.66f);
+            float ang = rng.Randf() * Mathf.Tau, ca = Mathf.Cos(ang), sa = Mathf.Sin(ang);
+            float g = rng.RandfRange(0.84f, 1.0f);
+            var col = new Color(0.84f * g, 0.94f * g, 0.66f * g, 1f);
+            var vein = new Color(0.62f * g, 0.72f * g, 0.46f * g, 1f);
+            int rad = (int)Mathf.Ceil(rw);
+            for (int y = Mathf.Max(0, (int)cy - rad); y < Mathf.Min(size, (int)cy + rad); y++)
+                for (int x = Mathf.Max(0, (int)cx - rad); x < Mathf.Min(size, (int)cx + rad); x++)
+                {
+                    float dx = x - cx, dy = y - cy;
+                    float u = (dx * ca + dy * sa) / rw, v = (-dx * sa + dy * ca) / rh;
+                    float d = u * u + v * v;
+                    if (d <= 1f)
+                        img.SetPixel(x, y, Mathf.Abs(v) < 0.10f * (1f - d * 0.8f) ? vein : col);
+                }
+        }
+        img.GenerateMipmaps();
+        return ImageTexture.CreateFromImage(img);
+    }
+
+    /// <summary>64×64 textúra ihličia (smrek): husté tenké ihlice na priehľadnom
+    /// pozadí, dlaždicová (repeat) — vrstvy kužeľa sú mapované viacnásobne.</summary>
+    private static Texture2D NeedleCardTexture()
     {
         int size = 64;
         var img = Image.CreateEmpty(size, size, false, Image.Format.Rgba8);
         img.Fill(new Color(0f, 0f, 0f, 0f));
-        var rng = new RandomNumberGenerator { Seed = 4477 };
-        for (int i = 0; i < 10; i++)
+        var rng = new RandomNumberGenerator { Seed = 8821 };
+        for (int i = 0; i < 90; i++)
         {
-            float cx = rng.RandfRange(0.2f, 0.8f) * size;
-            float cy = rng.RandfRange(0.2f, 0.8f) * size;
-            float rw = rng.RandfRange(6f, 13f);
-            float rh = rw * rng.RandfRange(0.45f, 0.7f);
-            float ang = rng.Randf() * Mathf.Tau, ca = Mathf.Cos(ang), sa = Mathf.Sin(ang);
-            float g = rng.RandfRange(0.75f, 1.05f);
-            var col = new Color(0.30f * g, 0.42f * g, 0.16f * g, 1f);
-            for (int y = 0; y < size; y++)
-                for (int x = 0; x < size; x++)
-                {
-                    float dx = x - cx, dy = y - cy;
-                    float u = (dx * ca + dy * sa) / rw, v = (-dx * sa + dy * ca) / rh;
-                    if (u * u + v * v <= 1f) img.SetPixel(x, y, col);
-                }
+            float cx = rng.RandfRange(0f, size);
+            float cy = rng.RandfRange(0f, size);
+            float ang = rng.RandfRange(-0.7f, 0.7f) - Mathf.Pi * 0.5f;
+            float len = rng.RandfRange(7f, 13f);
+            float dx = Mathf.Cos(ang), dy = Mathf.Sin(ang);
+            float g = rng.RandfRange(0.84f, 1.0f);
+            var col = new Color(0.80f * g, 0.92f * g, 0.66f * g, 1f);
+            for (int s = 0; s < (int)len; s++)
+            {
+                int ix = Mathf.RoundToInt(cx + dx * s) & (size - 1);
+                int iy = Mathf.RoundToInt(cy + dy * s) & (size - 1);
+                img.SetPixel(ix, iy, col);
+                img.SetPixel((ix + 1) & (size - 1), iy, col);
+            }
         }
         img.GenerateMipmaps();
         return ImageTexture.CreateFromImage(img);
@@ -456,16 +523,23 @@ public static class VegetationBuilder
                 float a = Mathf.Tau * i / seg;
                 pos[r, i] = new Vector3(Mathf.Cos(a) * rs[r], ys[r], Mathf.Sin(a) * rs[r]);
             }
+        void V(Vector3 p, float u, float v)
+        {
+            st.SetUV(new Vector2(u, v));
+            st.AddVertex(p);
+        }
         for (int r = 0; r < ys.Length - 1; r++)
             for (int i = 0; i < seg; i++)
             {
                 int j = (i + 1) % seg;
-                st.AddVertex(pos[r, i]);
-                st.AddVertex(pos[r + 1, i]);
-                st.AddVertex(pos[r, j]);
-                st.AddVertex(pos[r, j]);
-                st.AddVertex(pos[r + 1, i]);
-                st.AddVertex(pos[r + 1, j]);
+                float u0 = i / (float)seg * 2f, u1 = (i + 1) / (float)seg * 2f;
+                float v0 = ys[r] * 0.9f, v1 = ys[r + 1] * 0.9f;
+                V(pos[r, i], u0, v0);
+                V(pos[r + 1, i], u0, v1);
+                V(pos[r, j], u1, v0);
+                V(pos[r, j], u1, v0);
+                V(pos[r + 1, i], u0, v1);
+                V(pos[r + 1, j], u1, v1);
             }
         // koreňová pätka (dno) + vrchol
         int last = ys.Length - 1;
@@ -474,8 +548,8 @@ public static class VegetationBuilder
         for (int i = 0; i < seg; i++)
         {
             int j = (i + 1) % seg;
-            st.AddVertex(bottom); st.AddVertex(pos[0, j]); st.AddVertex(pos[0, i]);
-            st.AddVertex(top); st.AddVertex(pos[last, i]); st.AddVertex(pos[last, j]);
+            V(bottom, 0.5f, 0.5f); V(pos[0, j], 0.5f, 0.5f); V(pos[0, i], 0.5f, 0.5f);
+            V(top, 0.5f, 0.5f); V(pos[last, i], 0.5f, 0.5f); V(pos[last, j], 0.5f, 0.5f);
         }
     }
 
@@ -505,7 +579,8 @@ public static class VegetationBuilder
         {
             float k = shade[i, j];
             st.SetColor(new Color(k, k, k));
-            st.SetUV(new Vector2(j / (float)lon, i / (float)lat));
+            // dlaždicové UV (ihličie je repeat textúra po celej vrstve)
+            st.SetUV(new Vector2(j / (float)lon * 4f, i / (float)lat * 3f));
             st.AddVertex(pos[i, j]);
         }
         for (int i = 0; i < lat; i++)
