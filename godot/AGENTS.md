@@ -58,15 +58,46 @@ godot/
                            RoutePath, CarModels, SkyEnvironment, Labels…
     Physics/PlayerVehicle  jazdná fyzika hráča
     AI/                    TrafficSystem, PedestrianSystem
-    Game/                  OnFoot, WeaponSystem, MissionSystem, CheatSystem, Passenger
+    Game/                  OnFoot, WeaponSystem, MissionSystem, CheatSystem, Passenger, RemoteCar
+    Net/                   MultiplayerManager (P2P WebRTC, 4-znakové kódy miestností)
     Audio/                 RadioSystem, SfxSystem
     UI/                    Hud, Minimap, Garage, SettingsPanel
+  addons/webrtc_native/     oficiálny WebRTC GDExtension (libwebrtc_native.*)
   Shaders/                 terrain.gdshader, water.gdshader
 ```
 
 `Main.cs` stavia celý svet za behu z dát — v scéne nie sú ručne poskladané
 objekty. Nový systém = `new X(); AddChild(x); x.Init(...)` v `_Ready`, nie
 ďalšia scéna.
+
+## Multiplayer (P2P, 4-znakové kódy miestností)
+
+- `Scripts/Net/MultiplayerManager.cs`: hostiteľ má id `kruhac-sim-<KÓD>`, klient
+  `kruhac-sim-<KÓD>-cXXXX`. Kód má 4 znaky z `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`
+  (bez I, O, 0, 1). Max 4 hráči (host + 3), hviezdna topológia — klienti
+  posielajú stav auta (15 Hz) hostiteľovi, ten ho preposiela ostatným.
+- Signalizácia (OFFER/ANSWER/CANDIDATE) ide cez verejný PeerJS cloud
+  `wss://0.peerjs.com:443/peerjs?key=peerjs&id=…&token=…&version=1.5.5`.
+  **Cloud validuje presný tvar payloadu** — OFFER musí mať `sdp` ako objekt
+  `{type, sdp}`, `type:"data"`, `connectionId`, `label`, `reliable`,
+  `serialization`; ANSWER `connectionId`; CANDIDATE `candidate` objekt
+  (`candidate`, `sdpMid`, `sdpMLineIndex`) + `connectionId` + `type:"data"`.
+  Iný tvar = server signálne spojenie hneď zatvorí (kód -1).
+- Natívne WebRTC je GDExtension `addons/webrtc_native/` (oficiálny
+  godotengine/webrtc-native 1.2.2; v repore len linux/windows x86_64 + android
+  arm64). Export ho skopíruje vedľa binárky — **.exe musí mať vedľa seba
+  `libwebrtc_native.windows.template_release.x86_64.dll`**, inak WebRTC nie je.
+  Android preset má `permissions/internet` a `permissions/access_network_state`.
+- Menu: meno hráča + "HOSTOVAŤ HRU" / kód + "PRIPOJIŤ SA". Host po pripojení
+  na signál začne hru (kód vidno v HUD paneli), klient po `welcome`.
+- Headless test dvoch inštancií (funguje aj s exportovanou binárkou):
+  ```bash
+  godot --headless --path . -- --mp-host --mp-code=TEST --mp-name=Hostik &
+  godot --headless --path . -- --mp-join=TEST --mp-name=Kamarát --drive
+  # v logu: [net] host pripravený · kód TEST / hello: Kamarát · id 1 / prvé dáta od hráča id …
+  ```
+- Remote autá: `Scripts/Game/RemoteCar.cs` (loftovaný sedan, menovka Label3D,
+  interpolácia). Stav sa neposiela, keď `_started` je false alebo pauza.
 
 ## Dáta a ich zdroj pravdy
 

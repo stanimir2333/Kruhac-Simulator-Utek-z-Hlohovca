@@ -60,6 +60,15 @@ z = -(lat - 48.4212428) * 110539.70
 
 `GameConfig.LonToX/LatToZ` (a inverzné funkcie) držia tieto konštanty na jednom mieste.
 
+## Multiplayer (P2P, 4-znakový kód)
+
+V menu vyber meno a klikni **HOSTOVAŤ HRU** (vytvorí 4-znakový kód
+miestnosti) alebo zadaj kód kamaráta a klikni **PRIPOJIŤ SA**. Max 4 hráči,
+spojenie je priame cez WebRTC (signalizácia PeerJS cloud), autá ostatných
+hráčov vidno s menovkou. Potrebuje internet. Na Androide je v APK povolenie
+INTERNET; k Windows .exe patrí priložená `libwebrtc_native...dll` v tom istom
+priečinku.
+
 ## Ovládanie
 
 | Kláves | Akcia |

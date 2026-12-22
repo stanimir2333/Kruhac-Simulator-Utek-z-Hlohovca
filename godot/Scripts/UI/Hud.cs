@@ -1,3 +1,4 @@
+using System;
 using Godot;
 
 namespace Kruhac;
@@ -12,8 +13,15 @@ public partial class Hud : CanvasLayer
     public Minimap Minimap;
     public Minimap BigMap;
 
+    /// <summary>Multiplayer z menu: meno hráča → hostovanie / pripojenie kódom.</summary>
+    public Action<string> HostRequested;
+    public Action<string, string> JoinRequested;
+
     private Control _root;
     private Control _menu;
+    private LineEdit _nameEdit, _codeEdit;
+    private Label _mpStatus, _mpInfo;
+    private Panel _mpInfoPanel;
     private Panel _missionPanel;
     private Panel _peterPanel;
     private Panel _toastPanel;
@@ -88,6 +96,12 @@ public partial class Hud : CanvasLayer
             new Rect2(780, 420, 40, 40), HorizontalAlignment.Center);
         _crosshair.Visible = false;
 
+        // ---------- multiplayer info (kód miestnosti + hráči) ----------
+        _mpInfoPanel = MkPanel(_root, new Rect2(1160, 150, 416, 34), new Color(0.03f, 0.09f, 0.05f, 0.78f));
+        _mpInfo = MkLabel(_mpInfoPanel, "", 14, new Color(0.78f, 1f, 0.82f), new Rect2(10, 2, 396, 30), HorizontalAlignment.Center);
+        _mpInfo.ClipText = true;
+        _mpInfoPanel.Visible = false;
+
         // ---------- minimapa ----------
         Minimap = new Minimap { Position = new Vector2(1348, 648), Size = new Vector2(228, 228) };
         _root.AddChild(Minimap);
@@ -129,7 +143,11 @@ public partial class Hud : CanvasLayer
         _menu.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         _root.AddChild(_menu);
 
-        var bg = new ColorRect { Color = new Color(0.015f, 0.025f, 0.045f, 0.94f) };
+        var bg = new ColorRect
+        {
+            Color = new Color(0.015f, 0.025f, 0.045f, 0.94f),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
         bg.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         _menu.AddChild(bg);
 
@@ -137,19 +155,115 @@ public partial class Hud : CanvasLayer
         MkLabel(_menu, "ÚTEK Z HLOHOVCA", 34, Orange, new Rect2(0, 244, 1600, 50), HorizontalAlignment.Center);
         MkLabel(_menu, "HLOHOVEC · SLOVENSKO · 1:1 OSM DÁTA", 16, Dim, new Rect2(0, 300, 1600, 30), HorizontalAlignment.Center);
 
-        var controls = MkLabel(_menu,
-            "W / S / A / D  alebo  šípky  —  plyn, brzda, riadenie\n" +
+                MkLabel(_menu,
+            "W / S / A / D  alebo šípky  —  plyn, brzda, riadenie\n" +
             "SPACE ručná brzda   ·   T turbo   ·   H klaksón (uvoľní stres)\n" +
             "F Peter / zadanie misie   ·   Q / E rádio   ·   X mute\n" +
-            "R restart   ·   M mapa   ·   F3 bloom   ·   ESC pauza\n\n" +
+            "R restart   ·   M mapa   ·   F3 bloom   ·   ESC pauza\n" +
             "Cheaty sa píšu za jazdy: NOCLIP · WARPZAMOK · WARPURBANEK\n" +
             "WARPBRIDGE · WARPSTATION · WARPPETER · FIXCAR · TURBO",
-            18, Ink, new Rect2(0, 370, 1600, 260), HorizontalAlignment.Center);
+            16, Ink, new Rect2(0, 338, 1600, 210), HorizontalAlignment.Center);
 
-        _startBlink = MkLabel(_menu, "STLAČ ENTER = ŠTART", 30, new Color(0.55f, 0.95f, 0.45f),
-            new Rect2(0, 650, 1600, 60), HorizontalAlignment.Center);
+        // ---------- multiplayer: meno + host / join na 4-znakový kód ----------
+        var mp = MkPanel(_menu, new Rect2(470, 558, 660, 190), new Color(0.04f, 0.07f, 0.11f, 0.92f));
+        mp.MouseFilter = Control.MouseFilterEnum.Stop;
+        MkLabel(mp, "MULTIPLAYER · P2P · 4-ZNAKOVÝ KÓD MIESTNOSTI", 16, Orange,
+            new Rect2(20, 8, 620, 26), HorizontalAlignment.Center);
+        MkLabel(mp, "MENO", 14, Dim, new Rect2(20, 40, 60, 34));
+        _nameEdit = new LineEdit
+        {
+            Position = new Vector2(86, 40),
+            Size = new Vector2(554, 34),
+            MaxLength = 14,
+            PlaceholderText = "Tvoje meno (ukážu ostatným hráčom)",
+        };
+        _nameEdit.AddThemeFontSizeOverride("font_size", 16);
+        _nameEdit.TextSubmitted += _ => _nameEdit.ReleaseFocus();
+        mp.AddChild(_nameEdit);
 
-        MkLabel(_menu, "GODOT 4 · .NET / C# PORT", 13, Dim, new Rect2(0, 730, 1600, 24), HorizontalAlignment.Center);
+        var hostBtn = new Button
+        {
+            Text = "HOSTOVAŤ HRU",
+            Position = new Vector2(20, 88),
+            Size = new Vector2(250, 42),
+            FocusMode = Control.FocusModeEnum.None,
+        };
+        hostBtn.AddThemeFontSizeOverride("font_size", 16);
+        hostBtn.Pressed += () =>
+        {
+            _nameEdit.ReleaseFocus();
+            _codeEdit.ReleaseFocus();
+            HostRequested?.Invoke(_nameEdit.Text);
+        };
+        mp.AddChild(hostBtn);
+
+        _codeEdit = new LineEdit
+        {
+            Position = new Vector2(286, 88),
+            Size = new Vector2(130, 42),
+            MaxLength = 4,
+            Alignment = HorizontalAlignment.Center,
+            PlaceholderText = "KÓD",
+        };
+        _codeEdit.AddThemeFontSizeOverride("font_size", 22);
+        _codeEdit.TextChanged += txt =>
+        {
+            string up = txt.ToUpperInvariant();
+            if (up != txt) { _codeEdit.Text = up; _codeEdit.CaretColumn = up.Length; }
+        };
+        _codeEdit.TextSubmitted += _ =>
+        {
+            _codeEdit.ReleaseFocus();
+            JoinRequested?.Invoke(_nameEdit.Text, _codeEdit.Text);
+        };
+        mp.AddChild(_codeEdit);
+
+        var joinBtn = new Button
+        {
+            Text = "PRIPOJIŤ SA",
+            Position = new Vector2(430, 88),
+            Size = new Vector2(210, 42),
+            FocusMode = Control.FocusModeEnum.None,
+        };
+        joinBtn.AddThemeFontSizeOverride("font_size", 16);
+        joinBtn.Pressed += () =>
+        {
+            _nameEdit.ReleaseFocus();
+            _codeEdit.ReleaseFocus();
+            JoinRequested?.Invoke(_nameEdit.Text, _codeEdit.Text);
+        };
+        mp.AddChild(joinBtn);
+
+        _mpStatus = MkLabel(mp, "Hostuj hru a pošli 4-znakový kód, alebo sa pripoj kódom kamaráta.", 14, Dim,
+            new Rect2(20, 138, 620, 40), HorizontalAlignment.Center);
+        _mpStatus.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+
+        _startBlink = MkLabel(_menu, "STLAČ ENTER = ŠTART (SINGLEPLAYER)", 26, new Color(0.55f, 0.95f, 0.45f),
+            new Rect2(0, 766, 1600, 50), HorizontalAlignment.Center);
+
+        MkLabel(_menu, "GODOT 4 · .NET / C# PORT", 13, Dim, new Rect2(0, 846, 1600, 24), HorizontalAlignment.Center);
+    }
+
+    /// <summary>Stav multiplayer riadku v menu (info / chyba).</summary>
+    public void SetMpStatus(string text, bool error = false)
+    {
+        if (_mpStatus == null) return;
+        _mpStatus.Text = text ?? "";
+        _mpStatus.AddThemeColorOverride("font_color", error ? new Color(1f, 0.45f, 0.38f) : Ink);
+    }
+
+    /// <summary>Panel v hre: kód miestnosti + zoznam hráčov. on=false ho skryje.</summary>
+    public void SetNetInfo(bool on, string text)
+    {
+        if (_mpInfoPanel == null) return;
+        _mpInfoPanel.Visible = on;
+        if (_mpInfo != null) _mpInfo.Text = text ?? "";
+    }
+
+    /// <summary>Predvyplní meno hráča (CLI --mp-name / uložené meno).</summary>
+    public void SetPlayerName(string name)
+    {
+        if (_nameEdit != null && !string.IsNullOrEmpty(name)) _nameEdit.Text = name;
     }
 
     public bool MenuVisible => _menu != null && _menu.Visible;

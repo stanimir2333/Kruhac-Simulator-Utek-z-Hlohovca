@@ -35,6 +35,7 @@ public partial class Main : Node3D
     private TouchControls _touch;
     private WeatherFx _weather;
     private BridgeLights _bridgeLights;
+    private MultiplayerManager _net;
     private ShaderMaterial _terrainMat;
     private DirectionalLight3D _sun;
     private DirectionalLight3D _moon;
@@ -202,6 +203,14 @@ public partial class Main : Node3D
         AddChild(_bridgeLights);
         _bridgeLights.Init(Heights, Route, this);
 
+        // ---------- multiplayer (P2P cez WebRTC, 4-znakové kódy miestností) ----------
+        _net = new MultiplayerManager();
+        AddChild(_net);
+        _net.Init(_player, _hud, this, () => _started && !_paused);
+        _net.SessionReady = OnNetSessionReady;
+        _hud.HostRequested = nm => _net.HostGame(nm);
+        _hud.JoinRequested = (nm, code) => _net.JoinGame(nm, code);
+
         GD.Print($"[svet] blds {map.Buildings.Count} · stromy {World.Trees.Count} · trasa {Route.Length:F0} m");
         GD.Print("[boot] pripravený · ENTER = štart");
         // debug snímky kampane (cutscény/bariéry/HUD)
@@ -254,6 +263,38 @@ public partial class Main : Node3D
                 PrintPerfBreakdown();
             }
         }
+
+        // Headless / debug multiplayer: --mp-host [--mp-code=ABCD] · --mp-join=ABCD · --mp-name=Meno
+        string mpName = null, mpJoin = null, mpCode = null;
+        bool mpHost = false;
+        foreach (string arg in OS.GetCmdlineUserArgs())
+        {
+            if (arg == "--mp-host") mpHost = true;
+            else if (arg.StartsWith("--mp-code=")) mpCode = arg[10..];
+            else if (arg.StartsWith("--mp-join=")) mpJoin = arg[10..];
+            else if (arg.StartsWith("--mp-name=")) mpName = arg[10..];
+        }
+        if (mpName != null) _hud.SetPlayerName(mpName);
+        if (mpHost) _net.HostGame(mpName, mpCode);
+        else if (mpJoin != null) _net.JoinGame(mpName, mpJoin);
+    }
+
+    /// <summary>Multiplayer je pripravený (host po otvorení miestnosti, klient po welcome).</summary>
+    private void OnNetSessionReady()
+    {
+        if (!_started)
+        {
+            // klient dostane vlastný slot — aby sa autá nerodili na sebe
+            if (_net.InRoom && _net.LocalId > 0)
+            {
+                float s = 8f + _net.LocalId * 8f;
+                Vector2 sp = Route.Pose(s, GameConfig.LaneOffset, out float sh);
+                _player.ResetTo(sp.X, sp.Y, Heights.WheelGroundY(sp.X, sp.Y, s, GameConfig.LaneOffset), sh);
+            }
+            StartGame();
+        }
+        if (_net.InRoom)
+            _hud.Toast($"MIESTNOSŤ {_net.RoomCode} · hráči {_net.PlayerCount}/{MultiplayerManager.MaxPlayers}", 3f);
     }
 
     /// <summary>Najbližšia budova daného typu (pre snímky geometrie v --shot režime).</summary>
