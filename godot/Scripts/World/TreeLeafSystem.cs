@@ -27,6 +27,7 @@ public partial class TreeLeafSystem : Node3D
         public Vector3 Pos, Vel;
         public float Phase, Sway, Spin, RotY, RotX, Age, Size, GroundY;
         public Color Col;
+        public int Ver;   // verzia transformu (rastie len keď sa list naozaj hýbe)
     }
 
     private const int Pool = 200;
@@ -41,6 +42,10 @@ public partial class TreeLeafSystem : Node3D
     private readonly List<int> _active = new();
     private readonly Stack<int> _free = new();
     private readonly Leaf[] _leaves = new Leaf[Pool];
+    // pamäť MultiMeshu: ktorý list a aká verzia transformu je v slote n
+    private readonly int[] _slotLeaf = new int[Pool];
+    private readonly int[] _slotVer = new int[Pool];
+    private int _verSeq;
     private readonly RandomNumberGenerator _rng = new() { Seed = 991 };
     private MultiMesh _mm;
     private float _queryT = 99f, _spawnT;
@@ -57,7 +62,7 @@ public partial class TreeLeafSystem : Node3D
             if (!_grid.TryGetValue(key, out var list)) _grid[key] = list = new List<int>();
             list.Add(i);
         }
-        for (int i = 0; i < Pool; i++) _free.Push(i);
+        for (int i = 0; i < Pool; i++) { _free.Push(i); _slotLeaf[i] = -1; }
 
         _mm = new MultiMesh
         {
@@ -142,6 +147,7 @@ public partial class TreeLeafSystem : Node3D
             Size = _rng.RandfRange(0.14f, 0.22f),
             //list z korony: mierne žltozelený, per-list variácia
             Col = new Color(0.10f, 0.17f, 0.05f).Lightened(_rng.RandfRange(-0.02f, 0.10f)),
+            Ver = ++_verSeq,
         };
         _active.Add(idx);
     }
@@ -181,12 +187,25 @@ public partial class TreeLeafSystem : Node3D
                     l.RotX = 0f;
                 }
             }
-            float s = l.Size;
-            if (l.Resting && l.Age > RestTime - 1.2f)
-                s *= Mathf.Max((RestTime - l.Age) / 1.2f, 0.05f);   // zoskrtenie na konci
-            var basis = new Basis(Vector3.Up, l.RotY) * new Basis(Vector3.Right, l.RotX);
-            _mm.SetInstanceTransform(n, new Transform3D(basis.Scaled(new Vector3(s, s, s)), l.Pos));
-            _mm.SetInstanceColor(n, l.Col);
+            // list, ktorý leží a nezoskrtené, sa nemení — zápis do MultiMeshu
+            // preskočíme, ak slot n už drží jeho aktuálny transform aj farbu
+            bool moving = !l.Resting || l.Age > RestTime - 1.2f;
+            if (moving) l.Ver = ++_verSeq;
+            bool sameLeaf = _slotLeaf[n] == idx;
+            if (!sameLeaf || _slotVer[n] != l.Ver)
+            {
+                float s = l.Size;
+                if (l.Resting && l.Age > RestTime - 1.2f)
+                    s *= Mathf.Max((RestTime - l.Age) / 1.2f, 0.05f);   // zoskrtenie na konci
+                var basis = new Basis(Vector3.Up, l.RotY) * new Basis(Vector3.Right, l.RotX);
+                _mm.SetInstanceTransform(n, new Transform3D(basis.Scaled(new Vector3(s, s, s)), l.Pos));
+                _slotVer[n] = l.Ver;
+            }
+            if (!sameLeaf)
+            {
+                _mm.SetInstanceColor(n, l.Col);
+                _slotLeaf[n] = idx;
+            }
             n++;
         }
         _mm.VisibleInstanceCount = n;

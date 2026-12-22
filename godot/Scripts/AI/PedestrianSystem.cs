@@ -93,6 +93,7 @@ public partial class PedestrianSystem : Node3D
     private readonly MultiMesh[] _mm = new MultiMesh[PartCount];
     private MultiMesh _mmBlood;
     private int _bloodNext;
+    private int _frame;
     private AudioStreamPlayer3D _thud;
     private readonly List<AudioStreamWav> _thuds = new();
     private PlayerVehicle _player;
@@ -176,6 +177,7 @@ public partial class PedestrianSystem : Node3D
         // neanimuje (MultiMesh je celosvetový, bez toho by sa posielalo všetkých 192)
         float cullR = Mathf.Min(GameConfig.RenderDistance * 0.8f, 320f);
         float cull2 = cullR * cullR;
+        _frame++;
         for (int i = 0; i < _peds.Count; i++)
         {
             var p = _peds[i];
@@ -185,12 +187,18 @@ public partial class PedestrianSystem : Node3D
                 continue;
             }
             float ddx = p.Pos.X - fp.X, ddz = p.Pos.Y - fp.Y;
-            if (ddx * ddx + ddz * ddz > cull2)
+            float d2 = ddx * ddx + ddz * ddz;
+            if (d2 > cull2)
             {
                 if (!p.Hidden) { HideInstance(i); p.Hidden = true; }
                 continue;
             }
             p.Hidden = false;
+
+            // LOD: chodec ďaleko od kamery sa animuje len každý 2.–3. snímok
+            // (12 MultiMesh zápisov na chodca je najdrahšia časť Update)
+            int step = d2 > 140f * 140f ? 3 : d2 > 60f * 60f ? 2 : 1;
+            if (step > 1 && (_frame + i) % step != 0) continue;
 
             switch (p.State)
             {

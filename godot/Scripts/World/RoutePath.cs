@@ -20,11 +20,17 @@ public sealed class RoutePath
     public readonly List<StreetName> StreetsScaled = new();
     public readonly List<float> RoundaboutS = new();
 
+    // obálky blokov bodov trasy pre rýchle NearestS (blok = 64 vzoriek, krok 2)
+    private const int NearBlock = 64;
+    private Rect2[] _nearBox = System.Array.Empty<Rect2>();
+    private float[] _nearLb = System.Array.Empty<float>();
+
     public RoutePath(IReadOnlyList<Vector2> control, float osmLength, Vector3 bridge,
                      IEnumerable<StreetName> streets, IEnumerable<Roundabout> roundabouts)
     {
         if (control.Count < 2) throw new ArgumentException("trasa potrebuje aspoň 2 body");
         BuildSpaced(control);
+        BuildNearestIndex();
         float k = Length / Mathf.Max(1f, osmLength);
         BridgeS0 = bridge.X * k;
         BridgeS1 = bridge.Y * k;
@@ -138,15 +144,54 @@ public sealed class RoutePath
         return new Vector2(c.X + (-Mathf.Cos(heading)) * lat, c.Y + Mathf.Sin(heading) * lat);
     }
 
+    private void BuildNearestIndex()
+    {
+        int n = GameConfig.RouteSamples + 1;
+        int blocks = (n + NearBlock - 1) / NearBlock;
+        _nearBox = new Rect2[blocks];
+        _nearLb = new float[blocks];
+        for (int b = 0; b < blocks; b++)
+        {
+            int i0 = b * NearBlock, i1 = Math.Min(n - 1, i0 + NearBlock - 1);
+            float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
+            for (int i = i0; i <= i1; i += 2)
+            {
+                var p = Points[i];
+                if (p.X < minX) minX = p.X;
+                if (p.X > maxX) maxX = p.X;
+                if (p.Y < minY) minY = p.Y;
+                if (p.Y > maxY) maxY = p.Y;
+            }
+            _nearBox[b] = new Rect2(minX, minY, maxX - minX, maxY - minY);
+        }
+    }
+
+    /// <summary>Najbližší bod trasy. Rovnaký výsledok ako pôvodný sken každého
+    /// druhého bodu, ale bloky ďaleko od bodu preskočí podľa dolnej medze
+    /// vzdialenosti k obálke bloku (blízko trasy stačí prejsť 1–2 bloky).</summary>
     public float NearestS(Vector2 p)
     {
-        int best = 0;
-        float bd = float.MaxValue;
-        for (int i = 0; i <= GameConfig.RouteSamples; i += 2)
+        int blocks = _nearBox.Length;
+        for (int b = 0; b < blocks; b++)
         {
-            float d = Points[i].DistanceSquaredTo(p);
-            if (d < bd) { bd = d; best = i; }
+            var box = _nearBox[b];
+            float dx = p.X < box.Position.X ? box.Position.X - p.X : (p.X > box.End.X ? p.X - box.End.X : 0f);
+            float dy = p.Y < box.Position.Y ? box.Position.Y - p.Y : (p.Y > box.End.Y ? p.Y - box.End.Y : 0f);
+            _nearLb[b] = dx * dx + dy * dy;
         }
+        int best = -1;
+        float bd = float.MaxValue;
+        for (int b = 0; b < blocks; b++)
+        {
+            if (_nearLb[b] > bd) continue;
+            int i0 = b * NearBlock, i1 = Math.Min(GameConfig.RouteSamples, i0 + NearBlock - 1);
+            for (int i = i0; i <= i1; i += 2)
+            {
+                float d = Points[i].DistanceSquaredTo(p);
+                if (d < bd) { bd = d; best = i; }
+            }
+        }
+        if (best < 0) return 0f;
         int lo = Math.Max(0, best - 2), hi = Math.Min(GameConfig.RouteSamples, best + 2);
         for (int i = lo; i <= hi; i++)
         {

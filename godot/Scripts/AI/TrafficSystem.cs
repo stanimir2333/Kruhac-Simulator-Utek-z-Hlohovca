@@ -30,6 +30,7 @@ public partial class TrafficSystem : Node3D
         public int Slot;       // index v MultiMesh-i svojho typu
         public bool Hidden;    // skryté nad rámec aktívnej hustoty
         public bool Culled;    // skryté lebo je ďaleko od hráča (distance cull)
+        public Vector2 Pos;    // poloha z 1. priechodu (pre brzdenie medzi autami)
     }
 
     private const int MaxCars = 128;  // kapacita inštancií (horná hranica hustoty)
@@ -38,6 +39,7 @@ public partial class TrafficSystem : Node3D
 
     private List<RoadLine> _roads = new();
     private List<Car> _cars = new();
+    private Car[] _vis = System.Array.Empty<Car>();
     private readonly MultiMesh[] _mm = new MultiMesh[4];
     private readonly MultiMeshInstance3D[] _mmi = new MultiMeshInstance3D[4];
     private HeightField _hf;
@@ -87,6 +89,7 @@ public partial class TrafficSystem : Node3D
                 Vt = CarModels.NextVt(i),
             });
         }
+        _vis = new Car[_cars.Count];
         var perType = new int[4];
         foreach (var c in _cars) perType[c.Vt]++;
         var slots = new int[4];
@@ -163,6 +166,10 @@ public partial class TrafficSystem : Node3D
         // vizuálny distance cull: autá ďalej ako doľah sa neposielajú do MultiMeshu
         float cullR = Mathf.Min(GameConfig.RenderDistance * 0.85f, 420f);
         float cull2 = cullR * cullR;
+
+        // 1. priechod: hustota + distance cull; viditeľné autá sa zozbierajú do _vis
+        // (AI potom beží len nad nimi, brzdenie je O(vis²) namiesto O(n²))
+        int vis = 0;
         for (int ci = 0; ci < _cars.Count; ci++)
         {
             var car = _cars[ci];
@@ -179,7 +186,6 @@ public partial class TrafficSystem : Node3D
             car.Hidden = false;
             var pts = _roads[car.Road].Points;
             // distance cull: auto ďaleko od hráča sa neanimuje ani nekreslí
-            // (ušetrí CPU na O(n²) brzdení aj GPU inštancie ďaleko v hmle)
             Vector2 curPos = car.Mode == 0
                 ? Sample(pts, car.T)
                 : _map.Rounds[car.Round].Center +
@@ -195,25 +201,33 @@ public partial class TrafficSystem : Node3D
                 continue;
             }
             car.Culled = false;
-            Vector2 pos = curPos;
+            car.Pos = curPos;
+            _vis[vis++] = car;
+        }
+
+        // 2. priechod: AI viditeľných áut
+        for (int vi = 0; vi < vis; vi++)
+        {
+            var car = _vis[vi];
+            var pts = _roads[car.Road].Points;
+            Vector2 pos = car.Pos;
             Vector2 fwd = Forward(pts, car.T, car.Dir);
             float target = 13f;
 
             // prednosť hráčovi
             Vector2 toPlayer = pp - pos;
-            float dp = toPlayer.Length();
-            if (dp < 18 && toPlayer.Normalized().Dot(fwd) > 0.45f) target = 0;
-            if (dp < 7) target = 0;
+            float dp2 = toPlayer.LengthSquared();
+            if (dp2 < 49f) target = 0;
+            else if (dp2 < 324f && toPlayer.Dot(fwd) > 0.45f * Mathf.Sqrt(dp2)) target = 0;
 
-            // brzdi za iným autom
-            for (int oi = 0; oi < _cars.Count; oi++)
+            // brzdi za iným viditeľným autom
+            for (int oi = 0; oi < vis; oi++)
             {
-                if (oi == ci) continue;
-                var o = _cars[oi];
-                if (o.Mode != car.Mode) continue;
-                Vector2 op = Sample(_roads[o.Road].Points, o.T);
-                Vector2 d = op - pos;
-                if (d.LengthSquared() < 100 && d.Normalized().Dot(fwd) > 0.6f)
+                var o = _vis[oi];
+                if (o == car || o.Mode != car.Mode) continue;
+                Vector2 d = o.Pos - pos;
+                float d2 = d.LengthSquared();
+                if (d2 < 100f && d.Dot(fwd) > 0.6f * Mathf.Sqrt(d2))
                     target = Mathf.Min(target, o.Speed * 0.7f);
             }
 
@@ -257,10 +271,11 @@ public partial class TrafficSystem : Node3D
             {
                 var rb = _map.Rounds[car.Round];
                 // daj prednosť autám v kruháči
-                for (int oi = 0; oi < _cars.Count; oi++)
+                for (int oi = 0; oi < vis; oi++)
                 {
-                    if (oi == ci || _cars[oi].Mode != 1 || _cars[oi].Round != car.Round) continue;
-                    float da = Mathf.Wrap(_cars[oi].Angle - car.Angle, 0, Mathf.Tau);
+                    var o = _vis[oi];
+                    if (o == car || o.Mode != 1 || o.Round != car.Round) continue;
+                    float da = Mathf.Wrap(o.Angle - car.Angle, 0, Mathf.Tau);
                     if (da < 0.7f) target = Mathf.Min(target, 5f);
                 }
                 target = Mathf.Max(target, 4f);
