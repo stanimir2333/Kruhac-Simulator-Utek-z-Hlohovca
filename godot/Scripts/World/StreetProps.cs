@@ -11,6 +11,19 @@ namespace Kruhac;
 /// </summary>
 public static class StreetProps
 {
+    private static StandardMaterial3D _lensMat;
+    private static float _lastNight = -1f;
+
+    /// <summary>Nastaví jas lámp verejného osvetlenia (deň = jemné sklo, noc = teplý jantár).</summary>
+    public static void SetNight(float night)
+    {
+        night = Mathf.Clamp(night, 0f, 1f);
+        if (_lensMat == null || Mathf.Abs(night - _lastNight) < 0.005f) return;
+        _lastNight = night;
+        _lensMat.EmissionEnergyMultiplier = Mathf.Lerp(0.15f, 3.6f, night);
+        _lensMat.AlbedoColor = new Color(0.86f, 0.88f, 0.86f).Lerp(new Color(1f, 0.90f, 0.68f), night);
+    }
+
     public static void Build(HeightField hf, RoutePath route, Node3D parent)
     {
         float len = route.Length;
@@ -77,7 +90,25 @@ public static class StreetProps
             parent.AddChild(Instances("Stĺpiky mosta", BuildBridgePost(), postXf, MetalMat(), false));
         }
 
-        GD.Print($"[ulica] lampy {lampXf.Count} · značky {signXf.Count} · zastávky {stopXf.Count}");
+        // ---------- cestné smerové stĺpiky (biele s červeným odrazovým pásom) ----------
+        var postRoadXf = new List<Transform3D>();
+        for (float s = 30f; s < len - 30f; s += 26f)
+        {
+            if (route.BridgeS1 > route.BridgeS0 && s >= route.BridgeS0 - 6f && s <= route.BridgeS1 + 6f)
+                continue;
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float lat = side * 4.45f;
+                Vector2 p = route.Pose(s, lat, out float h);
+                float y = hf.WheelGroundY(p.X, p.Y, s, lat);
+                var basis = new Basis(Vector3.Up, side > 0 ? h : h + Mathf.Pi);
+                postRoadXf.Add(new Transform3D(basis, new Vector3(p.X, y, p.Y)));
+            }
+        }
+        if (postRoadXf.Count > 0)
+            parent.AddChild(Instances("Smerové stĺpiky", BuildDelineator(), postRoadXf, VertexMat(), false));
+
+        GD.Print($"[ulica] lampy {lampXf.Count} · značky {signXf.Count} · zastávky {stopXf.Count} · stĺpiky {postRoadXf.Count}");
     }
 
     private static MultiMeshInstance3D Instances(string name, ArrayMesh mesh,
@@ -372,15 +403,29 @@ public static class StreetProps
     private static StandardMaterial3D MetalMat()
         => new() { VertexColorUseAsAlbedo = true, Roughness = 0.36f, Metallic = 0.82f };
 
+    /// <summary>Slovenský smerový stĺpik (biely plast, čierny golier, červený/oranžový odraz).</summary>
+    private static ArrayMesh BuildDelineator()
+    {
+        var g = new Geo();
+        g.RoundedBox(new Vector3(0, 0.44f, 0), new Vector3(0.11f, 0.88f, 0.065f), new Color(0.92f, 0.92f, 0.90f), 0.16f);
+        g.RoundedBox(new Vector3(0, 0.72f, 0), new Vector3(0.118f, 0.16f, 0.072f), new Color(0.14f, 0.14f, 0.15f), 0.10f);
+        g.RoundedBox(new Vector3(0, 0.72f, 0.036f), new Vector3(0.06f, 0.11f, 0.014f), new Color(0.92f, 0.24f, 0.14f), 0.10f);
+        g.RoundedBox(new Vector3(0, 0.72f, -0.036f), new Vector3(0.06f, 0.11f, 0.014f), new Color(0.94f, 0.92f, 0.88f), 0.10f);
+        return MeshKit.Commit(new[] { (g, (Material)null) });
+    }
+
     private static StandardMaterial3D LensMat()
-        => new()
+    {
+        _lensMat = new StandardMaterial3D
         {
-            AlbedoColor = new Color(1f, 0.96f, 0.84f),
+            AlbedoColor = new Color(0.94f, 0.93f, 0.86f),
             EmissionEnabled = true,
-            Emission = new Color(1f, 0.94f, 0.78f),
-            EmissionEnergyMultiplier = 1.1f,
-            Roughness = 0.2f,
+            Emission = new Color(1f, 0.86f, 0.58f),
+            EmissionEnergyMultiplier = 0.25f,
+            Roughness = 0.18f,
         };
+        return _lensMat;
+    }
 
     private static StandardMaterial3D SignMat()
     {

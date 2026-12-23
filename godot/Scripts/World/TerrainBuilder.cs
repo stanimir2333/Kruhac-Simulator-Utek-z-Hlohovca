@@ -130,9 +130,11 @@ public static class TerrainBuilder
         var grass = AssetTextures.LoadTexture("res://Data/terrain/grass_diffuse.jpg") ?? AssetTextures.White();
         var dirt = AssetTextures.LoadTexture("res://Data/terrain/dirt_diffuse.jpg") ?? AssetTextures.White();
         var normal = AssetTextures.LoadTexture("res://Data/terrain/terrain_normal.jpg") ?? AssetTextures.White();
+        var grassRough = AssetTextures.LoadTexture("res://Data/terrain/grass_roughness.jpg") ?? AssetTextures.White();
         mat.SetShaderParameter("grass_tex", grass);
         mat.SetShaderParameter("dirt_tex", dirt);
         mat.SetShaderParameter("normal_tex", normal);
+        mat.SetShaderParameter("grass_rough_tex", grassRough);
         return mat;
     }
 }

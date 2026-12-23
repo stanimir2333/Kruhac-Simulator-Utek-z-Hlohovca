@@ -22,7 +22,7 @@ public partial class BridgeLights : Node3D
         {
             TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
             UseColors = true,
-            Mesh = new SphereMesh { Radius = 0.34f, Height = 0.68f, RadialSegments = 12, Rings = 6 },
+            Mesh = new SphereMesh { Radius = 0.14f, Height = 0.28f, RadialSegments = 10, Rings = 5 },
             InstanceCount = _count,
         };
         var mmi = new MultiMeshInstance3D
@@ -35,7 +35,7 @@ public partial class BridgeLights : Node3D
                 ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
                 EmissionEnabled = true,
                 Emission = Colors.White,
-                EmissionEnergyMultiplier = 1.6f,
+                EmissionEnergyMultiplier = 1.1f,
             },
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
         };
@@ -67,7 +67,7 @@ public partial class BridgeLights : Node3D
         for (int j = 0; j < _count; j++)
         {
             float h = Mathf.PosMod(_hue + j * 0.013f, 1f);
-            float v = (night ? 1f : 0.45f) * pulse;
+            float v = (night ? 1f : 0.28f) * pulse;
             _mm.SetInstanceColor(j, Color.FromHsv(h, 0.85f, v));
         }
     }

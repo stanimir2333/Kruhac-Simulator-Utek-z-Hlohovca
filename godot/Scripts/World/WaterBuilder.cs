@@ -57,11 +57,24 @@ public static class WaterBuilder
         return first;
     }
 
+    private static ShaderMaterial _waterMat;
+
+    /// <summary>Synchronizuje farbu oblohy a slnka do odrazov a lesku vodnej hladiny.</summary>
+    public static void SetSunInfo(Vector3 sunDir, Color sunColor, float sunEnergy, Color skyTint)
+    {
+        if (_waterMat == null) return;
+        _waterMat.SetShaderParameter("sun_dir", sunDir);
+        _waterMat.SetShaderParameter("sun_color", sunColor);
+        _waterMat.SetShaderParameter("sun_energy", sunEnergy);
+        _waterMat.SetShaderParameter("sky_tint", skyTint);
+    }
+
     private static ShaderMaterial BuildMaterial()
     {
         var shader = GD.Load<Shader>("res://Shaders/water.gdshader");
         var mat = new ShaderMaterial { Shader = shader };
         mat.SetShaderParameter("ripple_tex", AssetTextures.LoadTexture("res://Data/terrain/terrain_normal.jpg") ?? AssetTextures.White());
+        _waterMat = mat;
         return mat;
     }
 }

@@ -544,6 +544,72 @@ public static class AssetTextures
         return ImageTexture.CreateFromImage(img);
     }
 
+    /// <summary>Betónová dlažba chodníkov so škárami a jemným zrnom.</summary>
+    public static ImageTexture SidewalkTexture(int size = 256, int seed = 31)
+    {
+        var img = Image.CreateEmpty(size, size, false, Image.Format.Rgb8);
+        var rng = new RandomNumberGenerator { Seed = (ulong)seed };
+        int tiles = 4;
+        int ts = size / tiles;
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                int tx = x / ts, ty = y / ts;
+                int lx = x % ts, ly = y % ts;
+                bool joint = lx < 3 || ly < 3;
+                float tileVar = ((tx * 37 + ty * 17) & 7) / 7f * 0.06f - 0.03f;
+                float grain = rng.RandfRange(-0.025f, 0.025f);
+                float v = joint ? 0.34f + grain * 0.5f : 0.58f + tileVar + grain;
+                img.SetPixel(x, y, new Color(v, v * 0.99f, v * 0.95f));
+            }
+        img.GenerateMipmaps();
+        return ImageTexture.CreateFromImage(img);
+    }
+
+    /// <summary>Zvetraný betón obrubníkov s drobnými škvrnami.</summary>
+    public static ImageTexture CurbTexture(int size = 128, int seed = 43)
+    {
+        var img = Image.CreateEmpty(size, size, false, Image.Format.Rgb8);
+        var rng = new RandomNumberGenerator { Seed = (ulong)seed };
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float seam = (x % 64) < 2 ? -0.14f : 0f;
+                float dirt = (1f - y / (float)size) * -0.07f;
+                float v = 0.62f + rng.RandfRange(-0.04f, 0.04f) + seam + dirt;
+                img.SetPixel(x, y, new Color(v, v * 0.98f, v * 0.94f));
+            }
+        img.GenerateMipmaps();
+        return ImageTexture.CreateFromImage(img);
+    }
+
+    /// <summary>Drevené podvaly a drvený štrk pod koľajnicami.</summary>
+    public static ImageTexture BallastTexture(int size = 256, int seed = 59)
+    {
+        var img = Image.CreateEmpty(size, size, false, Image.Format.Rgb8);
+        var rng = new RandomNumberGenerator { Seed = (ulong)seed };
+        for (int y = 0; y < size; y++)
+        {
+            bool sleeper = (y % 42) < 11;
+            for (int x = 0; x < size; x++)
+            {
+                if (sleeper && x > 26 && x < size - 26)
+                {
+                    float w = rng.RandfRange(-0.03f, 0.03f) + 0.02f * Mathf.Sin(y * 0.7f);
+                    img.SetPixel(x, y, new Color(0.24f + w, 0.19f + w, 0.14f + w));
+                }
+                else
+                {
+                    float g = rng.RandfRange(-0.07f, 0.07f);
+                    float v = 0.36f + g;
+                    img.SetPixel(x, y, new Color(v * 1.04f, v * 0.98f, v * 0.92f));
+                }
+            }
+        }
+        img.GenerateMipmaps();
+        return ImageTexture.CreateFromImage(img);
+    }
+
     public static ImageTexture White()
     {
         var img = Image.CreateEmpty(4, 4, false, Image.Format.Rgb8);

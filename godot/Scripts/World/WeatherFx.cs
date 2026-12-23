@@ -75,17 +75,26 @@ public partial class WeatherFx : Node3D
         _snowAmount = Mathf.Clamp(amount, 0, 1);
         if (_snow != null) _snow.Visible = _snowAmount > 0.01f;
         _terrainMat?.SetShaderParameter("snow_amount", _snowAmount);
+        VegetationBuilder.SetSnow(_snowAmount);
+        GrassSystem.SetSnow(_snowAmount);
     }
 
     public void SetRain(bool on)
     {
         Raining = on;
         if (_rain != null) _rain.Visible = on;
+        float wet = on ? 1f : 0f;
+        _terrainMat?.SetShaderParameter("wetness", wet);
+        GrassSystem.SetWetness(wet);
+        RoadBuilder.SetWetness(wet);
         if (_env != null)
         {
-            _env.FogDensity = on ? 0.00042f : 0.00012f;
-            _env.FogLightColor = on ? new Color(0.52f, 0.56f, 0.60f) : new Color(0.68f, 0.76f, 0.84f);
-            _env.VolumetricFogDensity = on ? 0.0035f : 0.0012f;
+            float dist = GameConfig.RenderDistance;
+            _env.FogDepthBegin = on ? dist * 0.06f : dist * 0.12f;
+            _env.FogDepthEnd = on ? dist * 0.58f : dist * 0.95f;
+            _env.FogDensity = on ? 0.0045f : 2.2f / dist;
+            _env.FogLightColor = on ? new Color(0.46f, 0.52f, 0.58f) : new Color(0.68f, 0.76f, 0.84f);
+            _env.VolumetricFogDensity = on ? 0.0038f : 0.0012f;
         }
     }
 

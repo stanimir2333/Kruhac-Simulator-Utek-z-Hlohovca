@@ -207,43 +207,125 @@ public static class RoadBuilder
         }
     }
 
+    private static StandardMaterial3D _asphaltMat, _routeMat, _walkMat, _curbMat;
+
+    /// <summary>Mokrá cesta počas dažďa: zníži drsnosť a zľahka stmavne asfalt.</summary>
+    public static void SetWetness(float wetness)
+    {
+        float w = Mathf.Clamp(wetness, 0f, 1f);
+        if (_asphaltMat != null)
+        {
+            _asphaltMat.Roughness = Mathf.Lerp(0.95f, 0.24f, w);
+            _asphaltMat.AlbedoColor = Colors.White.Lerp(new Color(0.62f, 0.65f, 0.68f), w);
+        }
+        if (_routeMat != null)
+        {
+            _routeMat.Roughness = Mathf.Lerp(0.90f, 0.22f, w);
+            _routeMat.AlbedoColor = Colors.White.Lerp(new Color(0.65f, 0.67f, 0.70f), w);
+        }
+        if (_walkMat != null)
+            _walkMat.Roughness = Mathf.Lerp(0.95f, 0.36f, w);
+        if (_curbMat != null)
+            _curbMat.Roughness = Mathf.Lerp(0.94f, 0.40f, w);
+    }
+
     // ---------- materiály ----------
     private static StandardMaterial3D AsphaltMaterial()
     {
-        var m = new StandardMaterial3D { Roughness = 0.95f, Metallic = 0.0f };
-        m.AlbedoTexture = AssetTextures.LoadTexture("res://Data/terrain/asphalt_diffuse.jpg") ?? AssetTextures.Asphalt();
-        m.NormalTexture = AssetTextures.LoadTexture("res://Data/terrain/asphalt_normal.jpg");
-        m.RoughnessTexture = AssetTextures.LoadTexture("res://Data/terrain/asphalt_roughness.jpg");
-        m.Uv1Scale = new Vector3(1, 1, 1);
+        var nrm = AssetTextures.LoadTexture("res://Data/terrain/asphalt_normal.jpg");
+        var rough = AssetTextures.LoadTexture("res://Data/terrain/asphalt_roughness.jpg");
+        var m = new StandardMaterial3D
+        {
+            Roughness = 0.95f,
+            Metallic = 0.0f,
+            AlbedoTexture = AssetTextures.LoadTexture("res://Data/terrain/asphalt_diffuse.jpg") ?? AssetTextures.Asphalt(),
+            NormalEnabled = nrm != null,
+            NormalTexture = nrm,
+            NormalScale = 0.30f,
+            RoughnessTexture = rough,
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
+            Uv1Scale = new Vector3(1, 1, 1),
+        };
+        _asphaltMat = m;
         return m;
     }
 
     private static StandardMaterial3D RouteMaterial()
     {
-        var m = new StandardMaterial3D { Roughness = 0.9f, Metallic = 0.0f };
-        m.AlbedoTexture = AssetTextures.RouteAsphalt();
-        m.NormalTexture = AssetTextures.LoadTexture("res://Data/terrain/asphalt_normal.jpg");
+        var nrm = AssetTextures.LoadTexture("res://Data/terrain/asphalt_normal.jpg");
+        var m = new StandardMaterial3D
+        {
+            Roughness = 0.90f,
+            Metallic = 0.0f,
+            AlbedoTexture = AssetTextures.RouteAsphalt(),
+            NormalEnabled = nrm != null,
+            NormalTexture = nrm,
+            NormalScale = 0.26f,
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
+        };
+        _routeMat = m;
         return m;
     }
 
     private static StandardMaterial3D WalkMaterial()
     {
-        var m = new StandardMaterial3D { AlbedoColor = new Color(0.58f, 0.57f, 0.54f), Roughness = 0.95f };
+        var tex = AssetTextures.SidewalkTexture(256, 31);
+        var nrm = AssetTextures.NormalFromAlbedo(tex, 1.8f);
+        var m = new StandardMaterial3D
+        {
+            AlbedoTexture = tex,
+            NormalEnabled = nrm != null,
+            NormalTexture = nrm,
+            NormalScale = 0.26f,
+            Roughness = 0.95f,
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
+        };
+        _walkMat = m;
         return m;
     }
 
     private static StandardMaterial3D CurbMaterial()
-        => new() { AlbedoColor = new Color(0.62f, 0.60f, 0.57f), Roughness = 0.94f };
-
-    private static StandardMaterial3D DirtMaterial()
     {
-        var m = new StandardMaterial3D { Roughness = 1f };
-        m.AlbedoTexture = AssetTextures.LoadTexture("res://Data/terrain/dirt_diffuse.jpg");
+        var tex = AssetTextures.CurbTexture(128, 43);
+        var m = new StandardMaterial3D
+        {
+            AlbedoTexture = tex,
+            Roughness = 0.94f,
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
+        };
+        _curbMat = m;
         return m;
     }
 
+    private static StandardMaterial3D DirtMaterial()
+    {
+        var tex = AssetTextures.LoadTexture("res://Data/terrain/dirt_diffuse.jpg");
+        var nrm = AssetTextures.LoadTexture("res://Data/terrain/terrain_normal.jpg");
+        return new StandardMaterial3D
+        {
+            Roughness = 1f,
+            AlbedoTexture = tex,
+            NormalEnabled = nrm != null,
+            NormalTexture = nrm,
+            NormalScale = 0.55f,
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
+        };
+    }
+
     private static StandardMaterial3D RailBallastMaterial()
-        => new() { AlbedoColor = new Color(0.35f, 0.32f, 0.29f), Roughness = 1f };
+    {
+        var tex = AssetTextures.BallastTexture(256, 59);
+        var nrm = AssetTextures.NormalFromAlbedo(tex, 2.2f);
+        return new StandardMaterial3D
+        {
+            AlbedoTexture = tex,
+            NormalEnabled = nrm != null,
+            NormalTexture = nrm,
+            NormalScale = 0.85f,
+            Roughness = 0.98f,
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
+        };
+    }
 
     private static StandardMaterial3D MetalMaterial()
         => new() { AlbedoColor = new Color(0.42f, 0.44f, 0.46f), Metallic = 0.8f, Roughness = 0.35f };

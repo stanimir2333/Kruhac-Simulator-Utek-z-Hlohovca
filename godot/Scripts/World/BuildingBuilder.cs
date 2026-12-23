@@ -908,11 +908,16 @@ public static class BuildingBuilder
 
     private static StandardMaterial3D RoofMaterial(int zone)
     {
+        var tex = AssetTextures.RoofTexture(256, 70 + zone);
+        var nrm = AssetTextures.NormalFromAlbedo(tex, 1.9f);
         var m = new StandardMaterial3D
         {
             VertexColorUseAsAlbedo = true,
-            Roughness = 0.90f,
-            AlbedoTexture = AssetTextures.RoofTexture(256, 70 + zone),
+            Roughness = 0.88f,
+            AlbedoTexture = tex,
+            NormalEnabled = nrm != null,
+            NormalTexture = nrm,
+            NormalScale = 0.85f,
             // pri --dbgroof: ploché farby bez osvetlenia, aby bolo vidno,
             // ktorý trojuholník patrí ktorému dielu strechy
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,

@@ -13,6 +13,17 @@ namespace Kruhac;
 /// </summary>
 public static class VegetationBuilder
 {
+    public static Material SharedLeafMaterial { get; private set; }
+    private static Material _needleMaterial;
+
+    /// <summary>Nastaví sneh na listoch stromov a kríkov (0 = leto, 1 = zima).</summary>
+    public static void SetSnow(float amount)
+    {
+        float s = Mathf.Clamp(amount, 0f, 1f);
+        if (SharedLeafMaterial is ShaderMaterial lm) lm.SetShaderParameter("snow_amount", s);
+        if (_needleMaterial is ShaderMaterial nm) nm.SetShaderParameter("snow_amount", s);
+    }
+
     /// <summary>Jeden archetyp stromu: dva meshe (kôra, koruna) + rozmery koruny.</summary>
     private sealed class Archetype
     {
@@ -169,13 +180,16 @@ public static class VegetationBuilder
         var coniferBarkMat = BarkMat(new Color(0.36f, 0.26f, 0.20f));
         var leafMat = FoliageMaterial(LeafCardTexture());
         var needleMat = FoliageMaterial(NeedleCardTexture());
+        SharedLeafMaterial = leafMat;
+        _needleMaterial = needleMat;
 
         MultiMeshInstance3D first = null;
         for (int a = 0; a < 3; a++)
         {
             if (lists[a].Count == 0) continue;
             Instances(parent, $"Kmeny{a}", broadArch[a].Bark, lists[a], barkMats[a], false);
-            first ??= Instances(parent, $"Koruny{a}", broadArch[a].Leaves, lists[a], leafMat, true);
+            var koruny = Instances(parent, $"Koruny{a}", broadArch[a].Leaves, lists[a], leafMat, true);
+            first ??= koruny;
         }
         Instances(parent, "SmrekyKmeny", coniferArch.Bark, lists[3], coniferBarkMat, false);
         Instances(parent, "Smreky", coniferArch.Leaves, lists[3], needleMat, true);
@@ -432,7 +446,7 @@ public static class VegetationBuilder
             sm.SetShaderParameter("leaf_tex", tex);
             sm.SetShaderParameter("backlight_color", new Vector3(0.10f, 0.19f, 0.05f));
             sm.SetShaderParameter("wind_strength", 1.0f);
-            sm.SetShaderParameter("alpha_scissor", 0.5f);
+            sm.SetShaderParameter("alpha_scissor", 0.26f);
             return sm;
         }
         return new StandardMaterial3D
@@ -449,25 +463,25 @@ public static class VegetationBuilder
         };
     }
 
-    /// <summary>128×128 procedurálna textúra listovej karty: 18 elipsových listov
-    /// s tmavou žilou na priehľadnom pozadí. Svetlá neutrálna zeleň — odtieň
-    /// dodáva per-instancia farba (tmavý strom nevyhorí na čierno).</summary>
+    /// <summary>128×128 procedurálna textúra listovej karty: 54 prekrývajúcich
+    /// sa listov s tmavou žilou. Hustejšie pokrytie zabraňuje strate koruny
+    /// v mipmapách na vzdialených stromoch (predtým ostávali holé konáre).</summary>
     private static Texture2D LeafCardTexture()
     {
         int size = 128;
         var img = Image.CreateEmpty(size, size, false, Image.Format.Rgba8);
         img.Fill(new Color(0f, 0f, 0f, 0f));
         var rng = new RandomNumberGenerator { Seed = 4477 };
-        for (int i = 0; i < 18; i++)
+        for (int i = 0; i < 54; i++)
         {
-            float cx = rng.RandfRange(0.14f, 0.86f) * size;
-            float cy = rng.RandfRange(0.14f, 0.86f) * size;
-            float rw = rng.RandfRange(11f, 22f);
-            float rh = rw * rng.RandfRange(0.42f, 0.66f);
+            float cx = rng.RandfRange(0.16f, 0.84f) * size;
+            float cy = rng.RandfRange(0.16f, 0.84f) * size;
+            float rw = rng.RandfRange(14f, 26f);
+            float rh = rw * rng.RandfRange(0.46f, 0.72f);
             float ang = rng.Randf() * Mathf.Tau, ca = Mathf.Cos(ang), sa = Mathf.Sin(ang);
-            float g = rng.RandfRange(0.84f, 1.0f);
+            float g = rng.RandfRange(0.76f, 1.0f);
             var col = new Color(0.84f * g, 0.94f * g, 0.66f * g, 1f);
-            var vein = new Color(0.62f * g, 0.72f * g, 0.46f * g, 1f);
+            var vein = new Color(0.60f * g, 0.72f * g, 0.44f * g, 1f);
             int rad = (int)Mathf.Ceil(rw);
             for (int y = Mathf.Max(0, (int)cy - rad); y < Mathf.Min(size, (int)cy + rad); y++)
                 for (int x = Mathf.Max(0, (int)cx - rad); x < Mathf.Min(size, (int)cx + rad); x++)
@@ -491,14 +505,14 @@ public static class VegetationBuilder
         var img = Image.CreateEmpty(size, size, false, Image.Format.Rgba8);
         img.Fill(new Color(0f, 0f, 0f, 0f));
         var rng = new RandomNumberGenerator { Seed = 8821 };
-        for (int i = 0; i < 90; i++)
+        for (int i = 0; i < 180; i++)
         {
             float cx = rng.RandfRange(0f, size);
             float cy = rng.RandfRange(0f, size);
             float ang = rng.RandfRange(-0.7f, 0.7f) - Mathf.Pi * 0.5f;
-            float len = rng.RandfRange(7f, 13f);
+            float len = rng.RandfRange(8f, 15f);
             float dx = Mathf.Cos(ang), dy = Mathf.Sin(ang);
-            float g = rng.RandfRange(0.84f, 1.0f);
+            float g = rng.RandfRange(0.76f, 1.0f);
             var col = new Color(0.80f * g, 0.92f * g, 0.66f * g, 1f);
             for (int s = 0; s < (int)len; s++)
             {
@@ -506,6 +520,7 @@ public static class VegetationBuilder
                 int iy = Mathf.RoundToInt(cy + dy * s) & (size - 1);
                 img.SetPixel(ix, iy, col);
                 img.SetPixel((ix + 1) & (size - 1), iy, col);
+                img.SetPixel(ix, (iy + 1) & (size - 1), col);
             }
         }
         img.GenerateMipmaps();

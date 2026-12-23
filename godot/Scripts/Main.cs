@@ -80,6 +80,7 @@ public partial class Main : Node3D
         SkyEnvironment.SetWater(WaterBuilder.Build(Heights, map, this));
         BuildingBuilder.Build(Heights, map, Route, this);
         VegetationBuilder.Build(Heights, World, Route, this);
+        GrassSystem.Build(Heights, map, Route, this);
         Labels.Build(Heights, map, Route, this);
         StreetProps.Build(Heights, Route, this);
 
@@ -555,6 +556,11 @@ public partial class Main : Node3D
         }
         SkyEnvironment.UpdateQuality(q,
             new Vector3(_player.X, _player.Y + 24f, _player.Z));
+        if (_camera != null)
+        {
+            GrassSystem.Update(_camera.GlobalPosition, q);
+            GrassSystem.UpdateFlowerFocus(_camera.GlobalPosition);
+        }
         if (_touch != null)
         {
             _touch.LookMode = _onfoot?.Active ?? false;
@@ -953,12 +959,24 @@ public partial class Main : Node3D
         _env.FogLightColor = nightFog.Lerp(dayFog, Mathf.Clamp(elev + 0.15f, 0, 1));
         if (_skyMat != null)
         {
-            _skyMat.SkyTopColor = new Color(0.02f, 0.03f, 0.09f).Lerp(new Color(0.26f, 0.45f, 0.72f), Mathf.Clamp(elev + 0.1f, 0, 1));
-            _skyMat.SkyHorizonColor = new Color(0.05f, 0.07f, 0.14f).Lerp(new Color(0.72f, 0.80f, 0.88f), Mathf.Clamp(elev + 0.15f, 0, 1));
+            Color dayTop = new(0.20f, 0.42f, 0.78f);
+            Color dayHor = new(0.74f, 0.83f, 0.92f);
+            Color sunsetHor = new(0.92f, 0.62f, 0.42f);
+            float dayMix = Mathf.Clamp(elev + 0.1f, 0f, 1f);
+            float duskBand = Mathf.Clamp(1f - Mathf.Abs(elev - 0.06f) * 4.5f, 0f, 1f);
+            _skyMat.SkyTopColor = new Color(0.015f, 0.025f, 0.08f).Lerp(dayTop, dayMix);
+            _skyMat.SkyHorizonColor = new Color(0.05f, 0.07f, 0.14f)
+                .Lerp(dayHor, Mathf.Clamp(elev + 0.15f, 0f, 1f))
+                .Lerp(sunsetHor, duskBand * 0.65f);
+            // synchronizácia odrazov a lesku vodnej hladiny
+            Vector3 toSun = _sun.GlobalTransform.Basis.Z;
+            WaterBuilder.SetSunInfo(toSun, _sun.LightColor, _sun.LightEnergy, _skyMat.SkyHorizonColor);
         }
         _isDay = elev > 0;
-        // okná budov sa rozsvietia pri súmraku (deň = 0, noc = 1)
-        BuildingBuilder.SetNight(Mathf.Clamp((0.12f - elev) / 0.28f, 0f, 1f));
+        // okná budov a pouličné lampy sa rozsvietia pri súmraku (deň = 0, noc = 1)
+        float nightBlend = Mathf.Clamp((0.12f - elev) / 0.28f, 0f, 1f);
+        BuildingBuilder.SetNight(nightBlend);
+        StreetProps.SetNight(nightBlend);
     }
 
     private void SetDay(bool day)
