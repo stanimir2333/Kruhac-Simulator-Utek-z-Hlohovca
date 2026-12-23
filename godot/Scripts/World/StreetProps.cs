@@ -354,9 +354,11 @@ public static class StreetProps
     {
         var m = new StandardMaterial3D
         {
-            AlbedoColor = new Color(0.30f, 0.42f, 0.46f, 0.38f),
-            Roughness = 0.08f,
-            Metallic = 0.45f,
+            // jemne tónované sklo zastávky (predtým mliečne modré a takmer nepriehľadné)
+            AlbedoColor = new Color(0.08f, 0.12f, 0.14f, 0.26f),
+            Roughness = 0.10f,
+            Metallic = 0.15f,
+            MetallicSpecular = 0.65f,
             Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         };
@@ -398,10 +400,10 @@ public static class StreetProps
 
     // ---------- materiály ----------
     private static StandardMaterial3D VertexMat()
-        => new() { VertexColorUseAsAlbedo = true, Roughness = 0.62f, Metallic = 0.16f };
+        => new() { VertexColorUseAsAlbedo = true, Roughness = 0.72f, Metallic = 0.04f };
 
     private static StandardMaterial3D MetalMat()
-        => new() { VertexColorUseAsAlbedo = true, Roughness = 0.36f, Metallic = 0.82f };
+        => new() { VertexColorUseAsAlbedo = true, Roughness = 0.42f, Metallic = 0.68f };
 
     /// <summary>Slovenský smerový stĺpik (biely plast, čierny golier, červený/oranžový odraz).</summary>
     private static ArrayMesh BuildDelineator()

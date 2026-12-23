@@ -508,20 +508,21 @@ public static class CarModels
             VertexColorUseAsAlbedo = true,
             // kovový lak: nižšia drsnosť + clearcoat (dvojvrstvový lak) —
             // odlesky na kapote a boku robia auto „mokrým“, nie matným
-            Metallic = 0.28f,
-            Roughness = 0.36f,
+            Metallic = 0.24f,
+            Roughness = 0.32f,
             ClearcoatEnabled = true,
-            Clearcoat = 0.85f,
-            ClearcoatRoughness = 0.07f,
+            Clearcoat = 0.90f,
+            ClearcoatRoughness = 0.06f,
             MetallicSpecular = 0.52f,
         });
         AppendSurface(mesh, ref surf, glass, new StandardMaterial3D
         {
-            // tónované sklo: priesvitné a lesklé — predtým bolo takmer čierne
-            // a auto vyzeralo ako krabica s čiernymi dierami
-            AlbedoColor = new Color(0.12f, 0.16f, 0.21f, 0.66f),
-            Metallic = 0.72f,
-            Roughness = 0.06f,
+            // tónované sklo: tmavý priehľadný tón, lesk rieši odraz oblohy.
+            // Vysoký metallic + svetlý albedo mliečne bielili celú kabínu.
+            AlbedoColor = new Color(0.018f, 0.028f, 0.040f, 0.42f),
+            Metallic = 0.0f,
+            Roughness = 0.16f,
+            MetallicSpecular = 0.62f,
             Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         });
@@ -544,7 +545,7 @@ public static class CarModels
             AlbedoColor = new Color(1f, 0.97f, 0.86f),
             EmissionEnabled = true,
             Emission = new Color(1f, 0.96f, 0.84f),
-            EmissionEnergyMultiplier = 0.7f,
+            EmissionEnergyMultiplier = 0.35f,
             Roughness = 0.12f,
             Metallic = 0.2f,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
@@ -554,7 +555,7 @@ public static class CarModels
             AlbedoColor = new Color(0.55f, 0.05f, 0.04f),
             EmissionEnabled = true,
             Emission = new Color(0.85f, 0.06f, 0.03f),
-            EmissionEnergyMultiplier = 0.45f,
+            EmissionEnergyMultiplier = 0.28f,
             Roughness = 0.18f,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         });

@@ -24,15 +24,15 @@ public static class SkyEnvironment
         _parent = parent;
         var skyMat = new ProceduralSkyMaterial
         {
-            SkyTopColor = new Color(0.22f, 0.42f, 0.74f),
-            SkyHorizonColor = new Color(0.74f, 0.82f, 0.90f),
-            SkyCurve = 0.16f,
-            SkyEnergyMultiplier = 1.12f,
-            GroundBottomColor = new Color(0.32f, 0.34f, 0.27f),
-            GroundHorizonColor = new Color(0.66f, 0.70f, 0.64f),
-            GroundCurve = 0.10f,
-            SunAngleMax = 16f,
-            SunCurve = 0.18f,
+            SkyTopColor = new Color(0.17f, 0.37f, 0.70f),
+            SkyHorizonColor = new Color(0.60f, 0.74f, 0.88f),
+            SkyCurve = 0.14f,
+            SkyEnergyMultiplier = 0.92f,
+            GroundBottomColor = new Color(0.22f, 0.25f, 0.20f),
+            GroundHorizonColor = new Color(0.48f, 0.54f, 0.48f),
+            GroundCurve = 0.08f,
+            SunAngleMax = 12f,
+            SunCurve = 0.14f,
         };
         var sky = new Sky { SkyMaterial = skyMat };
 
@@ -41,17 +41,22 @@ public static class SkyEnvironment
             BackgroundMode = Godot.Environment.BGMode.Sky,
             Sky = sky,
             AmbientLightSource = Godot.Environment.AmbientSource.Sky,
-            AmbientLightSkyContribution = 0.85f,
-            AmbientLightEnergy = 0.9f,
+            // obloha dáva chladné vyplnenie tieňov, zvyšok teplý neutrál
+            AmbientLightColor = new Color(0.60f, 0.68f, 0.80f),
+            AmbientLightSkyContribution = 0.68f,
+            AmbientLightEnergy = 1.0f,
             ReflectedLightSource = Godot.Environment.ReflectionSource.Sky,
-            TonemapMode = Godot.Environment.ToneMapper.Aces,
-            TonemapExposure = 1.06f,
-            TonemapWhite = 6f,
+            // AgX: prirodzenejší roll-off svetiel bez vyblednutých/neónových farieb
+            TonemapMode = Godot.Environment.ToneMapper.Agx,
+            TonemapExposure = 1.25f,
+            TonemapWhite = 5f,
+            TonemapAgxWhite = 5f,
+            TonemapAgxContrast = 1.08f,
 
             // priestorové tienenie: dostane hĺbku do zákutí, pod stromy a pod autá
             SsaoEnabled = true,
             SsaoRadius = 1.7f,
-            SsaoIntensity = 1.65f,
+            SsaoIntensity = 1.25f,
             SsaoPower = 1.45f,
             SsaoDetail = 0.6f,
             SsaoHorizon = 0.06f,
@@ -60,37 +65,37 @@ public static class SkyEnvironment
 
             // jemné farebné ladenie, aby HDR scéna nebola vyblednutá
             AdjustmentEnabled = true,
-            AdjustmentBrightness = 1.02f,
-            AdjustmentContrast = 1.06f,
-            AdjustmentSaturation = 1.10f,
+            AdjustmentBrightness = 1.0f,
+            AdjustmentContrast = 1.03f,
+            AdjustmentSaturation = 1.03f,
 
             GlowEnabled = true,
-            GlowIntensity = 0.32f,
+            GlowIntensity = 0.22f,
             GlowStrength = 1.0f,
-            GlowBloom = 0.10f,
-            GlowHdrThreshold = 1.15f,
+            GlowBloom = 0.07f,
+            GlowHdrThreshold = 1.25f,
 
             FogEnabled = true,
             // Depth hmla: do 12 % doľahu je čisto, na konci doľahu úplne hustá.
             // Nič za ňou sa nevykresľuje (kamera.Far + WorldCulling).
             FogMode = Godot.Environment.FogModeEnum.Depth,
-            FogLightColor = new Color(0.68f, 0.76f, 0.84f),
-            FogLightEnergy = 0.9f,
-            FogDensity = 0.0044f,
-            FogDepthBegin = 60f,
+            FogLightColor = new Color(0.56f, 0.68f, 0.82f),
+            FogLightEnergy = 0.62f,
+            FogDensity = 0.0036f,
+            FogDepthBegin = 90f,
             FogDepthEnd = 500f,
-            FogDepthCurve = 1.35f,
-            FogAerialPerspective = 0.45f,
-            FogSkyAffect = 0.15f,
+            FogDepthCurve = 1.45f,
+            FogAerialPerspective = 0.30f,
+            FogSkyAffect = 0.22f,
 
             VolumetricFogEnabled = true,
-            VolumetricFogDensity = 0.0011f,
-            VolumetricFogAlbedo = new Color(0.78f, 0.84f, 0.90f),
-            VolumetricFogAnisotropy = 0.35f,
+            VolumetricFogDensity = 0.0008f,
+            VolumetricFogAlbedo = new Color(0.72f, 0.80f, 0.88f),
+            VolumetricFogAnisotropy = 0.30f,
             VolumetricFogLength = 160f,
             VolumetricFogDetailSpread = 1.6f,
-            VolumetricFogAmbientInject = 0.6f,
-            VolumetricFogSkyAffect = 0.25f,
+            VolumetricFogAmbientInject = 0.4f,
+            VolumetricFogSkyAffect = 0.20f,
         };
         _env = env;
         parent.AddChild(new WorldEnvironment { Name = "Prostredie", Environment = env });
@@ -99,8 +104,8 @@ public static class SkyEnvironment
         {
             Name = "Slnko",
             RotationDegrees = new Vector3(-42, 138, 0),
-            LightEnergy = 1.45f,
-            LightColor = new Color(1.0f, 0.96f, 0.88f),
+            LightEnergy = 1.15f,
+            LightColor = new Color(1.0f, 0.95f, 0.86f),
             ShadowEnabled = true,
             ShadowBias = 0.05f,
             ShadowNormalBias = 1.0f,
@@ -185,10 +190,10 @@ public static class SkyEnvironment
         // ---------- tienenie okolia: SSAO + SSIL ----------
         _env.SsaoEnabled = q >= 0.25f;
         _env.SsaoRadius = Mathf.Lerp(1.0f, 2.3f, q);
-        _env.SsaoIntensity = 1.65f * Mathf.Lerp(0.45f, 1.1f, q);
+        _env.SsaoIntensity = 1.25f * Mathf.Lerp(0.45f, 1.1f, q);
         _env.SsilEnabled = q >= 0.55f;
         _env.SsilRadius = Mathf.Lerp(3.5f, 8f, q);
-        _env.SsilIntensity = 1.5f * Mathf.Lerp(0.3f, 1.0f, q);
+        _env.SsilIntensity = 1.2f * Mathf.Lerp(0.3f, 1.0f, q);
 
         // ---------- globálne osvetlenie (SDFGI) len na extrémnej kvalite ----------
         _env.SdfgiEnabled = q >= 0.90f;

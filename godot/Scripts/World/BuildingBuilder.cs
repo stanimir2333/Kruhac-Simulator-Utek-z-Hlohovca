@@ -363,14 +363,14 @@ public static class BuildingBuilder
         float dist = 0;
         float plinth = Mathf.Min(0.55f, (y1 - y0) * 0.22f);
         float cornice = Mathf.Min(0.24f, (y1 - y0) * 0.12f);
-        var plinthCol = new Color(0.40f, 0.38f, 0.35f);
+        var plinthCol = new Color(0.22f, 0.20f, 0.175f);
         var corniceCol = tint.Lightened(0.10f);
         // deterministický generátor zvetrávania — rovnaká budova = rovnaké škvrny
         var rng = new RandomNumberGenerator { Seed = (ulong)(uint)((int)(b.ObBCenter.X * 0.31f) * 73856093 ^ (int)(b.ObBCenter.Y * 0.57f) * 19349663) };
         float grimeBand = Mathf.Min(0.85f, (y1 - y0) * 0.16f);   // špina pod rímsou
         const float MossTop = 1.65f;                              // ~1 m nad terénom (y0+0,6)
         const int MossSteps = 6;
-        var moss = new Color(0.30f, 0.37f, 0.20f);
+        var moss = new Color(0.10f, 0.145f, 0.045f);
         for (int i = 0; i < n; i++)
         {
             Vector2 a = fp[i], c = fp[(i + 1) % n];
@@ -425,12 +425,23 @@ public static class BuildingBuilder
                              float u0, float u1, float v0, float v1, Color tint)
     {
         // a=bl, b=br, c=tr, d=tl
-        Vert(st, a, n, new Vector2(u0, v1), tint);
-        Vert(st, b, n, new Vector2(u1, v1), tint);
-        Vert(st, c, n, new Vector2(u1, v0), tint);
-        Vert(st, a, n, new Vector2(u0, v1), tint);
-        Vert(st, c, n, new Vector2(u1, v0), tint);
-        Vert(st, d, n, new Vector2(u0, v0), tint);
+        // Godot berie prednú stranu CW: kríž (b−a)×(c−a) musí ukazovať PROTI normále.
+        // Bez toho boli steny s opačným vinutím pôdorysu backface a engine im
+        // otočil normálu dovnútra → čierne fasády a strechy.
+        void Tri(Vector3 p0, Vector2 t0, Vector3 p1, Vector2 t1, Vector3 p2, Vector2 t2)
+        {
+            if ((p1 - p0).Cross(p2 - p0).Dot(n) > 0)
+            {
+                (p1, p2) = (p2, p1);
+                (t1, t2) = (t2, t1);
+            }
+            Vert(st, p0, n, t0, tint);
+            Vert(st, p1, n, t1, tint);
+            Vert(st, p2, n, t2, tint);
+        }
+        Vector2 ta = new(u0, v1), tb = new(u1, v1), tc = new(u1, v0), td = new(u0, v0);
+        Tri(a, ta, b, tb, c, tc);
+        Tri(a, ta, c, tc, d, td);
     }
 
     private static void Vert(SurfaceTool st, Vector3 p, Vector3 n, Vector2 uv, Color c)
@@ -461,10 +472,14 @@ public static class BuildingBuilder
     /// a osvetlenie bolo plošne nesprávne.</summary>
     private static void RoofTri(SurfaceTool st, Vector3 a, Vector3 b, Vector3 c, Vector3 hint, Color col)
     {
-        Vector3 n = (b - a).Cross(c - a);
-        if (n.LengthSquared() < 1e-10f) return;
-        n = n.Normalized();
-        if (n.Dot(hint) < 0) { (b, c) = (c, b); n = -n; }
+        Vector3 raw = (b - a).Cross(c - a);
+        if (raw.LengthSquared() < 1e-10f) return;
+        raw = raw.Normalized();
+        // normála je vždy podľa hintu (nikdy dole), ale vinutie musí byť CW
+        // zhora: kríž (b−a)×(c−a) musí ukazovať PROTI normále (Godot front face),
+        // inak je viditeľná strana backface a engine normálu otočí nadol.
+        Vector3 n = raw.Dot(hint) < 0 ? -raw : raw;
+        if (raw.Dot(n) > 0) (b, c) = (c, b);
         Vert(st, a, n, new Vector2(a.X * 0.18f, a.Z * 0.18f), col);
         Vert(st, b, n, new Vector2(b.X * 0.18f, b.Z * 0.18f), col);
         Vert(st, c, n, new Vector2(c.X * 0.18f, c.Z * 0.18f), col);
@@ -506,8 +521,8 @@ public static class BuildingBuilder
         Vector3 E(int sa2, int sc) => P(sa2 * along * 0.5f, top, sc * across * 0.5f);
         Vector3 R(int s) => P(s * ridgeHalf, ry, 0);
 
-        var plain = new Color(0.34f, 0.20f, 0.15f);
-        var shade = new Color(0.28f, 0.17f, 0.13f);
+        var plain = new Color(0.20f, 0.065f, 0.035f);
+        var shade = new Color(0.13f, 0.045f, 0.026f);
         // dva svahy — normála vždy nahor (strecha nikdy nemá líce dolu),
         // takže vinutie nemôže ostať otočené a svah nezmizne
         RoofQuad(st, E(-1, 1), E(1, 1), R(1), R(-1), Vector3.Up, plain);
@@ -529,7 +544,7 @@ public static class BuildingBuilder
         // zvislá rímsa po obvode (0,24 m) — prekrýva styk strechy so stenou,
         // takže strecha nikdy nezrezáva hornú hranu fasády
         float fy = 0.24f;
-        var fascia = new Color(0.24f, 0.16f, 0.13f);
+        var fascia = new Color(0.095f, 0.050f, 0.032f);
         void Fascia(Vector3 a, Vector3 c2, Vector3 hint)
         {
             RoofQuad(st, a, c2, c2 - Vector3.Up * fy, a - Vector3.Up * fy, hint, fascia);
@@ -553,10 +568,10 @@ public static class BuildingBuilder
         Vector3 W(float lx, float ly, float lz) => new Vector3(b.ObBCenter.X, 0, b.ObBCenter.Y) + rot * new Vector3(lx, ly, lz);
         float top = y + roofH;
         var body = W(ridgeX ? along : 0, top + 0.25f, ridgeX ? 0 : along);
-        Box(st, body, new Vector3(0.58f, 1.25f, 0.58f), b.Angle, new Color(0.40f, 0.21f, 0.16f));
+        Box(st, body, new Vector3(0.58f, 1.25f, 0.58f), b.Angle, new Color(0.24f, 0.085f, 0.045f));
         var cap = W(ridgeX ? along : 0, top + 0.92f, ridgeX ? 0 : along);
-        Box(st, cap, new Vector3(0.74f, 0.10f, 0.74f), b.Angle, new Color(0.58f, 0.55f, 0.51f));
-        Box(st, cap + new Vector3(0, 0.06f, 0), new Vector3(0.34f, 0.04f, 0.34f), b.Angle, new Color(0.10f, 0.09f, 0.09f));
+        Box(st, cap, new Vector3(0.74f, 0.10f, 0.74f), b.Angle, new Color(0.31f, 0.28f, 0.24f));
+        Box(st, cap + new Vector3(0, 0.06f, 0), new Vector3(0.34f, 0.04f, 0.34f), b.Angle, new Color(0.020f, 0.018f, 0.018f));
     }
 
     /// <summary>Technika na plochej streche: klimatizácie, odvzdušnenie, anténa.</summary>
@@ -572,23 +587,23 @@ public static class BuildingBuilder
         {
             float lx = rng.RandfRange(-lxMax, lxMax), lz = rng.RandfRange(-lzMax, lzMax);
             var c = W(lx, y + 0.50f, lz);
-            var ac = new Color(0.66f, 0.67f, 0.69f);
+            var ac = new Color(0.36f, 0.37f, 0.40f);
             Box(st, c, new Vector3(1.15f, 0.78f, 0.92f), b.Angle, ac);
-            Box(st, c + new Vector3(0, 0.42f, 0), new Vector3(0.82f, 0.08f, 0.64f), b.Angle, new Color(0.30f, 0.31f, 0.33f));
+            Box(st, c + new Vector3(0, 0.42f, 0), new Vector3(0.82f, 0.08f, 0.64f), b.Angle, new Color(0.070f, 0.074f, 0.082f));
         }
         // odvzdušňovacie potrubia
         for (int i = 0; i < 2; i++)
         {
             float lx = rng.RandfRange(-lxMax, lxMax), lz = rng.RandfRange(-lzMax, lzMax);
-            Box(st, W(lx, y + 0.55f, lz), new Vector3(0.14f, 1.10f, 0.14f), b.Angle, new Color(0.52f, 0.53f, 0.55f));
+            Box(st, W(lx, y + 0.55f, lz), new Vector3(0.14f, 1.10f, 0.14f), b.Angle, new Color(0.22f, 0.23f, 0.25f));
         }
         // anténny stožiar
         if (rng.Randf() < 0.55f)
         {
             float lx = rng.RandfRange(-lxMax, lxMax), lz = rng.RandfRange(-lzMax, lzMax);
-            Box(st, W(lx, y + 1.30f, lz), new Vector3(0.06f, 2.60f, 0.06f), b.Angle, new Color(0.30f, 0.31f, 0.33f));
-            Box(st, W(lx, y + 1.95f, lz), new Vector3(0.62f, 0.04f, 0.04f), b.Angle, new Color(0.30f, 0.31f, 0.33f));
-            Box(st, W(lx, y + 2.25f, lz), new Vector3(0.42f, 0.04f, 0.04f), b.Angle, new Color(0.30f, 0.31f, 0.33f));
+            Box(st, W(lx, y + 1.30f, lz), new Vector3(0.06f, 2.60f, 0.06f), b.Angle, new Color(0.070f, 0.074f, 0.082f));
+            Box(st, W(lx, y + 1.95f, lz), new Vector3(0.62f, 0.04f, 0.04f), b.Angle, new Color(0.070f, 0.074f, 0.082f));
+            Box(st, W(lx, y + 2.25f, lz), new Vector3(0.42f, 0.04f, 0.04f), b.Angle, new Color(0.070f, 0.074f, 0.082f));
         }
     }
 
@@ -612,12 +627,12 @@ public static class BuildingBuilder
         if (nrm.Dot(mid - b.Center) < 0) nrm = -nrm;
         float angle = Mathf.Atan2(dir.Y, dir.X);
         Vector3 door = new(mid.X + nrm.X * 0.06f, y0 + 1.10f, mid.Y + nrm.Y * 0.06f);
-        Box(st, door, new Vector3(1.25f, 2.20f, 0.10f), angle, new Color(0.16f, 0.14f, 0.12f));
+        Box(st, door, new Vector3(1.25f, 2.20f, 0.10f), angle, new Color(0.022f, 0.018f, 0.015f));
         // rám dverí
         Box(st, door + new Vector3(0, 0.0f, 0), new Vector3(1.45f, 2.36f, 0.04f), angle, tint.Darkened(0.20f));
         // schod a strieška
         Vector3 step = new(mid.X + nrm.X * 0.45f, y0 + 0.08f, mid.Y + nrm.Y * 0.45f);
-        Box(st, step, new Vector3(1.85f, 0.16f, 0.90f), angle, new Color(0.52f, 0.50f, 0.47f));
+        Box(st, step, new Vector3(1.85f, 0.16f, 0.90f), angle, new Color(0.24f, 0.22f, 0.19f));
         Vector3 canopy = new(mid.X + nrm.X * 0.42f, y0 + 2.55f, mid.Y + nrm.Y * 0.42f);
         Box(st, canopy, new Vector3(1.95f, 0.12f, 0.95f), angle, tint.Darkened(0.22f));
     }
@@ -651,8 +666,8 @@ public static class BuildingBuilder
         if (idx == null || idx.Length < 3) { AppendFlatRoof(st, b, y, false); return; }
         float rh = Mathf.Clamp(Mathf.Min(b.W, b.D) * ratio, 1.0f, 5.0f);
         float slope = rh / Mathf.Max(0.5f, Mathf.Min(b.W, b.D) * 0.5f);
-        var plain = new Color(0.34f, 0.20f, 0.15f);
-        var shade = new Color(0.28f, 0.17f, 0.13f);
+        var plain = new Color(0.20f, 0.065f, 0.035f);
+        var shade = new Color(0.13f, 0.045f, 0.026f);
 
         float H(Vector2 p) => Mathf.Min(rh, slope * DistToOutline(p, fp));
         Vector3 V(Vector2 p, bool boundary) => new(p.X, y + (boundary ? 0f : H(p)), p.Y);
@@ -675,7 +690,7 @@ public static class BuildingBuilder
 
         // zvislá rímsa po obvode (prekrýva styk strechy so stenou)
         float fy = 0.22f;
-        var fascia = new Color(0.24f, 0.16f, 0.13f);
+        var fascia = new Color(0.095f, 0.050f, 0.032f);
         for (int i = 0, n = fp.Length; i < n; i++)
         {
             Vector2 a = fp[i], c = fp[(i + 1) % n];
@@ -701,7 +716,7 @@ public static class BuildingBuilder
         var fp = b.Footprint;
         int n = fp.Length;
         float slabY = y + 0.14f;
-        var col = new Color(0.30f, 0.30f, 0.31f);
+        var col = new Color(0.125f, 0.125f, 0.14f);
         int[] idx = Geometry2D.TriangulatePolygon(fp);
         if (idx != null && idx.Length >= 3)
         {
@@ -724,7 +739,7 @@ public static class BuildingBuilder
 
         const float ph = 0.62f;   // výška atiky
         const float t = 0.16f;    // hrúbka atiky
-        var pcol = new Color(0.66f, 0.62f, 0.55f);
+        var pcol = new Color(0.36f, 0.32f, 0.25f);
         for (int i = 0; i < n; i++)
         {
             Vector2 a = fp[i], c = fp[(i + 1) % n];
@@ -739,7 +754,7 @@ public static class BuildingBuilder
             Box(st, ctr, new Vector3(len * 0.5f + t, ph * 0.5f, t), ang, pcol);
             // krycia doska atiky (svetlejšia, 3 cm)
             var capC = new Vector3(mid.X + inw.X * t, y + ph + 0.015f, mid.Y + inw.Y * t);
-            Box(st, capC, new Vector3(len * 0.5f + t, 0.03f, t + 0.03f), ang, new Color(0.74f, 0.71f, 0.66f));
+            Box(st, capC, new Vector3(len * 0.5f + t, 0.03f, t + 0.03f), ang, new Color(0.49f, 0.45f, 0.38f));
         }
     }
 
@@ -751,13 +766,13 @@ public static class BuildingBuilder
         Vector3 W(float lx, float ly, float lz) => new Vector3(b.ObBCenter.X, 0, b.ObBCenter.Y) + rot * new Vector3(lx, ly, lz);
         float lx = Mathf.Clamp(b.W * 0.18f, 1.2f, b.W * 0.5f - 2.0f);
         if (lx < 0.6f) { lx = 0f; }
-        var con = new Color(0.70f, 0.67f, 0.61f);
+        var con = new Color(0.42f, 0.39f, 0.32f);
         var c = W(lx, h + 1.30f, -Mathf.Min(1.5f, b.D * 0.18f));
         Box(st, c, new Vector3(1.75f, 1.30f, 1.35f), b.Angle, con);
         // plochá strieška strojovne + dvere
-        Box(st, c + new Vector3(0, 1.36f, 0), new Vector3(1.90f, 0.06f, 1.50f), b.Angle, new Color(0.34f, 0.34f, 0.35f));
+        Box(st, c + new Vector3(0, 1.36f, 0), new Vector3(1.90f, 0.06f, 1.50f), b.Angle, new Color(0.09f, 0.09f, 0.095f));
         var door = W(lx, h + 0.95f, -Mathf.Min(1.5f, b.D * 0.18f) + 1.36f);
-        Box(st, door, new Vector3(0.55f, 0.95f, 0.04f), b.Angle, new Color(0.26f, 0.27f, 0.28f));
+        Box(st, door, new Vector3(0.55f, 0.95f, 0.04f), b.Angle, new Color(0.052f, 0.056f, 0.060f));
     }
 
     private static void Tri(SurfaceTool st, Vector3 a, Vector3 b, Vector3 c, Color col)

@@ -128,21 +128,23 @@ public partial class PlayerVehicle : Node3D
 
         var paint = new StandardMaterial3D
         {
-            AlbedoColor = new Color(1.0f, 0.36f, 0.02f),
-            Metallic = 0.28f,
-            Roughness = 0.34f,
+            // sýta oranžová bez neónového presvitu (hodnoty sú lineárne)
+            AlbedoColor = new Color(0.80f, 0.30f, 0.025f),
+            Metallic = 0.30f,
+            Roughness = 0.30f,
             ClearcoatEnabled = true,
-            Clearcoat = 0.9f,
-            ClearcoatRoughness = 0.06f,
-            MetallicSpecular = 0.52f,
+            Clearcoat = 1.0f,
+            ClearcoatRoughness = 0.05f,
+            MetallicSpecular = 0.55f,
             VertexColorUseAsAlbedo = true,
         };
         _paintMat = paint;
         var glass = new StandardMaterial3D
         {
-            AlbedoColor = new Color(0.12f, 0.16f, 0.21f, 0.66f),
-            Metallic = 0.72f,
-            Roughness = 0.06f,
+            AlbedoColor = new Color(0.018f, 0.028f, 0.040f, 0.42f),
+            Metallic = 0.0f,
+            Roughness = 0.16f,
+            MetallicSpecular = 0.62f,
             Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
             // okná sú jednoduché plochy; bez vypnutého cullingu zadné sklo
             // zmizne a cez kabínu vidno konštrukciu
@@ -161,7 +163,7 @@ public partial class PlayerVehicle : Node3D
             AlbedoColor = new Color(1f, 0.96f, 0.82f),
             EmissionEnabled = true,
             Emission = new Color(1f, 0.96f, 0.8f),
-            EmissionEnergyMultiplier = 1.6f,
+            EmissionEnergyMultiplier = 0.6f,
         };
 
         // Karoséria: loftovaný sedan z CarModels (rovnaký tvar ako doprava) —
@@ -228,12 +230,12 @@ public partial class PlayerVehicle : Node3D
 
         const float sxz = 0.0368f;
         Basis wheelBasis = Basis.Identity.Scaled(Vector3.One * sxz * 1.2f) * new Basis(Vector3.Back, Mathf.Pi / 2);
-        var tyreMat = new StandardMaterial3D { AlbedoColor = new Color(0.07f, 0.07f, 0.08f), Roughness = 0.95f };
+        var tyreMat = new StandardMaterial3D { AlbedoColor = new Color(0.020f, 0.020f, 0.022f), Roughness = 0.95f };
         var rimMat = new StandardMaterial3D
         {
-            AlbedoColor = new Color(0.62f, 0.64f, 0.66f),
-            Metallic = 0.85f,
-            Roughness = 0.34f,
+            AlbedoColor = new Color(0.40f, 0.42f, 0.45f),
+            Metallic = 0.62f,
+            Roughness = 0.42f,
         };
         float[] wx = { -0.800f, 0.800f, -0.800f, 0.800f };
         float[] wz = { 1.35f, 1.35f, -1.35f, -1.35f };

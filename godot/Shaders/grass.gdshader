@@ -17,7 +17,7 @@ uniform float wind_strength = 1.0;
 uniform float snow_amount = 0.0;
 uniform float wetness = 0.0;
 uniform float blade_height = 0.44;
-uniform vec3 backlight_color : source_color = vec3(0.11, 0.16, 0.03);
+uniform vec3 backlight_color : source_color = vec3(0.045, 0.075, 0.018);
 
 varying float v_height;
 varying float v_fade;
@@ -61,13 +61,13 @@ void fragment() {
         tex_rgb = t.rgb;
     }
 
-    // vertikálne AO zladené s lúkou terénu (tmavší koreň, prirodzená špička)
-    float ao = mix(0.46, 0.98, v_height);
+    // vertikálne AO zladené s lúkou terénu (jemnejší prechod, bez čiernych korienkov)
+    float ao = mix(0.74, 1.0, v_height);
     vec3 col = COLOR.rgb * tex_rgb * ao;
 
     // makro škvrny po poliach (rovnaký rytmus ako terrain.gdshader)
     float patch_v = sin(v_world_pos.x * 0.025) * cos(v_world_pos.z * 0.022);
-    col *= mix(vec3(0.88, 0.94, 0.82), vec3(1.08, 1.00, 0.80), patch_v * 0.5 + 0.5);
+    col *= mix(vec3(0.94, 0.98, 0.92), vec3(1.03, 1.00, 0.91), patch_v * 0.5 + 0.5);
 
     // sneh na vrcholkoch stebiel
     float snow_mask = clamp(snow_amount * smoothstep(0.18, 0.88, v_height), 0.0, 1.0);

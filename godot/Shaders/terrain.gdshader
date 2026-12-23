@@ -55,10 +55,11 @@ void fragment() {
     // Foto trávy má priemernú sRGB hodnotu ~0,32; po prevode do lineárneho
     // priestoru je z nej 0,08 a svet ide do čierna. Gamma 0,55 ju vráti na
     // reálnu albedu lúky (~0,25 lineárne) bez toho, aby vyhorela zem.
-    col = pow(max(col, vec3(0.0)), vec3(0.55));
-    // prirodzené teplé/chladné škvrny po poliach a lúkach
-    col *= mix(vec3(0.95, 1.04, 0.89), vec3(1.09, 1.02, 0.86), macro_b);
-    col *= 0.86 + 0.26 * macro_a;
+    col = pow(max(col, vec3(0.0)), vec3(0.52));
+    // prirodzené teplé/chladné škvrny po poliach a lúkach (miernejšie, bez neónu)
+    col *= mix(vec3(0.96, 1.02, 0.93), vec3(1.04, 1.00, 0.90), macro_b);
+    col *= mix(vec3(1.0, 1.05, 0.93), vec3(1.03, 1.03, 0.95), macro_b);
+    col *= 0.92 + 0.16 * macro_a;
 
     // jemné AO v dolinách a strmých puklinách
     col *= mix(1.0, 0.86, smoothstep(0.28, 0.65, slope));

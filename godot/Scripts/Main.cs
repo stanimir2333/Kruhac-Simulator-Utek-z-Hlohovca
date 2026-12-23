@@ -942,7 +942,7 @@ public partial class Main : Node3D
         // 62° nad obzorom, ráno/večer 22°.
         float sunPitch = -(22f + 40f * Mathf.Clamp(elev, 0f, 1f));
         _sun.RotationDegrees = new Vector3(sunPitch, 138f + t * 360f, 0);
-        _sun.LightEnergy = Mathf.Max(0, elev) * 1.45f + 0.04f;
+        _sun.LightEnergy = Mathf.Max(0, elev) * 1.15f + 0.03f;
         // teplé slnko nízko nad obzorom, biele na poludnie
         float warm = Mathf.Clamp(1f - elev * 2.2f, 0f, 1f);
         _sun.LightColor = new Color(1f, 0.97f, 0.92f).Lerp(new Color(1f, 0.58f, 0.30f), warm);
@@ -950,18 +950,18 @@ public partial class Main : Node3D
         float night = Mathf.Clamp(-elev, 0f, 1f);
         if (_moon != null)
         {
-            _moon.LightEnergy = night * night * 0.5f;
+            _moon.LightEnergy = night * night * 0.42f;
             _moon.RotationDegrees = new Vector3(-28f - 30f * night, 318f + t * 360f, 0);
         }
-        _env.AmbientLightEnergy = 0.18f + Mathf.Max(0, elev) * 0.75f;
-        _env.BackgroundEnergyMultiplier = 0.08f + Mathf.Clamp(elev + 0.2f, 0, 1) * 0.92f;
-        Color dayFog = new(0.66f, 0.74f, 0.82f), nightFog = new(0.03f, 0.05f, 0.10f);
+        _env.AmbientLightEnergy = 0.30f + Mathf.Max(0, elev) * 0.62f;
+        _env.BackgroundEnergyMultiplier = 0.08f + Mathf.Clamp(elev + 0.2f, 0, 1) * 0.84f;
+        Color dayFog = new(0.56f, 0.68f, 0.82f), nightFog = new(0.025f, 0.04f, 0.08f);
         _env.FogLightColor = nightFog.Lerp(dayFog, Mathf.Clamp(elev + 0.15f, 0, 1));
         if (_skyMat != null)
         {
-            Color dayTop = new(0.20f, 0.42f, 0.78f);
-            Color dayHor = new(0.74f, 0.83f, 0.92f);
-            Color sunsetHor = new(0.92f, 0.62f, 0.42f);
+            Color dayTop = new(0.17f, 0.37f, 0.72f);
+            Color dayHor = new(0.62f, 0.76f, 0.90f);
+            Color sunsetHor = new(0.90f, 0.56f, 0.36f);
             float dayMix = Mathf.Clamp(elev + 0.1f, 0f, 1f);
             float duskBand = Mathf.Clamp(1f - Mathf.Abs(elev - 0.06f) * 4.5f, 0f, 1f);
             _skyMat.SkyTopColor = new Color(0.015f, 0.025f, 0.08f).Lerp(dayTop, dayMix);

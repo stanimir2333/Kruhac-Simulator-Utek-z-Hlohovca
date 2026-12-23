@@ -180,13 +180,15 @@ public static class GrassSystem
 
                 // farebná variácia zladená s jasom terénu (presný stred medzi tmavou a svetlou lúkou)
                 float tone = ((h >> 24) & 0xFF) / 255f;
+                // lineárne farby — 0,40..0,62 predtým svietilo ako neón proti
+                // lineárnej albede terénu (~0,09); 0,48..0,68 je prirodzená lúka
                 Color col;
                 if (tone < 0.55f)
-                    col = new Color(0.40f, 0.48f, 0.22f).Lerp(new Color(0.50f, 0.56f, 0.26f), tone / 0.55f);
+                    col = new Color(0.30f, 0.44f, 0.20f).Lerp(new Color(0.36f, 0.48f, 0.23f), tone / 0.55f);
                 else if (tone < 0.85f)
-                    col = new Color(0.50f, 0.56f, 0.26f).Lerp(new Color(0.58f, 0.56f, 0.28f), (tone - 0.55f) / 0.30f);
+                    col = new Color(0.36f, 0.48f, 0.23f).Lerp(new Color(0.42f, 0.46f, 0.23f), (tone - 0.55f) / 0.30f);
                 else
-                    col = new Color(0.62f, 0.54f, 0.26f); // prirodzené teplé suchšie trsy
+                    col = new Color(0.52f, 0.44f, 0.24f); // prirodzené teplé suchšie trsy
 
                 _grassMm.SetInstanceColor(written, col);
                 written++;
@@ -549,7 +551,9 @@ public static class GrassSystem
     {
         const int w = 128, h = 96;
         var img = Image.CreateEmpty(w, h, false, Image.Format.Rgba8);
-        img.Fill(new Color(0f, 0f, 0f, 0f));
+        // priehľadné pixely majú farbu lúky (nie čiernu), inak mipmapy
+        // miešajú RGB s čiernou a tráva v diaľke sype tmavé bodky
+        img.Fill(new Color(0.48f, 0.58f, 0.34f, 0f));
         var rng = new RandomNumberGenerator { Seed = 202612 };
 
         for (int i = 0; i < 24; i++)
@@ -568,11 +572,11 @@ public static class GrassSystem
                 int py = h - 1 - s;
                 if (py < 0 || py >= h) continue;
                 float hw = baseW * (1f - t * 0.88f);
-                // svetlá základňa (sRGB -> linear v shaderi!), farbu určuje per-instancia COLOR
+                // prirodzená zelená (sRGB textúra), farbu a odtieň doladí per-instancia COLOR
                 var col = new Color(
-                    Mathf.Lerp(0.54f, 0.92f, t) * shade,
-                    Mathf.Lerp(0.64f, 0.98f, t) * shade,
-                    Mathf.Lerp(0.38f, 0.72f, t) * shade,
+                    Mathf.Lerp(0.40f, 0.68f, t) * shade,
+                    Mathf.Lerp(0.48f, 0.76f, t) * shade,
+                    Mathf.Lerp(0.28f, 0.48f, t) * shade,
                     1f);
                 int x0 = Mathf.Max(0, Mathf.FloorToInt(cx - hw));
                 int x1 = Mathf.Min(w - 1, Mathf.CeilToInt(cx + hw));

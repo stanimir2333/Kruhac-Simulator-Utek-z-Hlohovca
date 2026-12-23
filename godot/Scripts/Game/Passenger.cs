@@ -49,8 +49,8 @@ public partial class Passenger : Node3D
 
         // Rovnaký človek ako chodci (PedModel); Peter má oranžovú vestu,
         // rifle a čiapku. Pravá ruka je samostatný uzol, aby mohol mávať.
-        var vest = new Color(1f, 0.46f, 0.03f);
-        var capCol = new Color(1f, 0.62f, 0.04f);
+        var vest = new Color(0.95f, 0.42f, 0.06f).SrgbToLinear();
+        var capCol = new Color(0.95f, 0.58f, 0.08f).SrgbToLinear();
 
         var cloth = new Geo();
         var flesh = new Geo();
@@ -59,7 +59,7 @@ public partial class Passenger : Node3D
         PedModel.AddCap(flesh, capCol);
         PedModel.AddArm(cloth, flesh, new Vector3(-PedModel.ShoulderX, PedModel.ShoulderY, 0), -1, vest);
         MeshInstance(_body, cloth, Vector3.Zero);
-        MeshInstance(_body, flesh, Vector3.Zero);
+        MeshInstance(_body, flesh, Vector3.Zero, skin: true);
 
         _arm = new Node3D { Position = new Vector3(PedModel.ShoulderX, PedModel.ShoulderY, 0) };
         _body.AddChild(_arm);
@@ -67,7 +67,7 @@ public partial class Passenger : Node3D
         var armFlesh = new Geo();
         PedModel.AddArm(armCloth, armFlesh, Vector3.Zero, 1, vest);
         MeshInstance(_arm, armCloth, Vector3.Zero);
-        MeshInstance(_arm, armFlesh, Vector3.Zero);
+        MeshInstance(_arm, armFlesh, Vector3.Zero, skin: true);
 
         // Značka misie: plochý prstenec na zemi pod Petrom. Predtým bol otočený
         // o 90° okolo X (zvislý obruč) — z diaľky to bol obrovský žltý oblúk.
@@ -150,13 +150,16 @@ public partial class Passenger : Node3D
 
     // ---------- pomocníci ----------
     /// <summary>Jeden surface s vertex farbami; <paramref name="tint"/> je len fallback.</summary>
-    private static void MeshInstance(Node3D parent, Geo geo, Vector3 pos)
+    private static void MeshInstance(Node3D parent, Geo geo, Vector3 pos, bool skin = false)
     {
         var mat = new StandardMaterial3D
         {
             VertexColorUseAsAlbedo = true,
-            Roughness = 0.78f,
-            MetallicSpecular = 0.35f,
+            Roughness = skin ? 0.56f : 0.82f,
+            MetallicSpecular = skin ? 0.42f : 0.28f,
+            SubsurfScatterEnabled = skin,
+            SubsurfScatterStrength = skin ? 0.18f : 0f,
+            SubsurfScatterSkinMode = true,
         };
         parent.AddChild(new MeshInstance3D
         {

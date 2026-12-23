@@ -11,12 +11,14 @@ namespace Kruhac;
 /// </summary>
 public static class PedModel
 {
-    public static readonly Color Skin = new(0.74f, 0.55f, 0.40f);
-    public static readonly Color SkinDark = new(0.62f, 0.44f, 0.31f);
-    public static readonly Color Pants = new(0.15f, 0.17f, 0.21f);
-    public static readonly Color Shoe = new(0.085f, 0.085f, 0.095f);
-    public static readonly Color Hair = new(0.09f, 0.06f, 0.045f);
-    public static readonly Color Eye = new(0.11f, 0.085f, 0.065f);
+    // hodnoty sú lineárne (Godot 3D farby); predtým boli zapísané ako sRGB,
+    // takže pokožka a oblečenie v slnku vyzerali vyblednuté/neónové
+    public static readonly Color Skin = new(0.52f, 0.31f, 0.18f);
+    public static readonly Color SkinDark = new(0.36f, 0.19f, 0.10f);
+    public static readonly Color Pants = new(0.030f, 0.040f, 0.062f);
+    public static readonly Color Shoe = new(0.016f, 0.016f, 0.019f);
+    public static readonly Color Hair = new(0.016f, 0.010f, 0.007f);
+    public static readonly Color Eye = new(0.020f, 0.014f, 0.010f);
     private static readonly Color White = new(1f, 1f, 1f);
 
     // rozmery (m): 1,78 m postava, oči 1,65

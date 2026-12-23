@@ -68,12 +68,14 @@ public partial class TrafficSystem : Node3D
         // 4 typy karosérií ako web (sedan/hatch/dodávka/SUV): každý typ má
         // vlastný MultiMesh, takže 4 draw calls + sklo. Inštančná farba
         // násobí vertex farby dielov (lak biely, sklo a kolesá tmavé).
+        // paleta je v sRGB, MultiMesh COLOR očakáva lineárne hodnoty
+        Color CarPaint(float r, float g, float b) => new Color(r, g, b).SrgbToLinear();
         var colors = new[]
         {
-            new Color(0.75f, 0.12f, 0.10f), new Color(0.16f, 0.30f, 0.62f),
-            new Color(0.85f, 0.85f, 0.83f), new Color(0.12f, 0.12f, 0.13f),
-            new Color(0.55f, 0.56f, 0.58f), new Color(0.20f, 0.45f, 0.25f),
-            new Color(0.86f, 0.62f, 0.08f), new Color(0.45f, 0.18f, 0.52f),
+            CarPaint(0.75f, 0.12f, 0.10f), CarPaint(0.16f, 0.30f, 0.62f),
+            CarPaint(0.85f, 0.85f, 0.83f), CarPaint(0.12f, 0.12f, 0.13f),
+            CarPaint(0.55f, 0.56f, 0.58f), CarPaint(0.20f, 0.45f, 0.25f),
+            CarPaint(0.86f, 0.62f, 0.08f), CarPaint(0.45f, 0.18f, 0.52f),
         };
         for (int i = 0; i < MaxCars; i++)
         {

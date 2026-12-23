@@ -63,27 +63,29 @@ public partial class PedestrianSystem : Node3D
     private static readonly Vector3 KneeL = new(-0.098f, PedModel.KneeY, 0);
     private static readonly Vector3 KneeR = new(0.098f, PedModel.KneeY, 0);
 
+    // palety sú v sRGB priestore; do lineárneho ich prevádza L() nižšie
+    private static Color L(float r, float g, float b) => new Color(r, g, b).SrgbToLinear();
     private static readonly Color[] Jackets =
     {
-        new(0.72f, 0.20f, 0.18f), new(0.16f, 0.30f, 0.55f), new(0.20f, 0.45f, 0.25f),
-        new(0.85f, 0.75f, 0.25f), new(0.55f, 0.30f, 0.55f), new(0.85f, 0.85f, 0.82f),
-        new(0.25f, 0.25f, 0.28f), new(0.85f, 0.45f, 0.15f), new(0.60f, 0.68f, 0.70f),
-        new(0.35f, 0.22f, 0.14f),
+        L(0.72f, 0.20f, 0.18f), L(0.16f, 0.30f, 0.55f), L(0.20f, 0.45f, 0.25f),
+        L(0.85f, 0.75f, 0.25f), L(0.55f, 0.30f, 0.55f), L(0.85f, 0.85f, 0.82f),
+        L(0.25f, 0.25f, 0.28f), L(0.85f, 0.45f, 0.15f), L(0.60f, 0.68f, 0.70f),
+        L(0.35f, 0.22f, 0.14f),
     };
     private static readonly Color[] PantsCols =
     {
-        new(0.22f, 0.28f, 0.40f), new(0.15f, 0.17f, 0.21f), new(0.35f, 0.30f, 0.24f),
-        new(0.48f, 0.44f, 0.38f), new(0.10f, 0.10f, 0.12f), new(0.55f, 0.52f, 0.46f),
+        L(0.22f, 0.28f, 0.40f), L(0.15f, 0.17f, 0.21f), L(0.35f, 0.30f, 0.24f),
+        L(0.48f, 0.44f, 0.38f), L(0.10f, 0.10f, 0.12f), L(0.55f, 0.52f, 0.46f),
     };
     private static readonly Color[] SkinTones =
     {
-        new(0.85f, 0.66f, 0.50f), new(0.78f, 0.58f, 0.42f), new(0.60f, 0.42f, 0.30f),
-        new(0.42f, 0.29f, 0.20f),
+        L(0.85f, 0.66f, 0.50f), L(0.78f, 0.58f, 0.42f), L(0.60f, 0.42f, 0.30f),
+        L(0.42f, 0.29f, 0.20f),
     };
     private static readonly Color[] HairCols =
     {
-        new(0.09f, 0.06f, 0.045f), new(0.22f, 0.13f, 0.07f), new(0.42f, 0.28f, 0.13f),
-        new(0.66f, 0.52f, 0.28f), new(0.72f, 0.70f, 0.66f),
+        L(0.09f, 0.06f, 0.045f), L(0.22f, 0.13f, 0.07f), L(0.42f, 0.28f, 0.13f),
+        L(0.66f, 0.52f, 0.28f), L(0.72f, 0.70f, 0.66f),
     };
 
     private readonly List<Ped> _peds = new();
@@ -533,11 +535,17 @@ public partial class PedestrianSystem : Node3D
                 InstanceCount = MaxPeds,
             };
             mmi.Multimesh = _mm[k];
+            // pokožka je hladšia a s jemným podpovrchovým rozptylom, oblečenie matné
+            bool skinPart = k == PHead || k == PLArmL || k == PLArmR;
+            bool hairPart = k == PHair;
             mmi.MaterialOverride = new StandardMaterial3D
             {
                 VertexColorUseAsAlbedo = true,
-                Roughness = 0.80f,
-                MetallicSpecular = 0.35f,
+                Roughness = skinPart ? 0.56f : hairPart ? 0.52f : 0.82f,
+                MetallicSpecular = skinPart ? 0.42f : 0.28f,
+                SubsurfScatterEnabled = skinPart,
+                SubsurfScatterStrength = skinPart ? 0.18f : 0f,
+                SubsurfScatterSkinMode = true,
             };
             AddChild(mmi);
         }
