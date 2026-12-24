@@ -24,6 +24,7 @@ public static class TerrainBuilder
 
         // 1) hladké normály z centralných diferencií (globálna mriežka)
         var normals = new Vector3[w * w];
+        var tangents = new float[w * w * 4];
         for (int iz = 0; iz < w; iz++)
         {
             int zm = Mathf.Max(0, iz - 1), zp = Mathf.Min(seg, iz + 1);
@@ -34,7 +35,14 @@ public static class TerrainBuilder
                 float hd = grid[zm * w + ix], hu = grid[zp * w + ix];
                 float dx = (hr - hl) / ((xp - xm) * cw);
                 float dz = (hu - hd) / ((zp - zm) * cd);
-                normals[iz * w + ix] = new Vector3(-dx, 1, -dz).Normalized();
+                int vi = iz * w + ix;
+                normals[vi] = new Vector3(-dx, 1, -dz).Normalized();
+                // tangent pozdĺž +X (UV.x rastie s X), w = −1 pre bitangent +Z
+                var tan = new Vector3(1f, dx, 0f).Normalized();
+                tangents[vi * 4] = tan.X;
+                tangents[vi * 4 + 1] = tan.Y;
+                tangents[vi * 4 + 2] = tan.Z;
+                tangents[vi * 4 + 3] = -1f;
             }
         }
 
@@ -42,6 +50,9 @@ public static class TerrainBuilder
         var mat = BuildMaterial();
 
         int cells = seg / Chunks;   // 64 buniek na chunk
+        int cwVerts = cells + 1;
+        int chunkVerts = cwVerts * cwVerts;
+        int chunkIndices = cells * cells * 6;
         int totalVerts = 0;
         MeshInstance3D first = null;
         for (int cz = 0; cz < Chunks; cz++)
@@ -54,27 +65,54 @@ public static class TerrainBuilder
                 var center = new Vector3(x0 + (ix0 + cells * 0.5f) * cw, 0f,
                                          z0 + (iz0 + cells * 0.5f) * cd);
 
-                var st = new SurfaceTool();
-                st.Begin(Mesh.PrimitiveType.Triangles);
-                for (int iz = iz0; iz < iz1; iz++)
+                var verts = new Vector3[chunkVerts];
+                var nrms = new Vector3[chunkVerts];
+                var uvs = new Vector2[chunkVerts];
+                var tans = new float[chunkVerts * 4];
+                var idx = new int[chunkIndices];
+                int vi = 0;
+                for (int iz = iz0; iz <= iz1; iz++)
                 {
-                    for (int ix = ix0; ix < ix1; ix++)
+                    for (int ix = ix0; ix <= ix1; ix++)
                     {
-                        int a = iz * w + ix;
-                        int b = iz * w + ix + 1;
-                        int c = (iz + 1) * w + ix;
-                        int d = (iz + 1) * w + ix + 1;
-                        AddVertex(st, grid, normals, w, a, x0, z0, cw, cd, center);
-                        AddVertex(st, grid, normals, w, c, x0, z0, cw, cd, center);
-                        AddVertex(st, grid, normals, w, b, x0, z0, cw, cd, center);
-                        AddVertex(st, grid, normals, w, b, x0, z0, cw, cd, center);
-                        AddVertex(st, grid, normals, w, c, x0, z0, cw, cd, center);
-                        AddVertex(st, grid, normals, w, d, x0, z0, cw, cd, center);
+                        int gi = iz * w + ix;
+                        var pos = new Vector3(x0 + ix * cw, grid[gi], z0 + iz * cd);
+                        verts[vi] = pos - center;
+                        nrms[vi] = normals[gi];
+                        // UV zostáva vo svetových súradniciach, nie lokálnych
+                        uvs[vi] = new Vector2(pos.X * 0.05f, pos.Z * 0.05f);
+                        int ti = gi * 4;
+                        tans[vi * 4] = tangents[ti];
+                        tans[vi * 4 + 1] = tangents[ti + 1];
+                        tans[vi * 4 + 2] = tangents[ti + 2];
+                        tans[vi * 4 + 3] = tangents[ti + 3];
+                        vi++;
                     }
                 }
-                st.GenerateTangents();
-                ArrayMesh mesh = st.Commit();
-                totalVerts += (cells + 1) * (cells + 1);
+                int ii = 0;
+                for (int iz = 0; iz < cells; iz++)
+                {
+                    for (int ix = 0; ix < cells; ix++)
+                    {
+                        int a = iz * cwVerts + ix;
+                        int b = a + 1;
+                        int c = a + cwVerts;
+                        int d = c + 1;
+                        // rovnaké vinutie ako pôvodné SurfaceTool trojuholníky (a,c,b) (b,c,d)
+                        idx[ii++] = a; idx[ii++] = c; idx[ii++] = b;
+                        idx[ii++] = b; idx[ii++] = c; idx[ii++] = d;
+                    }
+                }
+                var arrays = new Godot.Collections.Array();
+                arrays.Resize((int)Mesh.ArrayType.Max);
+                arrays[(int)Mesh.ArrayType.Vertex] = verts;
+                arrays[(int)Mesh.ArrayType.Normal] = nrms;
+                arrays[(int)Mesh.ArrayType.Tangent] = tans;
+                arrays[(int)Mesh.ArrayType.TexUV] = uvs;
+                arrays[(int)Mesh.ArrayType.Index] = idx;
+                var mesh = new ArrayMesh();
+                mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+                totalVerts += chunkVerts;
 
                 var mi = new MeshInstance3D
                 {
@@ -109,18 +147,6 @@ public static class TerrainBuilder
 
         GD.Print($"[terén] mesh {totalVerts} vrcholov v {Chunks * Chunks} chunkoch ({cells}x{cells} buniek), kolízia HeightMapShape3D {w}x{w}");
         return first;
-    }
-
-    private static void AddVertex(SurfaceTool st, float[] grid, Vector3[] normals, int w,
-                                  int idx, float x0, float z0, float cw, float cd, Vector3 center)
-    {
-        int ix = idx % w, iz = idx / w;
-        var pos = new Vector3(x0 + ix * cw, grid[idx], z0 + iz * cd);
-        st.SetNormal(normals[idx]);
-        // UV zostáva vo svetových súradniciach, nie lokálnych
-        st.SetUV(new Vector2(pos.X * 0.05f, pos.Z * 0.05f));
-        // SurfaceTool nemá SetTransform — posun na lokálne súradnice chunku ide ručne
-        st.AddVertex(pos - center);
     }
 
     private static ShaderMaterial BuildMaterial()

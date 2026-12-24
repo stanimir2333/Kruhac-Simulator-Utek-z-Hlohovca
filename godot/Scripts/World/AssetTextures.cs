@@ -6,6 +6,32 @@ namespace Kruhac;
 /// <summary>Pomocné načítanie textúr z pôvodných webových assetov + procedurálne fallbacky.</summary>
 public static class AssetTextures
 {
+    // Rýchla práca s pixelmi: zápis do byte[] a jeden Image.CreateFromData
+    // namiesto miliónov SetPixel/GetPixel volaní do enginu (tie trvali
+    // niekoľko sekúnd pri štarte).
+    private static byte B8(float v) => (byte)Mathf.Clamp((int)(v * 255f + 0.5f), 0, 255);
+
+    /// <summary>Spravovaný xorshift RNG — žiadne volania do enginu v pixelových
+    /// slučkách (RandomNumberGenerator.RandfRange bol P/Invoke na každý pixel).</summary>
+    private struct FastRng
+    {
+        private uint _s;
+        public FastRng(uint seed) { _s = seed == 0 ? 1u : seed; }
+        public float Next()
+        {
+            _s ^= _s << 13; _s ^= _s >> 17; _s ^= _s << 5;
+            return (_s & 0xFFFFFFu) / 16777216f;
+        }
+        public float Range(float a, float b) => a + (b - a) * Next();
+    }
+
+    private static ImageTexture Finish(byte[] data, int w, int h, Image.Format fmt = Image.Format.Rgb8)
+    {
+        var img = Image.CreateFromData(w, h, false, fmt, data);
+        img.GenerateMipmaps();
+        return ImageTexture.CreateFromImage(img);
+    }
+
     public static Image LoadImage(string resPath)
     {
         byte[] bytes = FileAccess.GetFileAsBytes(resPath);
@@ -30,38 +56,38 @@ public static class AssetTextures
     /// <summary>Procedurálna asfaltová textúra s jemným šumom.</summary>
     public static ImageTexture Asphalt(int size = 256, int seed = 7)
     {
-        var img = Image.CreateEmpty(size, size, false, Image.Format.Rgb8);
-        var rng = new RandomNumberGenerator { Seed = (ulong)seed };
+        var px = new byte[size * size * 3];
+        var rng = new FastRng((uint)seed);
         for (int y = 0; y < size; y++)
             for (int x = 0; x < size; x++)
             {
-                float n = rng.RandfRange(-0.05f, 0.05f);
+                float n = rng.Range(-0.05f, 0.05f);
                 float g = 0.24f + n + 0.03f * Mathf.Sin((x + y) * 0.35f);
-                img.SetPixel(x, y, new Color(g, g, g * 1.03f));
+                int i = (y * size + x) * 3;
+                px[i] = B8(g); px[i + 1] = B8(g); px[i + 2] = B8(g * 1.03f);
             }
-        img.GenerateMipmaps();
-        return ImageTexture.CreateFromImage(img);
+        return Finish(px, size, size);
     }
 
     /// <summary>Asfalt s čiarami: stredová čiara a krajnice pre hlavnú trasu.</summary>
     public static ImageTexture RouteAsphalt(int w = 256, int h = 512)
     {
-        var img = Image.CreateEmpty(w, h, false, Image.Format.Rgb8);
-        var rng = new RandomNumberGenerator { Seed = 513 };
+        var px = new byte[w * h * 3];
+        var rng = new FastRng(513u);
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
             {
-                float n = rng.RandfRange(-0.04f, 0.04f);
+                float n = rng.Range(-0.04f, 0.04f);
                 float g = 0.235f + n;
-                var c = new Color(g, g, g * 1.04f);
+                float r = g, gg = g, b = g * 1.04f;
                 float cx = Mathf.Abs(x - w * 0.5f);
                 bool dash = (y % 96) < 52;
-                if (cx < 2.2f && dash) c = new Color(0.92f, 0.92f, 0.86f);       // stred
-                if (x < 3 || x > w - 4) c = new Color(0.85f, 0.85f, 0.82f);       // krajnice
-                img.SetPixel(x, y, c);
+                if (cx < 2.2f && dash) { r = 0.92f; gg = 0.92f; b = 0.86f; }       // stred
+                if (x < 3 || x > w - 4) { r = 0.85f; gg = 0.85f; b = 0.82f; }    // krajnice
+                int i = (y * w + x) * 3;
+                px[i] = B8(r); px[i + 1] = B8(gg); px[i + 2] = B8(b);
             }
-        img.GenerateMipmaps();
-        return ImageTexture.CreateFromImage(img);
+        return Finish(px, w, h);
     }
 
     // ---------- FASÁDY ----------
@@ -72,30 +98,43 @@ public static class AssetTextures
 
     private static ImageTexture Facade(int size, Color baseCol, FacadeKind kind, int seed)
     {
-        var img = Image.CreateEmpty(size, size, false, Image.Format.Rgb8);
-        var rng = new RandomNumberGenerator { Seed = (ulong)seed };
+        int W = size, H = size;
+        var px = new byte[W * H * 3];
+        var rng = new FastRng((uint)seed);
         float S = size;
+
+        void Put(int x, int y, float r, float g, float b)
+        {
+            int i = (y * W + x) * 3;
+            px[i] = B8(r); px[i + 1] = B8(g); px[i + 2] = B8(b);
+        }
+        void PutC(int x, int y, Color c) => Put(x, y, c.R, c.G, c.B);
+        void Mul(int x, int y, float k)
+        {
+            int i = (y * W + x) * 3;
+            px[i] = (byte)(px[i] * k);
+            px[i + 1] = (byte)(px[i + 1] * k);
+            px[i + 2] = (byte)(px[i + 2] * k);
+        }
 
         // omietka / panel: jemný šum + zvislé fľaky + veľkoplošná škvrnitosť
         for (int y = 0; y < size; y++)
             for (int x = 0; x < size; x++)
             {
-                float n = rng.RandfRange(-0.028f, 0.028f);
+                float n = rng.Range(-0.028f, 0.028f);
                 n += 0.012f * Mathf.Sin(y * 0.09f + x * 0.013f);
                 // pomalá škvrnitosť omietky — plochá farba pôsobí ako CRT pozadie
                 n += 0.020f * Mathf.Sin(x * 0.021f + seed * 0.7f) * Mathf.Sin(y * 0.017f + seed * 1.3f);
                 if (kind == FacadeKind.Industrial)
                     n += 0.03f * Mathf.Sin(x * 0.42f); // vlnitý plech
-                img.SetPixel(x, y, new Color(
-                    Mathf.Clamp(baseCol.R + n, 0, 1), Mathf.Clamp(baseCol.G + n, 0, 1),
-                    Mathf.Clamp(baseCol.B + n, 0, 1)));
+                Put(x, y, Mathf.Clamp(baseCol.R + n, 0, 1), Mathf.Clamp(baseCol.G + n, 0, 1), Mathf.Clamp(baseCol.B + n, 0, 1));
             }
 
         void Rect(int x0, int y0, int x1, int y1, Color c)
         {
             for (int y = Mathf.Max(0, y0); y < Mathf.Min(size, y1); y++)
                 for (int x = Mathf.Max(0, x0); x < Mathf.Min(size, x1); x++)
-                    img.SetPixel(x, y, c);
+                    PutC(x, y, c);
         }
 
         // evidencia okien pre zvetrávanie (steky špiny pod parapetom)
@@ -119,7 +158,7 @@ public static class AssetTextures
                     var c = new Color(v * 0.72f, v * 0.85f, v);
                     if (blinds && y < y0 + h * 0.35f)
                         c = c.Lerp(new Color(0.55f, 0.52f, 0.46f), 0.55f);
-                    img.SetPixel(x, y, c);
+                    PutC(x, y, c);
                 }
             if (mullions)
             {
@@ -185,9 +224,8 @@ public static class AssetTextures
                     float f = 0.22f * (1f - (y - wy1 - 10) / (float)len);
                     for (int dx = 0; dx < 2; dx++)
                     {
-                        int px = Mathf.Clamp(sx + dx, 0, size - 1);
-                        var c = img.GetPixel(px, y);
-                        img.SetPixel(px, y, new Color(c.R * (1 - f), c.G * (1 - f), c.B * (1 - f)));
+                        int pxx = Mathf.Clamp(sx + dx, 0, size - 1);
+                        Mul(pxx, y, 1f - f);
                     }
                 }
             }
@@ -195,19 +233,17 @@ public static class AssetTextures
         // dažďové steky z hornej hrany modulu
         for (int k = 0; k < size / 5; k++)
         {
-            int sx = (int)(rng.Randf() * size);
-            int ys = (int)(rng.Randf() * size * 0.5f);
-            int len = (int)(size * (0.08f + rng.Randf() * 0.30f));
-            float a = 0.05f + rng.Randf() * 0.10f;
+            int sx = (int)(rng.Next() * size);
+            int ys = (int)(rng.Next() * size * 0.5f);
+            int len = (int)(size * (0.08f + rng.Next() * 0.30f));
+            float a = 0.05f + rng.Next() * 0.10f;
             for (int y = ys; y < Mathf.Min(size, ys + len); y++)
             {
                 float f = a * (1f - (y - ys) / (float)len);
-                var c = img.GetPixel(sx, y);
-                img.SetPixel(sx, y, new Color(c.R * (1 - f), c.G * (1 - f), c.B * (1 - f)));
+                Mul(sx, y, 1f - f);
             }
         }
-        img.GenerateMipmaps();
-        return ImageTexture.CreateFromImage(img);
+        return Finish(px, W, H);
     }
 
     /// <summary>Fasáda paneláku: panelové škáry, okenný rám, parapet (modul 3×3 m).</summary>
@@ -244,9 +280,14 @@ public static class AssetTextures
     // navyše (jeden povrch fasády, len pribudne druhá textúra).
     private static ImageTexture Emission(int size, FacadeKind kind)
     {
-        var img = Image.CreateEmpty(size, size, false, Image.Format.Rgb8);
-        img.Fill(Colors.Black);
+        int W = size, H = size;
+        var px = new byte[W * H * 3];   // čierna = žiadna emisia
         float S = size;
+        void Put(int x, int y, float r, float g, float b)
+        {
+            int i = (y * W + x) * 3;
+            px[i] = B8(r); px[i + 1] = B8(g); px[i + 2] = B8(b);
+        }
 
         void LitWindow(float cx, float cy, float w, float h, bool mullions, bool blinds,
                        Color warm, float bright)
@@ -266,7 +307,7 @@ public static class AssetTextures
                     if (mullions && Mathf.Abs(v - 0.55f) < 0.024f) g *= 0.06f;
                     // jemná tmavá linka pod okenným rámom
                     if (v > 0.94f) g *= 0.55f;
-                    img.SetPixel(x, y, new Color(warm.R * g * bright, warm.G * g * bright, warm.B * g * bright));
+                    Put(x, y, warm.R * g * bright, warm.G * g * bright, warm.B * g * bright);
                 }
         }
 
@@ -298,7 +339,7 @@ public static class AssetTextures
                             float v = (y - y0) / Mathf.Max(1f, y1 - y0);
                             float g = lit * (0.72f + 0.28f * (1f - Mathf.Abs(v - 0.55f) * 1.8f));
                             var c = (k % 4 == 1) ? cool : warmWhite;
-                            img.SetPixel(x, y, new Color(c.R * g, c.G * g, c.B * g));
+                            Put(x, y, c.R * g, c.G * g, c.B * g);
                         }
                     xa = xb; k++;
                 }
@@ -308,8 +349,7 @@ public static class AssetTextures
                 LitWindow(S * 0.75f, S * 0.38f, S * 0.16f, S * 0.44f, false, false, warm, 0.85f);
                 break;
         }
-        img.GenerateMipmaps();
-        return ImageTexture.CreateFromImage(img);
+        return Finish(px, W, H);
     }
 
     public static ImageTexture PanelEmission(int size = 512) => Emission(size, FacadeKind.Panel);
@@ -327,25 +367,25 @@ public static class AssetTextures
         if (img.IsCompressed()) img.Decompress();
         img.Convert(Image.Format.Rgb8);
         int w = img.GetWidth(), h = img.GetHeight();
-        var outImg = Image.CreateEmpty(w, h, false, Image.Format.Rgb8);
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++)
-            {
-                Color c = img.GetPixel(x, y);
-                float lum = c.R * 0.299f + c.G * 0.587f + c.B * 0.114f;
-                float r = Mathf.Lerp(0.16f, 0.88f, Mathf.Clamp((lum - 0.16f) / 0.34f, 0f, 1f));
-                outImg.SetPixel(x, y, new Color(r, r, r));
-            }
-        outImg.GenerateMipmaps();
-        return ImageTexture.CreateFromImage(outImg);
+        byte[] src = img.GetData();
+        var dst = new byte[w * h * 3];
+        for (int i = 0, n = w * h; i < n; i++)
+        {
+            int si = i * 3, di = i * 3;
+            float lum = (src[si] * 0.299f + src[si + 1] * 0.587f + src[si + 2] * 0.114f) / 255f;
+            float r = Mathf.Lerp(0.16f, 0.88f, Mathf.Clamp((lum - 0.16f) / 0.34f, 0f, 1f));
+            byte rb = B8(r);
+            dst[di] = rb; dst[di + 1] = rb; dst[di + 2] = rb;
+        }
+        return Finish(dst, w, h);
     }
 
     /// <summary>Kôra stromu: pozdĺžne brázdy, priečne praskliny a zrno.
     /// Sivé odtiene (tint dodá materiál), aby nahrádzala plochú hnedú.</summary>
     public static ImageTexture Bark(int size = 256, int seed = 61)
     {
-        var img = Image.CreateEmpty(size, size, false, Image.Format.Rgb8);
-        var rng = new RandomNumberGenerator { Seed = (ulong)seed };
+        var px = new byte[size * size * 3];
+        var rng = new FastRng((uint)seed);
         for (int y = 0; y < size; y++)
             for (int x = 0; x < size; x++)
             {
@@ -357,29 +397,29 @@ public static class AssetTextures
                 g *= 0.84f + 0.20f * Mathf.Sin(fy * 4f + Mathf.Sin(fx * 3f + seed) * 1.4f);
                 float crack = Mathf.Pow(Mathf.Abs(Mathf.Sin(fy * 7f + Mathf.Sin(fx * 2f + seed) * 0.8f)), 8f);
                 g -= crack * 0.34f;
-                g += rng.RandfRange(-0.035f, 0.035f);
+                g += rng.Range(-0.035f, 0.035f);
                 g = Mathf.Clamp(g, 0.12f, 1.0f);
-                img.SetPixel(x, y, new Color(g, g * 0.97f, g * 0.92f));
+                int i = (y * size + x) * 3;
+                px[i] = B8(g); px[i + 1] = B8(g * 0.97f); px[i + 2] = B8(g * 0.92f);
             }
-        img.GenerateMipmaps();
-        return ImageTexture.CreateFromImage(img);
+        return Finish(px, size, size);
     }
 
     /// <summary>Strešná krytina: tmavý štrk / plech s jemnými pruhmi.</summary>
     public static ImageTexture RoofTexture(int size = 256, int seed = 71)
     {
-        var img = Image.CreateEmpty(size, size, false, Image.Format.Rgb8);
-        var rng = new RandomNumberGenerator { Seed = (ulong)seed };
+        var px = new byte[size * size * 3];
+        var rng = new FastRng((uint)seed);
         for (int y = 0; y < size; y++)
             for (int x = 0; x < size; x++)
             {
-                float n = rng.RandfRange(-0.06f, 0.06f) + 0.03f * Mathf.Sin(y * 0.5f);
+                float n = rng.Range(-0.06f, 0.06f) + 0.03f * Mathf.Sin(y * 0.5f);
                 // svetlý štrk: farbu strechy doručí vertex tint (sedlová vs plochá)
                 float g = Mathf.Clamp(0.86f + n, 0f, 1f);
-                img.SetPixel(x, y, new Color(g, g * 0.98f, g * 0.95f));
+                int i = (y * size + x) * 3;
+                px[i] = B8(g); px[i + 1] = B8(g * 0.98f); px[i + 2] = B8(g * 0.95f);
             }
-        img.GenerateMipmaps();
-        return ImageTexture.CreateFromImage(img);
+        return Finish(px, size, size);
     }
 
     /// <summary>Listová textúra: zelený šum s priehľadnými dierami.</summary>
@@ -387,12 +427,12 @@ public static class AssetTextures
     {
         if (tint == default) tint = new Color(0.20f, 0.42f, 0.14f);
         var img = Image.CreateEmpty(size, size, false, Image.Format.Rgba8);
-        var rng = new RandomNumberGenerator { Seed = 42 };
+        var rng = new FastRng(42u);
         for (int y = 0; y < size; y++)
             for (int x = 0; x < size; x++)
             {
-                float n = rng.Randf();
-                var c = tint.Lightened(rng.RandfRange(-0.15f, 0.2f));
+                float n = rng.Next();
+                var c = tint.Lightened(rng.Range(-0.15f, 0.2f));
                 c.A = n > 0.42f ? 1f : 0f;
                 img.SetPixel(x, y, c);
             }
@@ -404,11 +444,11 @@ public static class AssetTextures
     public static ImageTexture FoliageNoise(int size = 128, int seed = 91)
     {
         var img = Image.CreateEmpty(size, size, false, Image.Format.Rgb8);
-        var rng = new RandomNumberGenerator { Seed = (ulong)seed };
+        var rng = new FastRng((uint)seed);
         for (int y = 0; y < size; y++)
             for (int x = 0; x < size; x++)
             {
-                float n = 0.80f + rng.RandfRange(-0.22f, 0.18f);
+                float n = 0.80f + rng.Range(-0.22f, 0.18f);
                 n *= 0.94f + 0.06f * Mathf.Sin(x * 0.45f) * Mathf.Sin(y * 0.38f);
                 img.SetPixel(x, y, new Color(n, n * 1.02f, n * 0.92f));
             }
@@ -428,14 +468,14 @@ public static class AssetTextures
         if (img.IsCompressed()) img.Decompress();
         img.Convert(Image.Format.Rgb8);
         int w = img.GetWidth(), h = img.GetHeight();
+        byte[] src = img.GetData();
         var lum = new float[w * h];
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++)
-            {
-                Color c = img.GetPixel(x, y);
-                lum[y * w + x] = c.R * 0.299f + c.G * 0.587f + c.B * 0.114f;
-            }
-        var outImg = Image.CreateEmpty(w, h, false, Image.Format.Rgb8);
+        for (int i = 0, n = w * h; i < n; i++)
+        {
+            int si = i * 3;
+            lum[i] = (src[si] * 0.299f + src[si + 1] * 0.587f + src[si + 2] * 0.114f) / 255f;
+        }
+        var dst = new byte[w * h * 3];
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
             {
@@ -444,10 +484,12 @@ public static class AssetTextures
                 float dx = (lum[y * w + xr] - lum[y * w + xl]) * strength;
                 float dy = (lum[yd * w + x] - lum[yu * w + x]) * strength;
                 var n = new Vector3(-dx, -dy, 1f).Normalized();
-                outImg.SetPixel(x, y, new Color(n.X * 0.5f + 0.5f, n.Y * 0.5f + 0.5f, n.Z * 0.5f + 0.5f));
+                int di = (y * w + x) * 3;
+                dst[di] = B8(n.X * 0.5f + 0.5f);
+                dst[di + 1] = B8(n.Y * 0.5f + 0.5f);
+                dst[di + 2] = B8(n.Z * 0.5f + 0.5f);
             }
-        outImg.GenerateMipmaps();
-        return ImageTexture.CreateFromImage(outImg);
+        return Finish(dst, w, h);
     }
 
     /// <summary>Slovenská značka najvyššej dovolenej rýchlosti (biely podklad,
@@ -457,17 +499,21 @@ public static class AssetTextures
     {
         // RGBA: mimo kruhu je priehľadné pozadie, takže dopravná značka je naozaj
         // okrúhla (predtým svietil biely štvorec okolo červeného prstenca).
-        var img = Image.CreateEmpty(size, size, false, Image.Format.Rgba8);
-        img.Fill(new Color(0.94f, 0.94f, 0.92f, 0f));
+        var buf = new byte[size * size * 4];
+        void PutC(int x, int y, Color col)
+        {
+            int i = (y * size + x) * 4;
+            buf[i] = B8(col.R); buf[i + 1] = B8(col.G); buf[i + 2] = B8(col.B); buf[i + 3] = B8(col.A);
+        }
         float c = size * 0.5f;
         for (int y = 0; y < size; y++)
             for (int x = 0; x < size; x++)
             {
                 float r = new Vector2(x + 0.5f - c, y + 0.5f - c).Length() / size;
-                if (r > 0.468f) img.SetPixel(x, y, new Color(0.10f, 0.10f, 0.10f, 0f));
-                else if (r > 0.400f) img.SetPixel(x, y, new Color(0.72f, 0.06f, 0.05f, 1f));
-                else if (r > 0.340f) img.SetPixel(x, y, new Color(0.92f, 0.92f, 0.90f, 1f));
-                else img.SetPixel(x, y, new Color(0.94f, 0.94f, 0.92f, 1f));
+                if (r > 0.468f) PutC(x, y, new Color(0.10f, 0.10f, 0.10f, 0f));
+                else if (r > 0.400f) PutC(x, y, new Color(0.72f, 0.06f, 0.05f, 1f));
+                else if (r > 0.340f) PutC(x, y, new Color(0.92f, 0.92f, 0.90f, 1f));
+                else PutC(x, y, new Color(0.94f, 0.94f, 0.92f, 1f));
             }
 
         void Rect(float x0, float y0, float w, float h, Color col)
@@ -476,7 +522,7 @@ public static class AssetTextures
             int py0 = Mathf.RoundToInt(y0 * size), py1 = Mathf.RoundToInt((y0 + h) * size);
             for (int y = Mathf.Max(0, py0); y < Mathf.Min(size, py1); y++)
                 for (int x = Mathf.Max(0, px0); x < Mathf.Min(size, px1); x++)
-                    img.SetPixel(x, y, col);
+                    PutC(x, y, col);
         }
         // digit v normovaných súradniciach (0..1), hrúbka 0,055
         void Digit(float ox, char ch)
@@ -496,8 +542,7 @@ public static class AssetTextures
         }
         Digit(0.30f, '5');
         Digit(0.52f, '0');
-        img.GenerateMipmaps();
-        return ImageTexture.CreateFromImage(img);
+        return Finish(buf, size, size, Image.Format.Rgba8);
     }
 
     /// <summary>EÚ šPZ: modrý pás s hviezdami, čierny rám a pseudo-znáky.
@@ -529,14 +574,14 @@ public static class AssetTextures
         Rect(0, 0, 4, h, ink); Rect(w - 4, 0, w, h, ink);
         Rect(band, 0, band + 3, h, ink);
         // pseudo-znáky: dva bloky (BA 123AB) z čiarkovej „sedemsegmentovky"
-        var rng = new RandomNumberGenerator { Seed = 77 };
+        var rng = new FastRng(77u);
         for (int g = 0; g < 7; g++)
         {
             if (g == 2) continue; // medzera medzi blokmi
             int gx = band + 12 + g * 26;
             int gy0 = 26, gy1 = h - 26;
             for (int b = 0; b < 3; b++)
-                Rect(gx + b * 7 + (int)rng.RandfRange(-1f, 1f), gy0, gx + b * 7 + 4, gy1, ink);
+                Rect(gx + b * 7 + (int)rng.Range(-1f, 1f), gy0, gx + b * 7 + 4, gy1, ink);
             for (int b = 0; b < 2; b++)
                 Rect(gx, gy0 + 12 + b * 22, gx + 18, gy0 + 16 + b * 22, ink);
         }
@@ -547,8 +592,8 @@ public static class AssetTextures
     /// <summary>Betónová dlažba chodníkov so škárami a jemným zrnom.</summary>
     public static ImageTexture SidewalkTexture(int size = 256, int seed = 31)
     {
-        var img = Image.CreateEmpty(size, size, false, Image.Format.Rgb8);
-        var rng = new RandomNumberGenerator { Seed = (ulong)seed };
+        var px = new byte[size * size * 3];
+        var rng = new FastRng((uint)seed);
         int tiles = 4;
         int ts = size / tiles;
         for (int y = 0; y < size; y++)
@@ -558,56 +603,56 @@ public static class AssetTextures
                 int lx = x % ts, ly = y % ts;
                 bool joint = lx < 3 || ly < 3;
                 float tileVar = ((tx * 37 + ty * 17) & 7) / 7f * 0.06f - 0.03f;
-                float grain = rng.RandfRange(-0.025f, 0.025f);
+                float grain = rng.Range(-0.025f, 0.025f);
                 float v = joint ? 0.34f + grain * 0.5f : 0.58f + tileVar + grain;
-                img.SetPixel(x, y, new Color(v, v * 0.99f, v * 0.95f));
+                int i = (y * size + x) * 3;
+                px[i] = B8(v); px[i + 1] = B8(v * 0.99f); px[i + 2] = B8(v * 0.95f);
             }
-        img.GenerateMipmaps();
-        return ImageTexture.CreateFromImage(img);
+        return Finish(px, size, size);
     }
 
     /// <summary>Zvetraný betón obrubníkov s drobnými škvrnami.</summary>
     public static ImageTexture CurbTexture(int size = 128, int seed = 43)
     {
-        var img = Image.CreateEmpty(size, size, false, Image.Format.Rgb8);
-        var rng = new RandomNumberGenerator { Seed = (ulong)seed };
+        var px = new byte[size * size * 3];
+        var rng = new FastRng((uint)seed);
         for (int y = 0; y < size; y++)
             for (int x = 0; x < size; x++)
             {
                 float seam = (x % 64) < 2 ? -0.14f : 0f;
                 float dirt = (1f - y / (float)size) * -0.07f;
-                float v = 0.62f + rng.RandfRange(-0.04f, 0.04f) + seam + dirt;
-                img.SetPixel(x, y, new Color(v, v * 0.98f, v * 0.94f));
+                float v = 0.62f + rng.Range(-0.04f, 0.04f) + seam + dirt;
+                int i = (y * size + x) * 3;
+                px[i] = B8(v); px[i + 1] = B8(v * 0.98f); px[i + 2] = B8(v * 0.94f);
             }
-        img.GenerateMipmaps();
-        return ImageTexture.CreateFromImage(img);
+        return Finish(px, size, size);
     }
 
     /// <summary>Drevené podvaly a drvený štrk pod koľajnicami.</summary>
     public static ImageTexture BallastTexture(int size = 256, int seed = 59)
     {
-        var img = Image.CreateEmpty(size, size, false, Image.Format.Rgb8);
-        var rng = new RandomNumberGenerator { Seed = (ulong)seed };
+        var px = new byte[size * size * 3];
+        var rng = new FastRng((uint)seed);
         for (int y = 0; y < size; y++)
         {
             bool sleeper = (y % 42) < 11;
             for (int x = 0; x < size; x++)
             {
+                int i = (y * size + x) * 3;
                 if (sleeper && x > 26 && x < size - 26)
                 {
-                    float w = rng.RandfRange(-0.03f, 0.03f) + 0.02f * Mathf.Sin(y * 0.7f);
-                    img.SetPixel(x, y, new Color(0.24f + w, 0.19f + w, 0.14f + w));
+                    float w = rng.Range(-0.03f, 0.03f) + 0.02f * Mathf.Sin(y * 0.7f);
+                    px[i] = B8(0.24f + w); px[i + 1] = B8(0.19f + w); px[i + 2] = B8(0.14f + w);
                 }
                 else
                 {
-                    float g = rng.RandfRange(-0.07f, 0.07f);
+                    float g = rng.Range(-0.07f, 0.07f);
                     float v = 0.36f + g;
-                    img.SetPixel(x, y, new Color(v * 1.04f, v * 0.98f, v * 0.92f));
+                    px[i] = B8(v * 1.04f); px[i + 1] = B8(v * 0.98f); px[i + 2] = B8(v * 0.92f);
                 }
             }
         }
-        img.GenerateMipmaps();
-        return ImageTexture.CreateFromImage(img);
+        return Finish(px, size, size);
     }
 
     public static ImageTexture White()

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Godot;
 
 namespace Kruhac;
@@ -64,6 +65,14 @@ public partial class Main : Node3D
     public override void _Ready()
     {
         GD.Print("Kruháč Simulator: Útek z Hlohovca · Godot port");
+        var bootWatch = Stopwatch.StartNew();
+        long bootLast = 0;
+        void BootStep(string name)
+        {
+            long now = bootWatch.ElapsedMilliseconds;
+            GD.Print($"[boot] {name}: {now - bootLast} ms (spolu {now} ms)");
+            bootLast = now;
+        }
         GameInput.EnsureActions();
         ProgressSave.Load();
         GameConfig.Mobile = OS.HasFeature("mobile") || OS.HasFeature("android") || OS.HasFeature("ios");
@@ -71,22 +80,32 @@ public partial class Main : Node3D
         // ---------- svet z pôvodných dát ----------
         WorldCulling.Clear();
         World = MapLoader.Load();
+        BootStep("dáta");
         var map = World.Map;
         Route = new RoutePath(map.Route, map.RouteLength, map.Bridge, map.Streets, map.Roundabouts);
         Heights = new HeightField(map, Route);
+        BootStep("HeightField");
         Heights.BuildTerrainGrid();
+        BootStep("mriežka");
 
         (_sun, _moon, _env) = SkyEnvironment.Build(this);
         _skyMat = (ProceduralSkyMaterial)_env.Sky.SkyMaterial;
         var terrainMesh = TerrainBuilder.Build(Heights, this);
+        BootStep("terén");
         _terrainMat = terrainMesh?.MaterialOverride as ShaderMaterial;
         RoadBuilder.Build(Heights, map, Route, this);
+        BootStep("cesty");
         SkyEnvironment.SetWater(WaterBuilder.Build(Heights, map, this));
+        BootStep("voda");
         BuildingBuilder.Build(Heights, map, Route, this);
+        BootStep("budovy");
         VegetationBuilder.Build(Heights, World, Route, this);
+        BootStep("vegetácia");
         GrassSystem.Build(Heights, map, Route, this);
+        BootStep("tráva");
         Labels.Build(Heights, map, Route, this);
         StreetProps.Build(Heights, Route, this);
+        BootStep("ulica");
 
         // ---------- hráč ----------
         _player = new PlayerVehicle();
@@ -106,6 +125,7 @@ public partial class Main : Node3D
         _traffic = new TrafficSystem();
         AddChild(_traffic);
         _traffic.Init(Heights, map, Route, this);
+        BootStep("hráč+doprava");
 
         // ---------- misie + cheaty ----------
         _missions = new MissionSystem();
@@ -155,6 +175,7 @@ public partial class Main : Node3D
         _hud.BigMap.Configure(Heights, map, Route, _player, _traffic, _missions, _peter);
         // kampaň: rigy + cutscene + manager (Setup až po kamere, viď nižšie)
         _hud.ShowMenu(true);
+        BootStep("HUD+kampaň");
 
         // ---------- kamera ----------
         _camera = new Camera3D { Fov = 70, Near = 0.15f, Far = GameConfig.RenderDistance + 30f };
@@ -218,6 +239,7 @@ public partial class Main : Node3D
         _net.SessionReady = OnNetSessionReady;
         _hud.HostRequested = nm => { ProgressSave.SetPlayerName(nm); _net.HostGame(nm); };
         _hud.JoinRequested = (nm, code) => { ProgressSave.SetPlayerName(nm); _net.JoinGame(nm, code); };
+        BootStep("zvyšok");
 
         GD.Print($"[svet] blds {map.Buildings.Count} · stromy {World.Trees.Count} · trasa {Route.Length:F0} m");
         GD.Print("[boot] pripravený · ENTER = štart");

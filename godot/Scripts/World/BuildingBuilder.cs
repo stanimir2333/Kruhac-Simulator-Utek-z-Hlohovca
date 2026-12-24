@@ -29,8 +29,8 @@ public static class BuildingBuilder
 
     private sealed class Batch
     {
-        public SurfaceTool Walls = new();
-        public SurfaceTool Roofs = new();
+        public FastSurface Walls = new();
+        public FastSurface Roofs = new();
         public Vector3 Center;   // stred bunky — origin výsledného MeshInstance3D
     }
 
@@ -206,7 +206,7 @@ public static class BuildingBuilder
     /// <summary>Commitne stenu alebo strechu jednej bunky; vráti 1 ak uzol vznikol.
     /// Vrcholy posúva o −Center ručne (SurfaceTool nemá transform), normály, UV
     /// aj vertex farby ostávajú nedotknuté.</summary>
-    private static int AddChunk(Node3D parent, Batch b, string prefix, SurfaceTool st, Material mat)
+    private static int AddChunk(Node3D parent, Batch b, string prefix, FastSurface st, Material mat)
     {
         int cx = Mathf.RoundToInt(b.Center.X / ChunkCell - 0.5f);
         int cz = Mathf.RoundToInt(b.Center.Z / ChunkCell - 0.5f);
@@ -226,19 +226,8 @@ public static class BuildingBuilder
 
     /// <summary>Commitne SurfaceTool a posunie vrcholy o −offset, aby uzol mohol
     /// sedieť v strede chunku. Normály, UV a farby sa nemenia.</summary>
-    private static ArrayMesh CommitShifted(SurfaceTool st, Vector3 offset)
-    {
-        var arrays = st.CommitToArrays();
-        if (arrays == null) return null;
-        var verts = arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array();
-        if (verts.Length == 0) return null;
-        for (int i = 0; i < verts.Length; i++)
-            verts[i] = new Vector3(verts[i].X - offset.X, verts[i].Y - offset.Y, verts[i].Z - offset.Z);
-        arrays[(int)Mesh.ArrayType.Vertex] = verts;
-        var mesh = new ArrayMesh();
-        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
-        return mesh;
-    }
+    private static ArrayMesh CommitShifted(FastSurface st, Vector3 offset)
+        => st.ToMesh(offset);
 
     // Budovy priamo na trase 513 ostávajú VYKRESLENÉ (všetkých 6 181), ale bez
     // kolízie, aby neblokovali misijnú jazdu. Rovnaký dôvod ako bldOnRoad vo web verzii.
@@ -355,7 +344,7 @@ public static class BuildingBuilder
     // náhodný odtieň, aby fasády neboli všetky z jednej farby. Je to len
     // rozdelenie quadu, takže detail nestojí ani jeden draw call navyše —
     // farba sa násobí s fasádnou textúrou.
-    private static void AppendWalls(SurfaceTool st, BuildingData b, float y0, float y1,
+    private static void AppendWalls(FastSurface st, BuildingData b, float y0, float y1,
                                     Color tint, List<Vector3> collision)
     {
         var fp = b.Footprint;
@@ -369,7 +358,6 @@ public static class BuildingBuilder
         var rng = new RandomNumberGenerator { Seed = (ulong)(uint)((int)(b.ObBCenter.X * 0.31f) * 73856093 ^ (int)(b.ObBCenter.Y * 0.57f) * 19349663) };
         float grimeBand = Mathf.Min(0.85f, (y1 - y0) * 0.16f);   // špina pod rímsou
         const float MossTop = 1.65f;                              // ~1 m nad terénom (y0+0,6)
-        const int MossSteps = 6;
         var moss = new Color(0.10f, 0.145f, 0.045f);
         for (int i = 0; i < n; i++)
         {
@@ -383,20 +371,17 @@ public static class BuildingBuilder
             var wallCol = new Color(
                 Mathf.Clamp(tint.R * noise, 0f, 1f), Mathf.Clamp(tint.G * noise, 0f, 1f),
                 Mathf.Clamp(tint.B * noise, 0f, 1f));
-            // sokel + mach pri päte: zelenkastá škvrna od terénu, hore vynehnáva
+            // sokel + mach pri päte: zelenkastá škvrna od terénu, hore vynehnáva.
+            // Namiesto 6 pásov je jeden quad s plynulým prechodom farieb
+            // (vertex colour interpoluje) — šetrí vrcholy aj čas stavby.
             WallStrip(st, a, c, y0, y0 + plinth, y0, u0, u1, nrm, plinthCol);
             float mg0 = y0 + plinth, mg1 = y0 + 0.6f + MossTop;
-            for (int s = 0; s < MossSteps; s++)
-            {
-                float fa = (float)s / MossSteps, fb = (s + 1) / (float)MossSteps;
-                var mc = wallCol.Lerp(moss, 0.50f * (1f - fa));
-                WallStrip(st, a, c, Mathf.Lerp(mg0, mg1, fa), Mathf.Lerp(mg0, mg1, fb), y0, u0, u1, nrm, mc);
-            }
-            // hlavná fasáda + dva tmavnúce pásy špiny pod rímsou
+            WallStripGrad(st, a, c, mg0, mg1, y0, u0, u1, nrm,
+                wallCol.Lerp(moss, 0.50f), wallCol);
+            // hlavná fasáda + plynulý pás špiny pod rímsou
             WallStrip(st, a, c, mg1, y1 - cornice - grimeBand, y0, u0, u1, nrm, wallCol);
             var grime = wallCol.Darkened(0.22f);
-            WallStrip(st, a, c, y1 - cornice - grimeBand, y1 - cornice - grimeBand * 0.45f, y0, u0, u1, nrm, wallCol.Lerp(grime, 0.5f));
-            WallStrip(st, a, c, y1 - cornice - grimeBand * 0.45f, y1 - cornice, y0, u0, u1, nrm, grime);
+            WallStripGrad(st, a, c, y1 - cornice - grimeBand, y1 - cornice, y0, u0, u1, nrm, wallCol, grime);
             WallStrip(st, a, c, y1 - cornice, y1, y0, u0, u1, nrm, corniceCol);
 
             var pa = new Vector3(a.X, y0, a.Y);
@@ -411,7 +396,7 @@ public static class BuildingBuilder
 
     /// <summary>Zvislý pás steny medzi dvoma výškami; V je od základne budovy,
     /// aby sokel, rímsa aj okná sedeli na spoločnej 3 m mriežke.</summary>
-    private static void WallStrip(SurfaceTool st, Vector2 a, Vector2 c, float ya, float yb,
+    private static void WallStrip(FastSurface st, Vector2 a, Vector2 c, float ya, float yb,
                                   float baseY, float u0, float u1, Vector3 nrm, Color col)
     {
         var pa = new Vector3(a.X, ya, a.Y);
@@ -421,30 +406,30 @@ public static class BuildingBuilder
         Quad(st, pa, pb, pc, pd, nrm, u0, u1, (ya - baseY) / 3f, (yb - baseY) / 3f, col);
     }
 
-    private static void Quad(SurfaceTool st, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 n,
+    /// <summary>Zvislý pás steny s plynulým prechodom farby zdola nahor.</summary>
+    private static void WallStripGrad(FastSurface st, Vector2 a, Vector2 c, float ya, float yb,
+                                      float baseY, float u0, float u1, Vector3 nrm, Color colBottom, Color colTop)
+    {
+        var pa = new Vector3(a.X, ya, a.Y);
+        var pb = new Vector3(c.X, ya, c.Y);
+        var pc = new Vector3(c.X, yb, c.Y);
+        var pd = new Vector3(a.X, yb, a.Y);
+        float v0 = (ya - baseY) / 3f, v1 = (yb - baseY) / 3f;
+        Vector2 ta = new(u0, v1), tb = new(u1, v1), tc = new(u1, v0), td = new(u0, v0);
+        st.AddQuad(pa, pb, pc, pd, nrm, ta, tb, tc, td, colBottom, colBottom, colTop, colTop);
+    }
+
+    private static void Quad(FastSurface st, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 n,
                              float u0, float u1, float v0, float v1, Color tint)
     {
         // a=bl, b=br, c=tr, d=tl
         // Godot berie prednú stranu CW: kríž (b−a)×(c−a) musí ukazovať PROTI normále.
-        // Bez toho boli steny s opačným vinutím pôdorysu backface a engine im
-        // otočil normálu dovnútra → čierne fasády a strechy.
-        void Tri(Vector3 p0, Vector2 t0, Vector3 p1, Vector2 t1, Vector3 p2, Vector2 t2)
-        {
-            if ((p1 - p0).Cross(p2 - p0).Dot(n) > 0)
-            {
-                (p1, p2) = (p2, p1);
-                (t1, t2) = (t2, t1);
-            }
-            Vert(st, p0, n, t0, tint);
-            Vert(st, p1, n, t1, tint);
-            Vert(st, p2, n, t2, tint);
-        }
+        // AddQuad vinutie sám otočí podľa normály a zdieľa 4 vrcholy (6 indexov).
         Vector2 ta = new(u0, v1), tb = new(u1, v1), tc = new(u1, v0), td = new(u0, v0);
-        Tri(a, ta, b, tb, c, tc);
-        Tri(a, ta, c, tc, d, td);
+        st.AddQuad(a, b, c, d, n, ta, tb, tc, td, tint, tint, tint, tint);
     }
 
-    private static void Vert(SurfaceTool st, Vector3 p, Vector3 n, Vector2 uv, Color c)
+    private static void Vert(FastSurface st, Vector3 p, Vector3 n, Vector2 uv, Color c)
     {
         st.SetNormal(n);
         st.SetUV(uv);
@@ -470,7 +455,7 @@ public static class BuildingBuilder
     /// <summary>Trojuholník strechy s normálou z vinutia otočenou podľa hrotu.
     /// Predtým mali všetky svahy normálu (0,1,0) — strecha sa tvárila ako plochá
     /// a osvetlenie bolo plošne nesprávne.</summary>
-    private static void RoofTri(SurfaceTool st, Vector3 a, Vector3 b, Vector3 c, Vector3 hint, Color col)
+    private static void RoofTri(FastSurface st, Vector3 a, Vector3 b, Vector3 c, Vector3 hint, Color col)
     {
         Vector3 raw = (b - a).Cross(c - a);
         if (raw.LengthSquared() < 1e-10f) return;
@@ -485,7 +470,7 @@ public static class BuildingBuilder
         Vert(st, c, n, new Vector2(c.X * 0.18f, c.Z * 0.18f), col);
     }
 
-    private static void RoofQuad(SurfaceTool st, Vector3 a, Vector3 b, Vector3 c, Vector3 d,
+    private static void RoofQuad(FastSurface st, Vector3 a, Vector3 b, Vector3 c, Vector3 d,
                                  Vector3 hint, Color col)
     {
         RoofTri(st, a, b, c, hint, col);
@@ -497,7 +482,7 @@ public static class BuildingBuilder
     /// zvislou rímsou. Predĺžené domy dostanú sedlo (štíty), štvorcové valbu.
     /// Vracia výšku hrebeňa nad stenou.
     /// </summary>
-    private static float AppendPitchedRoof(SurfaceTool st, BuildingData b, float y, float ratio)
+    private static float AppendPitchedRoof(FastSurface st, BuildingData b, float y, float ratio)
     {
         float ov = 0.35f;
         float w = b.W + ov * 2f, d = b.D + ov * 2f;   // pôdorys vrátane presahu
@@ -558,7 +543,7 @@ public static class BuildingBuilder
     }
 
     /// <summary>Komín na hrebeni sedlovej strechy + krycia doska.</summary>
-    private static void AppendChimney(SurfaceTool st, BuildingData b, float y, float roofH)
+    private static void AppendChimney(FastSurface st, BuildingData b, float y, float roofH)
     {
         var rng = new RandomNumberGenerator { Seed = (ulong)(uint)((int)(b.ObBCenter.X * 0.41f) * 73856093 ^ (int)(b.ObBCenter.Y * 0.67f) * 19349663) };
         bool ridgeX = b.W >= b.D;
@@ -575,7 +560,7 @@ public static class BuildingBuilder
     }
 
     /// <summary>Technika na plochej streche: klimatizácie, odvzdušnenie, anténa.</summary>
-    private static void AppendRoofProps(SurfaceTool st, BuildingData b, float y, int zone)
+    private static void AppendRoofProps(FastSurface st, BuildingData b, float y, int zone)
     {
         var rng = new RandomNumberGenerator { Seed = (ulong)(uint)((int)(b.ObBCenter.X * 0.29f) * 83492791 ^ (int)(b.ObBCenter.Y * 0.43f) * 2097593) };
         var rot = new Basis(Vector3.Up, -b.Angle);
@@ -608,7 +593,7 @@ public static class BuildingBuilder
     }
 
     /// <summary>Vstupný portál: tmavé dvere, kamenný schod a strieška.</summary>
-    private static void AppendEntrance(SurfaceTool st, BuildingData b, float y0, Color tint)
+    private static void AppendEntrance(FastSurface st, BuildingData b, float y0, Color tint)
     {
         var fp = b.Footprint;
         int n = fp.Length;
@@ -659,7 +644,7 @@ public static class BuildingBuilder
     /// každý trojuholník sa raz poddelí, aby vnútorné body dostali výšku —
     /// inak by ostala plochá alebo by sa cez dom prehlbilo údolie.
     /// </summary>
-    private static void AppendTentRoof(SurfaceTool st, BuildingData b, float y, float ratio)
+    private static void AppendTentRoof(FastSurface st, BuildingData b, float y, float ratio)
     {
         var fp = b.Footprint;
         int[] idx = Geometry2D.TriangulatePolygon(fp);
@@ -711,7 +696,7 @@ public static class BuildingBuilder
     /// budovy nemajú dieru ani prekrížené trojuholníky. Parapet je obvodová
     /// stena po každej hrane pôdorysu, nie dve krabice cez celú strechu.
     /// </summary>
-    private static void AppendFlatRoof(SurfaceTool st, BuildingData b, float y, bool parapet)
+    private static void AppendFlatRoof(FastSurface st, BuildingData b, float y, bool parapet)
     {
         var fp = b.Footprint;
         int n = fp.Length;
@@ -759,7 +744,7 @@ public static class BuildingBuilder
     }
 
     /// <summary>Strojovňa výťahu, vetracie šachty a vstup na strechu paneláku.</summary>
-    private static void AppendMachineRoom(SurfaceTool st, BuildingData b, float y)
+    private static void AppendMachineRoom(FastSurface st, BuildingData b, float y)
     {
         float h = y + 0.14f;
         var rot = new Basis(Vector3.Up, -b.Angle);
@@ -775,7 +760,7 @@ public static class BuildingBuilder
         Box(st, door, new Vector3(0.55f, 0.95f, 0.04f), b.Angle, new Color(0.052f, 0.056f, 0.060f));
     }
 
-    private static void Tri(SurfaceTool st, Vector3 a, Vector3 b, Vector3 c, Color col)
+    private static void Tri(FastSurface st, Vector3 a, Vector3 b, Vector3 c, Color col)
     {
         var n = (b - a).Cross(c - a).Normalized();
         if (n.Y < 0) n = -n;
@@ -790,7 +775,7 @@ public static class BuildingBuilder
     // v strede modulu (U 0,52) so spodkom 1,44 m nad podlažím, takže doska
     // balkóna leží presne v parapete okna. Predtým viseli vo vzduchu a boli
     // posunuté oproti oknám.
-    private static void AppendBalconies(SurfaceTool st, BuildingData b, float y0, float y1, Color tint)
+    private static void AppendBalconies(FastSurface st, BuildingData b, float y0, float y1, Color tint)
     {
         var fp = b.Footprint;
         int n = fp.Length;
@@ -833,23 +818,35 @@ public static class BuildingBuilder
                         wallPt.Y + nrm.Y * (HalfD + 0.02f));
                     Box(st, slabC, new Vector3(HalfW, 0.09f, HalfD), angle, slabCol);
 
-                    // zábradlie: zvislé stĺpiky pri vonkajšej hrane + madlo
+                    // zábradlie: zvislé stĺpiky pri vonkajšej hrane + madlo.
+                    // Materiál budov je obojstranný (CullMode Disabled), takže
+                    // tenké stĺpiky a madlá stačia ako 2 skrížené quady namiesto
+                    // plných boxov. Šetrí to ~60 % vrcholov (predtým ~6 M
+                    // vrcholov len za balkóny) a zrýchli štart aj render.
                     Vector2 outer = wallPt + nrm * (HalfD * 2f + 0.02f);
+                    Vector3 dir3 = new(dir.X, 0f, dir.Y);
+                    Vector3 nrm3 = new(nrm.X, 0f, nrm.Y);
+                    Vector3 up = Vector3.Up;
+                    Vector3 nCross = dir3.Cross(nrm3);
+                    if (nCross.Y < 0f) nCross = -nCross;
                     for (int k = 0; k < 5; k++)
                     {
                         float lat = (-1f + 2f * k / 4f) * (HalfW - 0.10f);
                         Vector2 post = outer + dir * lat;
-                        Box(st, new Vector3(post.X, slabTop + RailH * 0.5f, post.Y),
-                            new Vector3(0.035f, RailH * 0.5f, 0.035f), angle, railCol);
+                        var pc = new Vector3(post.X, slabTop + RailH * 0.5f, post.Y);
+                        ThinStrip(st, pc, dir3, up, 0.035f, RailH * 0.5f, nCross, railCol);
+                        ThinStrip(st, pc, nrm3, up, 0.035f, RailH * 0.5f, dir3, railCol);
                     }
-                    Box(st, new Vector3(outer.X, slabTop + RailH, outer.Y),
-                        new Vector3(HalfW, 0.04f, 0.045f), angle, railCol);
+                    var railTop = new Vector3(outer.X, slabTop + RailH, outer.Y);
+                    ThinStrip(st, railTop, dir3, up, HalfW, 0.04f, nCross, railCol);
+                    ThinStrip(st, railTop, dir3, nrm3, HalfW, 0.045f, up, railCol);
                     // bočné madlá na krajoch dosky (aby nebolo otvorené do strán)
                     for (int sgn = -1; sgn <= 1; sgn += 2)
                     {
                         Vector2 side = wallPt + dir * (sgn * (HalfW - 0.04f)) + nrm * (HalfD * 0.5f);
-                        Box(st, new Vector3(side.X, slabTop + RailH * 0.5f, side.Y),
-                            new Vector3(0.035f, RailH * 0.5f, HalfD * 0.5f), angle, railCol);
+                        var sc = new Vector3(side.X, slabTop + RailH * 0.5f, side.Y);
+                        ThinStrip(st, sc, nrm3, up, HalfD * 0.5f, RailH * 0.5f, dir3, railCol);
+                        ThinStrip(st, sc, nrm3, dir3, HalfD * 0.5f, 0.035f, up, railCol);
                     }
                     total++;
                 }
@@ -857,7 +854,19 @@ public static class BuildingBuilder
         }
     }
 
-    private static void Box(SurfaceTool st, Vector3 center, Vector3 half, float angle, Color col)
+    /// <summary>Obojstranný tenký pás (jeden quad = 2 trojuholníky) v rovine
+    /// osi u a v, so stredom c a normálou n.</summary>
+    private static void ThinStrip(FastSurface st, Vector3 c, Vector3 u, Vector3 v,
+                                  float halfU, float halfV, Vector3 n, Color col)
+    {
+        Vector3 a = c - u * halfU - v * halfV;
+        Vector3 b = c + u * halfU - v * halfV;
+        Vector3 cc = c + u * halfU + v * halfV;
+        Vector3 d = c - u * halfU + v * halfV;
+        Quad(st, a, b, cc, d, n, 0f, 1f, 0f, 1f, col);
+    }
+
+    private static void Box(FastSurface st, Vector3 center, Vector3 half, float angle, Color col)
     {
         var rot = new Basis(Vector3.Up, -angle);
         Vector3 P(float x, float y, float z) => center + rot * new Vector3(x * half.X, y * half.Y, z * half.Z);
