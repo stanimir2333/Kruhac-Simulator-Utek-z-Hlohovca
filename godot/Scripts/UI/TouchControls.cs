@@ -10,11 +10,19 @@ namespace Kruhac;
 /// obrazovke. Tlačidlá injektujú skutočné InputEventKey /
 /// InputEventMouseButton cez Input.ParseInputEvent, takže Main, PlayerVehicle,
 /// OnFoot aj WeaponSystem čítajú bežný vstup a klávesnica na desktope ostáva
-/// nedotknutá. Pohľad pešo = ťahanie po voľnej ploche (injektovaná myš).
+/// nedotknutá. Pohľad pešo = ťahanie po voľnej ploche (priamo OnFoot.Look).
 /// </summary>
 public partial class TouchControls : CanvasLayer
 {
     private TouchPad _pad;
+
+    /// <summary>Ťahanie prstom po voľnej ploche (delta v pixeloch) — Main to
+    /// posiela do OnFoot.Look, nezávisle od myši a MouseMode.</summary>
+    public System.Action<Vector2> Look
+    {
+        get => _pad?.OnLook;
+        set { if (_pad != null) _pad.OnLook = value; }
+    }
 
     /// <summary>Peší režim: ťahanie po obrazovke otáča kamerou.</summary>
     public bool LookMode
@@ -77,8 +85,11 @@ internal partial class TouchPad : Control
     private float _joyRadius = 76f;
     private bool _fireDown, _enabled, _paused, _lookMode;
 
+    /// <summary>Callback pre ťahanie pohľadu (Main → OnFoot.Look).</summary>
+    public System.Action<Vector2> OnLook;
+
     /// <summary>Peší režim: vypne emuláciu myši z dotykov (nech ťahanie
-    /// nekliká po HUD) a myš-look injektujeme sami.</summary>
+    /// nekliká po HUD); pohľad ide priamo cez OnLook.</summary>
     public bool LookMode
     {
         get => _lookMode;
@@ -121,13 +132,15 @@ internal partial class TouchPad : Control
 
         _btns.Clear();
         float r = Mathf.Max(44f, _vpSize.Y * 0.085f);
-        // pravá skupina: plyn / brzda / ručná
+        // pravá skupina: plyn / brzda / ručná + F (kampaň, Peter, interakcia)
         _btns.Add(new Btn { Label = "PLLN", Round = true, Key = Key.W,
             Center = new Vector2(_vpSize.X - r - 40f, _vpSize.Y * 0.55f), Radius = r });
         _btns.Add(new Btn { Label = "BRZDA", Round = true, Key = Key.S,
             Center = new Vector2(_vpSize.X - r * 2.9f - 40f, _vpSize.Y * 0.75f), Radius = r * 0.9f });
         _btns.Add(new Btn { Label = "RÚČKA", Round = true, Key = Key.Space,
             Center = new Vector2(_vpSize.X - r * 1.4f - 40f, _vpSize.Y * 0.90f), Radius = r * 0.7f });
+        _btns.Add(new Btn { Label = "F", Round = true, Key = Key.F, OneShot = true,
+            Center = new Vector2(_vpSize.X - r * 3.3f - 40f, _vpSize.Y * 0.93f), Radius = r * 0.62f });
 
         // horná lišta vpravo: ZBRAŇ / MAPA / REŠTART / ESC
         float bw = 130f, bh = 50f, gap = 10f;
@@ -213,8 +226,8 @@ internal partial class TouchPad : Control
         }
         else if (d.Index == _lookId && _lookMode)
         {
-            // myš-look: injektovaný pohyb myši pozhliadne OnFoot._UnhandledInput
-            Input.ParseInputEvent(new InputEventMouseMotion { Relative = d.Relative });
+            // pohľad pešo: priamo do OnFoot.Look (nezávislé od myši a MouseMode)
+            OnLook?.Invoke(d.Relative);
         }
     }
 

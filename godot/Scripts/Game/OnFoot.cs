@@ -104,12 +104,16 @@ public partial class OnFoot : Node
     public override void _UnhandledInput(InputEvent @event)
     {
         if (!Active || Input.MouseMode != Input.MouseModeEnum.Captured) return;
-        if (@event is InputEventMouseMotion mm)
-        {
-            float s = 0.0022f * _sens();
-            _yaw -= mm.Relative.X * s;
-            _pitch = Mathf.Clamp(_pitch - mm.Relative.Y * s, -PitchMax, PitchMax);
-        }
+        if (@event is InputEventMouseMotion mm) Look(mm.Relative);
+    }
+
+    /// <summary>Otočenie kamery pešo — myš na desktope aj ťahanie prstom na mobile.</summary>
+    public void Look(Vector2 relative)
+    {
+        if (!Active) return;
+        float s = 0.0022f * _sens();
+        _yaw -= relative.X * s;
+        _pitch = Mathf.Clamp(_pitch - relative.Y * s, -PitchMax, PitchMax);
     }
 
     public void Update(float dt)

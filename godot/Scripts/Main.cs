@@ -200,6 +200,7 @@ public partial class Main : Node3D
         _onfoot = new OnFoot();
         AddChild(_onfoot);
         _onfoot.Init(_player, Heights, Route, _camera, _peds, _weapons, _hud, () => _settings.Sensitivity);
+        _touch.Look = d => _onfoot.Look(d);
         _garage = new Garage();
         AddChild(_garage);
         _garage.Init(_player, _hud);
