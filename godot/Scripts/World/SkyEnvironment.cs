@@ -12,6 +12,7 @@ public static class SkyEnvironment
 {
     private static Godot.Environment _env;
     private static DirectionalLight3D _sun;
+    private static DirectionalLight3D _fill;
     private static Node3D _parent;
     private static ReflectionProbe _probe;
     private static MeshInstance3D _water;
@@ -24,15 +25,17 @@ public static class SkyEnvironment
         _parent = parent;
         var skyMat = new ProceduralSkyMaterial
         {
-            SkyTopColor = new Color(0.17f, 0.37f, 0.70f),
-            SkyHorizonColor = new Color(0.60f, 0.74f, 0.88f),
-            SkyCurve = 0.14f,
-            SkyEnergyMultiplier = 0.92f,
-            GroundBottomColor = new Color(0.22f, 0.25f, 0.20f),
-            GroundHorizonColor = new Color(0.48f, 0.54f, 0.48f),
-            GroundCurve = 0.08f,
-            SunAngleMax = 12f,
-            SunCurve = 0.14f,
+            // hlbšia modrá v zenite, teplejší opár pri obzore a zem ladená
+            // do farby lúk — obloha tak splýva s terénom bez tvrdej linky
+            SkyTopColor = new Color(0.15f, 0.34f, 0.68f),
+            SkyHorizonColor = new Color(0.64f, 0.76f, 0.89f),
+            SkyCurve = 0.12f,
+            SkyEnergyMultiplier = 0.94f,
+            GroundBottomColor = new Color(0.19f, 0.23f, 0.17f),
+            GroundHorizonColor = new Color(0.52f, 0.57f, 0.50f),
+            GroundCurve = 0.07f,
+            SunAngleMax = 14f,
+            SunCurve = 0.10f,
         };
         var sky = new Sky { SkyMaterial = skyMat };
 
@@ -42,16 +45,16 @@ public static class SkyEnvironment
             Sky = sky,
             AmbientLightSource = Godot.Environment.AmbientSource.Sky,
             // obloha dáva chladné vyplnenie tieňov, zvyšok teplý neutrál
-            AmbientLightColor = new Color(0.60f, 0.68f, 0.80f),
-            AmbientLightSkyContribution = 0.68f,
+            AmbientLightColor = new Color(0.58f, 0.67f, 0.82f),
+            AmbientLightSkyContribution = 0.72f,
             AmbientLightEnergy = 1.0f,
             ReflectedLightSource = Godot.Environment.ReflectionSource.Sky,
             // AgX: prirodzenejší roll-off svetiel bez vyblednutých/neónových farieb
             TonemapMode = Godot.Environment.ToneMapper.Agx,
-            TonemapExposure = 1.25f,
+            TonemapExposure = 1.24f,
             TonemapWhite = 5f,
             TonemapAgxWhite = 5f,
-            TonemapAgxContrast = 1.08f,
+            TonemapAgxContrast = 1.10f,
 
             // priestorové tienenie: dostane hĺbku do zákutí, pod stromy a pod autá
             SsaoEnabled = true,
@@ -104,7 +107,7 @@ public static class SkyEnvironment
         {
             Name = "Slnko",
             RotationDegrees = new Vector3(-42, 138, 0),
-            LightEnergy = 1.15f,
+            LightEnergy = 1.22f,
             LightColor = new Color(1.0f, 0.95f, 0.86f),
             ShadowEnabled = true,
             ShadowBias = 0.05f,
@@ -112,6 +115,11 @@ public static class SkyEnvironment
             ShadowBlur = 1.2f,
             LightAngularDistance = 0.6f,
             DirectionalShadowMode = DirectionalLight3D.ShadowMode.Parallel4Splits,
+            // kaskáda splitov: prvý diel tesne okolo auta (±6 % doľahu)
+            // = ostrý kontaktný tieň kolies a plotov namiesto mazľavej škvrny
+            DirectionalShadowSplit1 = 0.06f,
+            DirectionalShadowSplit2 = 0.18f,
+            DirectionalShadowSplit3 = 0.45f,
             DirectionalShadowMaxDistance = 380f,
             DirectionalShadowBlendSplits = true,
             SkyMode = DirectionalLight3D.SkyModeEnum.LightAndSky,
@@ -130,7 +138,31 @@ public static class SkyEnvironment
             SkyMode = DirectionalLight3D.SkyModeEnum.LightOnly,
         };
         parent.AddChild(moon);
+
+        // doplnkové svetlo: chladný protismer od slnka, bez tieňov — dá
+        // tieňovej strane áut a budov tvar, inak bola iba plochá čierna
+        _fill = new DirectionalLight3D
+        {
+            Name = "Doplnok",
+            RotationDegrees = new Vector3(-28, -42, 0),
+            LightEnergy = 0.18f,
+            LightColor = new Color(0.60f, 0.72f, 0.95f),
+            ShadowEnabled = false,
+            SkyMode = DirectionalLight3D.SkyModeEnum.LightOnly,
+        };
+        parent.AddChild(_fill);
         return (sun, moon, env);
+    }
+
+    /// <summary>Nastaví výkon doplnkového svetla podľa fázy dňa (deň = chladný
+    /// protisvit, noc = jemné modré vyplnenie pod mesiacom).</summary>
+    public static void SetDayAmount(float day, float night)
+    {
+        if (_fill == null) return;
+        day = Mathf.Clamp(day, 0f, 1f);
+        night = Mathf.Clamp(night, 0f, 1f);
+        _fill.LightEnergy = 0.22f * day + 0.06f * night;
+        _fill.LightColor = new Color(0.60f, 0.72f, 0.95f).Lerp(new Color(0.42f, 0.52f, 0.80f), night);
     }
 
     /// <summary>Hladina z WaterBuilder — pre škálovanie odrazov podľa kvality.</summary>

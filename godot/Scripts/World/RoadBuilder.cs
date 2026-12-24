@@ -217,16 +217,33 @@ public static class RoadBuilder
         {
             _asphaltMat.Roughness = Mathf.Lerp(0.95f, 0.24f, w);
             _asphaltMat.AlbedoColor = Colors.White.Lerp(new Color(0.62f, 0.65f, 0.68f), w);
+            // mokrý asfalt = tenký lesklý film na povrchu (clearcoat)
+            _asphaltMat.ClearcoatEnabled = w > 0.02f;
+            _asphaltMat.Clearcoat = 0.60f * w;
+            _asphaltMat.ClearcoatRoughness = 0.10f;
         }
         if (_routeMat != null)
         {
             _routeMat.Roughness = Mathf.Lerp(0.90f, 0.22f, w);
             _routeMat.AlbedoColor = Colors.White.Lerp(new Color(0.65f, 0.67f, 0.70f), w);
+            _routeMat.ClearcoatEnabled = w > 0.02f;
+            _routeMat.Clearcoat = 0.65f * w;
+            _routeMat.ClearcoatRoughness = 0.09f;
         }
         if (_walkMat != null)
+        {
             _walkMat.Roughness = Mathf.Lerp(0.95f, 0.36f, w);
+            _walkMat.ClearcoatEnabled = w > 0.02f;
+            _walkMat.Clearcoat = 0.40f * w;
+            _walkMat.ClearcoatRoughness = 0.14f;
+        }
         if (_curbMat != null)
+        {
             _curbMat.Roughness = Mathf.Lerp(0.94f, 0.40f, w);
+            _curbMat.ClearcoatEnabled = w > 0.02f;
+            _curbMat.Clearcoat = 0.35f * w;
+            _curbMat.ClearcoatRoughness = 0.16f;
+        }
     }
 
     // ---------- materiály ----------

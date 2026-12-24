@@ -130,12 +130,12 @@ public partial class PlayerVehicle : Node3D
         {
             // sýta oranžová bez neónového presvitu (hodnoty sú lineárne)
             AlbedoColor = new Color(0.80f, 0.30f, 0.025f),
-            Metallic = 0.30f,
-            Roughness = 0.30f,
+            Metallic = 0.38f,
+            Roughness = 0.28f,
             ClearcoatEnabled = true,
             Clearcoat = 1.0f,
-            ClearcoatRoughness = 0.05f,
-            MetallicSpecular = 0.55f,
+            ClearcoatRoughness = 0.04f,
+            MetallicSpecular = 0.58f,
             VertexColorUseAsAlbedo = true,
         };
         _paintMat = paint;
@@ -185,14 +185,14 @@ public partial class PlayerVehicle : Node3D
         {
             Position = new Vector3(-0.6f, 0.75f, 2.1f),
             LightColor = new Color(1f, 0.95f, 0.8f),
-            LightEnergy = 2.4f, SpotRange = 55f, SpotAngle = 38f, SpotAttenuation = 0.8f,
+            LightEnergy = 0.35f, SpotRange = 28f, SpotAngle = 38f, SpotAttenuation = 0.8f,
             ShadowEnabled = false,
         };
         _headR = new SpotLight3D
         {
             Position = new Vector3(0.6f, 0.75f, 2.1f),
             LightColor = new Color(1f, 0.95f, 0.8f),
-            LightEnergy = 2.4f, SpotRange = 55f, SpotAngle = 38f, SpotAttenuation = 0.8f,
+            LightEnergy = 0.35f, SpotRange = 28f, SpotAngle = 38f, SpotAttenuation = 0.8f,
             ShadowEnabled = false,
         };
         _shell.AddChild(_headL);
@@ -230,12 +230,22 @@ public partial class PlayerVehicle : Node3D
 
         const float sxz = 0.0368f;
         Basis wheelBasis = Basis.Identity.Scaled(Vector3.One * sxz * 1.2f) * new Basis(Vector3.Back, Mathf.Pi / 2);
-        var tyreMat = new StandardMaterial3D { AlbedoColor = new Color(0.020f, 0.020f, 0.022f), Roughness = 0.95f };
+        var tyreMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.026f, 0.026f, 0.030f),
+            Roughness = 0.90f,
+            MetallicSpecular = 0.35f,
+        };
         var rimMat = new StandardMaterial3D
         {
-            AlbedoColor = new Color(0.40f, 0.42f, 0.45f),
-            Metallic = 0.62f,
-            Roughness = 0.42f,
+            // leštený hliník: vyššia kovovosť + mierny clearcoat odlesk
+            AlbedoColor = new Color(0.58f, 0.60f, 0.64f),
+            Metallic = 0.86f,
+            Roughness = 0.26f,
+            MetallicSpecular = 0.62f,
+            ClearcoatEnabled = true,
+            Clearcoat = 0.25f,
+            ClearcoatRoughness = 0.08f,
         };
         float[] wx = { -0.800f, 0.800f, -0.800f, 0.800f };
         float[] wz = { 1.35f, 1.35f, -1.35f, -1.35f };
@@ -656,7 +666,22 @@ public partial class PlayerVehicle : Node3D
             _wheels[i].Rotation = new Vector3(i < 2 ? _wheelSpin : _wheelSpinRear, i < 2 ? wheelSteer : 0, 0);
         }
         if (_brakeMat != null)
-            _brakeMat.EmissionEnergyMultiplier = Braking || Handbrake ? 2.6f : 0.35f;
+            _brakeMat.EmissionEnergyMultiplier = Braking || Handbrake ? 2.8f : Mathf.Lerp(0.35f, 1.25f, _nightBlend);
+    }
+
+    private float _nightBlend;
+
+    /// <summary>Deň/noc z Main.ApplyDayPhase(): v noci svietia predné reflektory
+    /// a zadné svetlá sú jasnejšie, cez deň sú tlmené.</summary>
+    public void SetNight(float night)
+    {
+        _nightBlend = Mathf.Clamp(night, 0f, 1f);
+        float energy = Mathf.Lerp(0.35f, 3.4f, _nightBlend);
+        if (_headL != null) _headL.LightEnergy = energy;
+        if (_headR != null) _headR.LightEnergy = energy;
+        float range = Mathf.Lerp(28f, 60f, _nightBlend);
+        if (_headL != null) _headL.SpotRange = range;
+        if (_headR != null) _headR.SpotRange = range;
     }
 
     // indexy: 0 = pravý predný, 1 = ľavý predný, 2 = pravý zadný, 3 = ľavý zadný

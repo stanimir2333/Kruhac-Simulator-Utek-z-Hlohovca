@@ -66,8 +66,15 @@ public partial class CharacterRig : Node3D
         var mat = new StandardMaterial3D
         {
             VertexColorUseAsAlbedo = true,
-            Roughness = 0.82f,
-            MetallicSpecular = 0.35f,
+            Roughness = 0.86f,
+            MetallicSpecular = 0.30f,
+        };
+        // pokožka má jemný lesk, látka je matná — oddelené materiály
+        var skinMat = new StandardMaterial3D
+        {
+            VertexColorUseAsAlbedo = true,
+            Roughness = 0.58f,
+            MetallicSpecular = 0.42f,
         };
 
         _body = new Node3D { Name = "Body" };
@@ -99,11 +106,11 @@ public partial class CharacterRig : Node3D
         Vector3 headOffset = new(0, -1.45f, 0);
         PedModel.AddHeadGeometry(head, headOffset, skin, IsPeter);
         PedModel.AddHairGeometry(head, headOffset, hairCol, IsPeter, new Color(1f, 0.62f, 0.04f), true);
-        AddMesh(_head, head, mat, Vector3.Zero);
+        AddMesh(_head, head, skinMat, Vector3.Zero);
 
         // ---------- ruky: rameno -> lakeť -> predlaktie + dlaň ----------
-        (_shoulderL, _elbowL) = BuildArm(_torso, -1, sleeveCol, skin, mat, "ShoulderL", "ElbowL");
-        (_shoulderR, _elbowR) = BuildArm(_torso, 1, sleeveCol, skin, mat, "ShoulderR", "ElbowR");
+        (_shoulderL, _elbowL) = BuildArm(_torso, -1, sleeveCol, skin, mat, skinMat, "ShoulderL", "ElbowL");
+        (_shoulderR, _elbowR) = BuildArm(_torso, 1, sleeveCol, skin, mat, skinMat, "ShoulderR", "ElbowR");
 
         // ---------- nohy: bok -> koleno -> lýtko + topánka ----------
         (_hipL, _kneeL) = BuildLeg(_body, -1, shoeCol, mat, "HipL", "KneeL");
@@ -112,7 +119,7 @@ public partial class CharacterRig : Node3D
         BuildAnimations();
     }
 
-    private (Node3D Shoulder, Node3D Elbow) BuildArm(Node3D parent, int side, Color sleeve, Color skin, Material mat, string shoulderName, string elbowName)
+    private (Node3D Shoulder, Node3D Elbow) BuildArm(Node3D parent, int side, Color sleeve, Color skin, Material mat, Material skinMat, string shoulderName, string elbowName)
     {
         float sx = side;
         var shoulder = new Node3D
@@ -130,7 +137,7 @@ public partial class CharacterRig : Node3D
         shoulder.AddChild(elbow);
         var fore = new Geo();
         PedModel.AddLowerArmPart(fore, side, skin);
-        AddMesh(elbow, fore, mat, Vector3.Zero);
+        AddMesh(elbow, fore, skinMat, Vector3.Zero);
         return (shoulder, elbow);
     }
 

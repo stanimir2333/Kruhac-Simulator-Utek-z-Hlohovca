@@ -498,6 +498,29 @@ public static class CarModels
         }
     }
 
+    // Zdieľané svetelné materiály pre všetky autá — SetNight() rozsvieti
+    // predné aj zadné svetlá naraz bez prerábania meshov.
+    private static StandardMaterial3D _lensMat, _tailMat, _amberMat;
+    private static float _lastNight = -1f;
+
+    /// <summary>0 = deň (sklo svetla), 1 = noc (predné svetlá svietia, zadné
+    /// červené sú jasnejšie). Volá Main.ApplyDayPhase().</summary>
+    public static void SetNight(float night)
+    {
+        night = Mathf.Clamp(night, 0f, 1f);
+        if (Mathf.Abs(night - _lastNight) < 0.005f) return;
+        _lastNight = night;
+        if (_lensMat != null)
+        {
+            _lensMat.EmissionEnergyMultiplier = Mathf.Lerp(0.32f, 2.6f, night);
+            _lensMat.AlbedoColor = new Color(0.86f, 0.86f, 0.80f).Lerp(new Color(1f, 0.97f, 0.86f), night);
+        }
+        if (_tailMat != null)
+            _tailMat.EmissionEnergyMultiplier = Mathf.Lerp(0.26f, 1.75f, night);
+        if (_amberMat != null)
+            _amberMat.EmissionEnergyMultiplier = Mathf.Lerp(0.30f, 1.25f, night);
+    }
+
     private static ArrayMesh Commit(Geo paint, Geo glass, Geo metal, Geo rubber, Geo lens, Geo tail, Geo amber,
                                     Geo interior, Geo shadow, Geo plate)
     {
@@ -508,12 +531,12 @@ public static class CarModels
             VertexColorUseAsAlbedo = true,
             // kovový lak: nižšia drsnosť + clearcoat (dvojvrstvový lak) —
             // odlesky na kapote a boku robia auto „mokrým“, nie matným
-            Metallic = 0.24f,
-            Roughness = 0.32f,
+            Metallic = 0.28f,
+            Roughness = 0.30f,
             ClearcoatEnabled = true,
-            Clearcoat = 0.90f,
-            ClearcoatRoughness = 0.06f,
-            MetallicSpecular = 0.52f,
+            Clearcoat = 0.95f,
+            ClearcoatRoughness = 0.05f,
+            MetallicSpecular = 0.55f,
         });
         AppendSurface(mesh, ref surf, glass, new StandardMaterial3D
         {
@@ -530,7 +553,8 @@ public static class CarModels
         {
             VertexColorUseAsAlbedo = true,
             Metallic = 1.0f,
-            Roughness = 0.24f,
+            Roughness = 0.20f,
+            MetallicSpecular = 0.62f,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         });
         AppendSurface(mesh, ref surf, rubber, new StandardMaterial3D
@@ -540,34 +564,46 @@ public static class CarModels
             Roughness = 0.92f,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         });
-        AppendSurface(mesh, ref surf, lens, new StandardMaterial3D
+        _lensMat ??= new StandardMaterial3D
         {
             AlbedoColor = new Color(1f, 0.97f, 0.86f),
             EmissionEnabled = true,
             Emission = new Color(1f, 0.96f, 0.84f),
-            EmissionEnergyMultiplier = 0.35f,
-            Roughness = 0.12f,
+            EmissionEnergyMultiplier = 0.32f,
+            Roughness = 0.10f,
             Metallic = 0.2f,
+            ClearcoatEnabled = true,
+            Clearcoat = 0.8f,
+            ClearcoatRoughness = 0.04f,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-        });
-        AppendSurface(mesh, ref surf, tail, new StandardMaterial3D
+        };
+        AppendSurface(mesh, ref surf, lens, _lensMat);
+        _tailMat ??= new StandardMaterial3D
         {
             AlbedoColor = new Color(0.55f, 0.05f, 0.04f),
             EmissionEnabled = true,
             Emission = new Color(0.85f, 0.06f, 0.03f),
-            EmissionEnergyMultiplier = 0.28f,
-            Roughness = 0.18f,
+            EmissionEnergyMultiplier = 0.26f,
+            Roughness = 0.16f,
+            ClearcoatEnabled = true,
+            Clearcoat = 0.7f,
+            ClearcoatRoughness = 0.05f,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-        });
-        AppendSurface(mesh, ref surf, amber, new StandardMaterial3D
+        };
+        AppendSurface(mesh, ref surf, tail, _tailMat);
+        _amberMat ??= new StandardMaterial3D
         {
             AlbedoColor = new Color(0.85f, 0.42f, 0.05f),
             EmissionEnabled = true,
             Emission = new Color(1f, 0.50f, 0.08f),
-            EmissionEnergyMultiplier = 0.35f,
-            Roughness = 0.20f,
+            EmissionEnergyMultiplier = 0.30f,
+            Roughness = 0.18f,
+            ClearcoatEnabled = true,
+            Clearcoat = 0.6f,
+            ClearcoatRoughness = 0.06f,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-        });
+        };
+        AppendSurface(mesh, ref surf, amber, _amberMat);
         AppendSurface(mesh, ref surf, interior, new StandardMaterial3D
         {
             VertexColorUseAsAlbedo = true,
