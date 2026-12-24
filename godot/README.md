@@ -5,7 +5,7 @@ Jeden svetový diel = jeden meter, súradnice sú presne tie isté ako vo web ve
 
 ## Požiadavky
 
-- **Godot 4.3+ .NET** (overené na Godot 4.7.1 mono) — balík `godot` z Fedory
+- **Godot 4.7+ .NET** (overené na Godot 4.7.1 mono) — balík `godot` z Fedory
   C# nepodporuje, potrebuješ oficiálny .NET build z godotengine.org.
 - **.NET SDK 8+** (overené na SDK 10, `TargetFramework=net8.0`).
 
@@ -89,7 +89,20 @@ priečinku.
 | `R` | reštart na štart kolóny (v aute) |
 | `M` | veľká mapa (pauza) |
 | `F3` | bloom VYP/SLABÝ/JASNÝ |
-| `Esc` | nastavenia / pauza |
+| `Esc` | pauza (pokračovať, reštart, nastavenia, ukončiť) |
+
+## Ukladanie progresu
+
+Splnené misie kampane, najlepší drift rekord a meno hráča sa ukladajú
+automaticky do `user://kruhac_progress.cfg`. Nastavenia sú zvlášť
+v `user://kruhac_settings.cfg`.
+
+## Gamepad
+
+Hra podporuje gamepad (Xbox rozloženie): ľavá páčka riadi, RT plyn, LT brzda,
+A ručná/skok, B klaksón, X turbo/šprint, Y interakcia, LB/RB rádio,
+Back mapa, Start pauza. Klávesy sú registrované ako InputMap akcie
+(`Scripts/Core/GameInput.cs`).
 
 ### Cheaty (píšu sa za jazdy)
 

@@ -409,9 +409,9 @@ public partial class WeaponSystem : Node3D
         bool pressed = fire && !_prevFire;
         _prevFire = fire;
 
-        if (Input.IsPhysicalKeyPressed(Key.R)) Reload();
+        if (Input.IsActionPressed(GameInput.Reload)) Reload();
         for (int i = 0; i < Defs.Length; i++)
-            if (Input.IsPhysicalKeyPressed((Key)((int)Key.Key1 + i))) Select(i);
+            if (Input.IsActionPressed((StringName)$"weapon_{i + 1}")) Select(i);
 
         var w = Current;
         if ((w.Auto && fire) || (!w.Auto && pressed)) Fire();

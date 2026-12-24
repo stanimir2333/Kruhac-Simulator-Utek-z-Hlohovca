@@ -9,7 +9,7 @@ namespace Kruhac;
 /// </summary>
 public static class GameConfig
 {
-    public const string Version = "B30-dennoc · Godot port";
+    public const string Version = "B31-progress · Godot port";
 
     // ---------- PROJEKCIA OSM -> SVIET ----------
     // README.md: x = (lon - 17.8136414) * 73876.98

@@ -77,7 +77,7 @@ public partial class Hud : CanvasLayer
         _stress = MkBar(dash, new Rect2(96, 170, 324, 10), new Color(0.75f, 0.3f, 0.85f));
         MkLabel(dash, "PALIVO", 13, Dim, new Rect2(18, 188, 80, 18));
         _fuel = MkBar(dash, new Rect2(96, 192, 324, 10), new Color(0.35f, 0.85f, 0.4f));
-        _drift = MkLabel(dash, "DRIFT 0", 26, new Color(0.5f, 0.95f, 1f), new Rect2(250, 208, 180, 26));
+        _drift = MkLabel(dash, "DRIFT 0", 22, new Color(0.5f, 0.95f, 1f), new Rect2(205, 208, 225, 26));
 
         // ---------- rádio ----------
         var radioPanel = MkPanel(_root, new Rect2(1160, 24, 416, 62), new Color(0.03f, 0.05f, 0.08f, 0.72f));
@@ -298,9 +298,7 @@ public partial class Hud : CanvasLayer
         _temp.Value = p.Temp;
         _stress.Value = p.Stress;
         _fuel.Value = p.Fuel;
-        _drift.Text = p.DriftPending > 0
-            ? $"DRIFT {p.DriftPending:F0} ×{p.DriftMult:F1}"
-            : $"DRIFT {p.DriftBanked:F0}";
+        _drift.Text = DriftText(p);
         _drift.Modulate = p.Drifting ? new Color(0.5f, 1f, 1f) : new Color(0.5f, 0.95f, 1f, 0.7f);
 
         if (radio != null) _radio.Text = radio.DisplayName;
@@ -326,9 +324,7 @@ public partial class Hud : CanvasLayer
         _temp.Value = p.Temp;
         _stress.Value = p.Stress;
         _fuel.Value = p.Fuel;
-        _drift.Text = p.DriftPending > 0
-            ? $"DRIFT {p.DriftPending:F0} ×{p.DriftMult:F1}"
-            : $"DRIFT {p.DriftBanked:F0}";
+        _drift.Text = DriftText(p);
         _drift.Modulate = p.Drifting ? new Color(0.5f, 1f, 1f) : new Color(0.5f, 0.95f, 1f, 0.7f);
         if (radio != null) _radio.Text = radio.DisplayName;
 
@@ -347,6 +343,13 @@ public partial class Hud : CanvasLayer
             _missionPanel.Visible = false;
             if (_wanted != null) _wanted.Text = "";
         }
+    }
+
+    private static string DriftText(PlayerVehicle p)
+    {
+        if (p.DriftPending > 0) return $"DRIFT {p.DriftPending:F0} ×{p.DriftMult:F1}";
+        float rec = Mathf.Max(ProgressSave.BestDrift, p.DriftBanked);
+        return rec > 0.5f ? $"DRIFT {p.DriftBanked:F0} · R {rec:F0}" : $"DRIFT {p.DriftBanked:F0}";
     }
 
     /// <summary>Obnoví text replay zoznamu (v mape [M], kľúče 1–0).</summary>

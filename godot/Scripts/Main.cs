@@ -32,6 +32,8 @@ public partial class Main : Node3D
     private OnFoot _onfoot;
     private Garage _garage;
     private SettingsPanel _settings;
+    private PauseMenu _pauseMenu;
+    private bool _settingsFromPause;
     private TouchControls _touch;
     private WeatherFx _weather;
     private BridgeLights _bridgeLights;
@@ -62,6 +64,8 @@ public partial class Main : Node3D
     public override void _Ready()
     {
         GD.Print("Kruháč Simulator: Útek z Hlohovca · Godot port");
+        GameInput.EnsureActions();
+        ProgressSave.Load();
         GameConfig.Mobile = OS.HasFeature("mobile") || OS.HasFeature("android") || OS.HasFeature("ios");
 
         // ---------- svet z pôvodných dát ----------
@@ -146,11 +150,10 @@ public partial class Main : Node3D
         _hud = new Hud();
         AddChild(_hud);
         _hud.Build();
+        _hud.SetPlayerName(ProgressSave.PlayerName);
         _hud.Minimap.Configure(Heights, map, Route, _player, _traffic, _missions, _peter);
         _hud.BigMap.Configure(Heights, map, Route, _player, _traffic, _missions, _peter);
         // kampaň: rigy + cutscene + manager (Setup až po kamere, viď nižšie)
-        if (_cutscene != null && _camera != null)
-            _cutscene.Setup(_camera, _rigJa, _rigPeter, _player);
         _hud.ShowMenu(true);
 
         // ---------- kamera ----------
@@ -187,7 +190,10 @@ public partial class Main : Node3D
         _weapons.Init(_camera, _peds, _hud, _sfx, this);
         _settings = new SettingsPanel();
         AddChild(_settings);
-        _settings.Init(CycleBloom, () => SetPaused(false));
+        _settings.Init(CycleBloom, OnSettingsClosed);
+        _pauseMenu = new PauseMenu();
+        AddChild(_pauseMenu);
+        _pauseMenu.Init(OnPauseResume, OnPauseRestart, OnPauseSettings, OnPauseQuit);
         _touch = new TouchControls();
         AddChild(_touch);
         _touch.Init();
@@ -209,8 +215,8 @@ public partial class Main : Node3D
         AddChild(_net);
         _net.Init(_player, _hud, this, () => _started && !_paused);
         _net.SessionReady = OnNetSessionReady;
-        _hud.HostRequested = nm => _net.HostGame(nm);
-        _hud.JoinRequested = (nm, code) => _net.JoinGame(nm, code);
+        _hud.HostRequested = nm => { ProgressSave.SetPlayerName(nm); _net.HostGame(nm); };
+        _hud.JoinRequested = (nm, code) => { ProgressSave.SetPlayerName(nm); _net.JoinGame(nm, code); };
 
         GD.Print($"[svet] blds {map.Buildings.Count} · stromy {World.Trees.Count} · trasa {Route.Length:F0} m");
         GD.Print("[boot] pripravený · ENTER = štart");
@@ -576,6 +582,12 @@ public partial class Main : Node3D
             _player.GripScale = snow > 0.05f ? 0.58f : (_storm ? 0.84f : 1f);
             _missions.UpdateMission(dt, _player, Route, _hud);
             _campaign?.UpdateCampaign(dt);
+            // uloženie nového drift rekordu (až keď sa drift uzavrie do banky)
+            if (_player.DriftPending <= 0f && _player.DriftBanked > ProgressSave.BestDrift + 0.5f)
+            {
+                ProgressSave.SetBestDrift(_player.DriftBanked);
+                _hud.Toast($"NOVÝ DRIFT REKORD · {_player.DriftBanked:F0}", 2.2f);
+            }
             bool cutPlaying = _cutscene != null && _cutscene.Playing;
             if (cutPlaying && !_wasCutscenePlaying) _player.ControlsEnabled = false;
             if (!cutPlaying && _wasCutscenePlaying)
@@ -745,27 +757,35 @@ public partial class Main : Node3D
         _camera.Fov = Mathf.Lerp(68f, 84f, Mathf.Clamp(_player.Kmh / 240f, 0, 1));
     }
 
-    // ---------- vstup ----------
-    public override void _UnhandledKeyInput(InputEvent @event)
+    // ---------- vstup (InputMap akcie: klávesnica + gamepad) ----------
+    public override void _UnhandledInput(InputEvent @event)
     {
-        if (@event is not InputEventKey k || !k.Pressed || k.Echo) return;
-        Key code = k.PhysicalKeycode != Key.None ? k.PhysicalKeycode : k.Keycode;
-
-        // cheat buffer: písmená a–z (WASD jazdia ďalej, buffer ich neruší)
-        char c = KeyToChar(code);
-        bool cheatMatched = false;
-        if (c != '\0' && _cheats != null)
+        Key code = Key.None;
+        if (@event is InputEventKey k)
         {
-            _cheats.Key(c, _cheatApi);
-            cheatMatched = _cheats.LastMatched;
+            if (!k.Pressed || k.Echo) return;
+            code = k.PhysicalKeycode != Key.None ? k.PhysicalKeycode : k.Keycode;
+            // cheat buffer: písmená a–z (WASD jazdia ďalej, buffer ich neruší)
+            char c = KeyToChar(code);
+            bool cheatMatched = false;
+            if (c != '\0' && _cheats != null)
+            {
+                _cheats.Key(c, _cheatApi);
+                cheatMatched = _cheats.LastMatched;
+            }
+            else if (_cheats != null) _cheats.Cancel();
+            if (cheatMatched) return;
         }
-        else if (_cheats != null) _cheats.Cancel();
-        if (cheatMatched) return;
+        else if (@event is InputEventJoypadButton jb)
+        {
+            if (!jb.Pressed) return;
+        }
+        else return;
 
         bool typing = _cheats?.Locked ?? false;
 
         // replay misií v mape [M]: čísla 1–0 spustia misiu (len keď je mapa otvorená)
-        if (_hud.BigMapVisible && _campaign != null && (_cutscene == null || !_cutscene.Playing))
+        if (_hud.BigMapVisible && _campaign != null && (_cutscene == null || !_cutscene.Playing) && code != Key.None)
         {
             int replayIdx = -1;
             if (code >= Key.Key1 && code <= Key.Key9) replayIdx = (int)(code - Key.Key1);
@@ -783,63 +803,69 @@ public partial class Main : Node3D
         // ---------- modálne okná: garáž / nastavenia ----------
         if (_garage != null && _garage.Open)
         {
-            if (code == Key.Escape || code == Key.G) { _garage.Close(); SetPaused(false); }
+            if (Action(@event, GameInput.Pause) || Action(@event, GameInput.Garage)) { _garage.Close(); SetPaused(false); }
             else if (code == Key.Key1) _garage.ApplyIndex(0);
             else if (code == Key.Key2) _garage.ApplyIndex(1);
             return;
         }
         if (_settings != null && _settings.Open)
         {
-            if (code == Key.Escape) { _settings.Close(); SetPaused(false); }
+            if (Action(@event, GameInput.Pause)) { _settings.Close(); OnSettingsClosed(); }
             return;
         }
 
-        switch (code)
+        // ---------- pauza / štart ----------
+        if (_started && Action(@event, GameInput.Pause))
         {
-            case Key.Enter:
-            case Key.KpEnter:
-                if (!_started || _hud.MenuVisible) StartGame();
-                else if (!_paused) _onfoot.Toggle();
-                break;
-            case Key.Escape:
-                if (_started) ToggleSettingsOrMap();
-                break;
+            if (_hud.BigMapVisible) { ToggleBigMap(); return; }
+            TogglePauseMenu();
+            return;
+        }
+        if (Action(@event, GameInput.Confirm) && (!_started || _hud.MenuVisible))
+        {
+            StartGame();
+            return;
         }
         if (typing || !_started || _paused) return;
 
-        switch (code)
+        if (Action(@event, GameInput.Confirm)) { _onfoot.Toggle(); return; }
+
+        if (Action(@event, GameInput.Interact))
         {
-            case Key.F:
-                if (_cutscene != null && _cutscene.Playing) { _cutscene.Skip(); break; }
-                if (_onfoot != null && _onfoot.Active) { _peter.Interact(_player, _missions, _hud); break; }
-                if (_campaign != null) { _campaign.Interact(); if (_campaign.Active < 0) _peter.Interact(_player, _missions, _hud); }
-                else _peter.Interact(_player, _missions, _hud);
-                break;
-            case Key.Q: _radio.Prev(); break;
-            case Key.E: if (!_player.Noclip) _radio.Next(); break;
-            case Key.X: ToggleMute(); break;
-            case Key.M: ToggleBigMap(); { var cm = _campaign; if (cm != null) _hud.SetReplayPanel(_hud.BigMapVisible, cm); } break;
-            case Key.F3: CycleBloom(); break;
-            case Key.G:
-                _garage.OpenGarage();
-                SetPaused(true);
-                break;
-            case Key.B: ToggleStorm(); break;
-            case Key.T:
-                if (_onfoot.Active) break;
-                _player.ToggleTurbo();
-                _hud.Toast(_player.TurboOn ? "TURBO ZAPNUTÉ" : "TURBO VYPNUTÉ");
-                break;
-            case Key.H:
-                if (_onfoot.Active) break;
-                _player.Horn(); _sfx.Horn(); _hud.Toast("Klaksón · stres uvoľnený", 1.2f);
-                break;
-            case Key.R:
-                if (_onfoot.Active) break; // R pešo = prebiť zbraň
-                Restart();
-                break;
+            if (_cutscene != null && _cutscene.Playing) { _cutscene.Skip(); return; }
+            if (_onfoot != null && _onfoot.Active) { _peter.Interact(_player, _missions, _hud); return; }
+            if (_campaign != null) { _campaign.Interact(); if (_campaign.Active < 0) _peter.Interact(_player, _missions, _hud); }
+            else _peter.Interact(_player, _missions, _hud);
+            return;
+        }
+        if (Action(@event, GameInput.RadioPrev)) { _radio.Prev(); return; }
+        if (Action(@event, GameInput.RadioNext)) { if (!_player.Noclip) _radio.Next(); return; }
+        if (Action(@event, GameInput.Mute)) { ToggleMute(); return; }
+        if (Action(@event, GameInput.Map)) { ToggleBigMap(); if (_campaign != null) _hud.SetReplayPanel(_hud.BigMapVisible, _campaign); return; }
+        if (Action(@event, GameInput.Bloom)) { CycleBloom(); return; }
+        if (Action(@event, GameInput.Garage)) { _garage.OpenGarage(); SetPaused(true); return; }
+        if (Action(@event, GameInput.Storm)) { ToggleStorm(); return; }
+        if (Action(@event, GameInput.Turbo))
+        {
+            if (_onfoot.Active) return;
+            _player.ToggleTurbo();
+            _hud.Toast(_player.TurboOn ? "TURBO ZAPNUTÉ" : "TURBO VYPNUTÉ");
+            return;
+        }
+        if (Action(@event, GameInput.Horn))
+        {
+            if (_onfoot.Active) return;
+            _player.Horn(); _sfx.Horn(); _hud.Toast("Klaksón · stres uvoľnený", 1.2f);
+            return;
+        }
+        if (Action(@event, GameInput.Restart))
+        {
+            if (_onfoot.Active) return; // R pešo = prebiť zbraň
+            Restart();
         }
     }
+
+    private static bool Action(InputEvent e, string action) => e.IsActionPressed(action);
 
     private static char KeyToChar(Key k)
     {
@@ -852,41 +878,81 @@ public partial class Main : Node3D
         _started = true;
         _garage?.Close();
         _settings?.Close();
+        _pauseMenu?.Close();
+        _settingsFromPause = false;
         SetPaused(false);
         _hud.ShowMenu(false);
         _radio.Play();
-        _hud.Toast("ŠTART · [F] kampaň/Peter · mapa [M]", 3f);
+        _hud.Toast("ŠTART · [F] kampaň/Peter · mapa [M] · Esc pauza", 3f);
     }
 
     private void SetPaused(bool on)
     {
         _paused = on;
+        if (!on)
+        {
+            _pauseMenu?.Close();
+            _settingsFromPause = false;
+        }
         _player.ControlsEnabled = !on && !(_onfoot?.Active ?? false);
         if (on) Input.MouseMode = Input.MouseModeEnum.Visible;
         else if (_onfoot?.Active ?? false) Input.MouseMode = Input.MouseModeEnum.Captured;
         else Input.MouseMode = Input.MouseModeEnum.Visible;
     }
 
-    private void ToggleSettingsOrMap()
+    // ---------- pauza [Esc] ----------
+    private void TogglePauseMenu()
     {
-        if (_hud.BigMapVisible)
+        if (_pauseMenu == null) return;
+        if (_pauseMenu.Open)
         {
-            _hud.ToggleBigMap();
+            _pauseMenu.Close();
             SetPaused(false);
-            return;
-        }
-        if (_settings.Open)
-        {
-            _settings.Close();
-            SetPaused(false);
-            _hud.Toast("JAZDA", 1.2f);
         }
         else
         {
-            _settings.OpenPanel();
+            _pauseMenu.OpenMenu();
             SetPaused(true);
-            _hud.Toast("NASTAVENIA · Esc pokračuje", 1.6f);
         }
+    }
+
+    private void OnPauseResume()
+    {
+        _pauseMenu?.Close();
+        SetPaused(false);
+    }
+
+    private void OnPauseRestart()
+    {
+        _pauseMenu?.Close();
+        Restart();
+        SetPaused(false);
+    }
+
+    private void OnPauseSettings()
+    {
+        _pauseMenu?.Close();
+        _settingsFromPause = true;
+        _settings.OpenPanel();
+        SetPaused(true);
+    }
+
+    private void OnSettingsClosed()
+    {
+        if (_settingsFromPause)
+        {
+            // z nastavení späť do pauzy (nie hneď do jazdy)
+            _settingsFromPause = false;
+            _pauseMenu?.OpenMenu();
+            SetPaused(true);
+        }
+        else SetPaused(false);
+    }
+
+    private void OnPauseQuit()
+    {
+        ProgressSave.Save();
+        GetTree().Quit();
     }
 
     private void ToggleBigMap()

@@ -425,15 +425,14 @@ public partial class PlayerVehicle : Node3D
             }
         }
 
-        Throttle = DebugDrive ? DebugThrottle : ((Input.IsPhysicalKeyPressed(Key.W) || Input.IsPhysicalKeyPressed(Key.Up)) ? 1f : 0f);
-        BrakeInput = DebugDrive ? 0f : ((Input.IsPhysicalKeyPressed(Key.S) || Input.IsPhysicalKeyPressed(Key.Down)) ? 1f : 0f);
+        Throttle = DebugDrive ? DebugThrottle : Input.GetActionStrength(GameInput.Accel);
+        BrakeInput = DebugDrive ? 0f : Input.GetActionStrength(GameInput.Brake);
         // ROVNAKÁ KONVENCIA AKO WEB: A/← = +1 (doľava), D/→ = −1 (doprava).
-        // Predtým tu bolo D − A, preto sa auto točilo naopak než hráč čakal.
+        // GetAxis(negatív, pozitív) = pozitív − negatív, preto je Right prvý.
         float steerIn = DebugDrive ? DebugSteer
-                      : ((Input.IsPhysicalKeyPressed(Key.A) || Input.IsPhysicalKeyPressed(Key.Left)) ? 1f : 0f)
-                      - ((Input.IsPhysicalKeyPressed(Key.D) || Input.IsPhysicalKeyPressed(Key.Right)) ? 1f : 0f);
+                      : Input.GetAxis(GameInput.SteerRight, GameInput.SteerLeft);
         SteerInput = steerIn;
-        Handbrake = !DebugDrive && Input.IsPhysicalKeyPressed(Key.Space);
+        Handbrake = !DebugDrive && Input.IsActionPressed(GameInput.Handbrake);
         if (Noclip) { StepNoclip(dt); return; }
 
         // ---------- RIADENIE: uhol klesá s rýchlosťou, vracia sa samo ----------
@@ -741,16 +740,17 @@ public partial class PlayerVehicle : Node3D
 
     private void StepNoclip(float dt)
     {
-        float spd = 14 * (Input.IsPhysicalKeyPressed(Key.E) ? 3 : 1) * dt;
-        float vsp = 12 * (Input.IsPhysicalKeyPressed(Key.E) ? 3 : 1) * dt;
+        bool fast = Input.IsActionPressed(GameInput.RadioNext);
+        float spd = 14 * (fast ? 3 : 1) * dt;
+        float vsp = 12 * (fast ? 3 : 1) * dt;
         float fx = Mathf.Sin(Heading), fz = Mathf.Cos(Heading);
         float rx = -fz, rz = fx;
-        if (Input.IsPhysicalKeyPressed(Key.W) || Input.IsPhysicalKeyPressed(Key.Up)) { X += fx * spd; Z += fz * spd; }
-        if (Input.IsPhysicalKeyPressed(Key.S) || Input.IsPhysicalKeyPressed(Key.Down)) { X -= fx * spd; Z -= fz * spd; }
-        if (Input.IsPhysicalKeyPressed(Key.D) || Input.IsPhysicalKeyPressed(Key.Right)) { X += rx * spd; Z += rz * spd; }
-        if (Input.IsPhysicalKeyPressed(Key.A) || Input.IsPhysicalKeyPressed(Key.Left)) { X -= rx * spd; Z -= rz * spd; }
-        if (Input.IsPhysicalKeyPressed(Key.Space)) Y += vsp;
-        if (Input.IsPhysicalKeyPressed(Key.Shift)) Y -= vsp;
+        if (Input.IsActionPressed(GameInput.Accel)) { X += fx * spd; Z += fz * spd; }
+        if (Input.IsActionPressed(GameInput.Brake)) { X -= fx * spd; Z -= fz * spd; }
+        if (Input.IsActionPressed(GameInput.SteerRight)) { X += rx * spd; Z += rz * spd; }
+        if (Input.IsActionPressed(GameInput.SteerLeft)) { X -= rx * spd; Z -= rz * spd; }
+        if (Input.IsActionPressed(GameInput.Jump)) Y += vsp;
+        if (Input.IsActionPressed(GameInput.Sprint)) Y -= vsp;
         Y = Mathf.Clamp(Y, -25, 400);
         X = Mathf.Clamp(X, HeightsBounds.X, HeightsBounds.Z);
         Z = Mathf.Clamp(Z, HeightsBounds.Y, HeightsBounds.W);

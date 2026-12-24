@@ -116,12 +116,10 @@ public partial class OnFoot : Node
     {
         if (!Active || _car == null) return;
 
-        float f = (Input.IsPhysicalKeyPressed(Key.W) || Input.IsPhysicalKeyPressed(Key.Up) ? 1 : 0)
-                - (Input.IsPhysicalKeyPressed(Key.S) || Input.IsPhysicalKeyPressed(Key.Down) ? 1 : 0);
-        float r = (Input.IsPhysicalKeyPressed(Key.D) || Input.IsPhysicalKeyPressed(Key.Right) ? 1 : 0)
-                - (Input.IsPhysicalKeyPressed(Key.A) || Input.IsPhysicalKeyPressed(Key.Left) ? 1 : 0);
-        bool run = Input.IsPhysicalKeyPressed(Key.Shift);
-        bool jump = Input.IsPhysicalKeyPressed(Key.Space);
+        float f = Input.GetActionStrength(GameInput.Accel) - Input.GetActionStrength(GameInput.Brake);
+        float r = Input.GetActionStrength(GameInput.SteerRight) - Input.GetActionStrength(GameInput.SteerLeft);
+        bool run = Input.IsActionPressed(GameInput.Sprint);
+        bool jump = Input.IsActionPressed(GameInput.Jump);
 
         // Konvencia webovej verzie (src/game/onfoot.js): foot.yaw = car.h,
         // pohyb je (sin yaw, cos yaw) a kamera sa otáča o +PI (Godot/three

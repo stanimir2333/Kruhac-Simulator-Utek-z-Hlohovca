@@ -120,6 +120,10 @@ public partial class MissionManager : Node
         BuildMarker();
         if (RigJa != null) RigJa.Visible = false;
         if (RigPeter != null) RigPeter.Visible = false;
+        // načítaj splnené misie z uloženého progresu (user://kruhac_progress.cfg)
+        for (int i = 0; i < Completed.Length && i < ProgressSave.MissionCount; i++)
+            Completed[i] = ProgressSave.MissionDone[i];
+        FreeRoamUnlocked = ProgressSave.AllMissionsDone();
     }
 
     // ================= VEREJNÉ API =================
@@ -237,6 +241,7 @@ public partial class MissionManager : Node
     private void Complete(int nextMission, string toast)
     {
         Completed[Active] = true;
+        ProgressSave.SetMissionDone(Active);
         Hud?.Toast("MISIA SPLNENÁ · " + toast);
         GD.Print($"[kampaň] splnené: {Missions[Active].Name}");
         int done = Active;
