@@ -286,6 +286,8 @@ public static class VegetationBuilder
 
         bark.GenerateNormals();
         leaf.GenerateNormals();
+        // tangenty pre normálovú mapu kôry (UV aj normály sú nastavené)
+        bark.GenerateTangents();
         return new Archetype
         {
             Bark = bark.Commit(),
@@ -430,6 +432,7 @@ public static class VegetationBuilder
         Tier(leaf, 5.15f, 1.95f, 0.62f, 5.9f);
         bark.GenerateNormals();
         leaf.GenerateNormals();
+        bark.GenerateTangents();
         return new Archetype { Bark = bark.Commit(), Leaves = leaf.Commit(), CrownR = 1.6f, Height = 7.9f };
     }
 

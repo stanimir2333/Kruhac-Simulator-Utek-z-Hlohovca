@@ -11,6 +11,7 @@ uniform vec3 sun_color : source_color = vec3(1.0, 0.94, 0.82);
 uniform float sun_energy = 1.0;
 uniform float flow = 0.55;
 uniform float ripple_strength = 0.34;
+uniform float rain = 0.0;
 
 varying vec3 world_pos;
 varying mat3 view_basis;
@@ -30,6 +31,22 @@ void fragment() {
     vec3 n2 = texture(ripple_tex, uv2).rgb * 2.0 - 1.0;
     vec3 n3 = texture(ripple_tex, uv3).rgb * 2.0 - 1.0;
     vec2 ripple = (n1.xy + n2.xy) * 0.42 + n3.xy * 0.16;
+
+    // krúžky dažďa: v každej bunke jeden náhodný zdroj, ktorý sa roztvára a tlmí
+    if (rain > 0.001) {
+        vec2 ruv = world_pos.xz * 0.32;
+        vec2 cell = floor(ruv);
+        vec2 lf = fract(ruv) - 0.5;
+        float rnd = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+        float phase = fract(TIME * 1.35 + rnd);
+        vec2 ctr = (vec2(fract(rnd * 13.7), fract(rnd * 7.3)) - 0.5) * 0.55;
+        vec2 dv = lf - ctr;
+        float rad = length(dv);
+        float ring = sin((rad - phase * 0.42) * 46.0) * (1.0 - phase)
+                     * smoothstep(0.5, 0.0, rad) * smoothstep(0.05, 0.18, phase);
+        ripple += (dv / max(rad, 0.001)) * ring * 0.16 * rain;
+    }
+
     vec3 wn = normalize(vec3(ripple.x * ripple_strength, 1.0, ripple.y * ripple_strength));
     NORMAL = normalize(view_basis * wn);
 
@@ -65,7 +82,7 @@ void fragment() {
     float spec = pow(max(dot(NORMAL, half_v), 0.0), 140.0) * min(sun_energy, 1.2);
 
     ALBEDO = col;
-    ROUGHNESS = mix(mix(0.08, 0.24, fade), 0.78, foam);
+    ROUGHNESS = mix(mix(0.08, 0.24, fade), 0.78, foam) + rain * 0.05;
     METALLIC = 0.0;
     SPECULAR = 0.65;
     ALPHA = clamp(mix(0.68, 0.96, fade) + fres * 0.18 + foam * 0.28, 0.0, 0.98);

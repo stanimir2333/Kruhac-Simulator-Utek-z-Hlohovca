@@ -135,6 +135,8 @@ public sealed class ChunkBatch
             var center = _centers[kv.Key];
             // vrcholy sú už lokálne (Vert odčítava center) — commit bez ďalšieho posunu,
             // inak by mesh skončil posunutý o celý center bunky bokom
+            // tangenty pre normálové mapy (cesty, chodníky, koľajnice)
+            kv.Value.GenerateTangents();
             var mesh = kv.Value.Commit();
             if (mesh == null || mesh.GetSurfaceCount() == 0) continue;
             var mi = new MeshInstance3D

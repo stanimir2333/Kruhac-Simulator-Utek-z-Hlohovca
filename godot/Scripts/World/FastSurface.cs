@@ -20,6 +20,7 @@ public sealed class FastSurface
     private Vector2 _uv;
     private Color _color = Colors.White;
     private bool _hasColors;
+    private bool _wantTangents;
 
     public FastSurface(int capacity = 0)
     {
@@ -33,6 +34,10 @@ public sealed class FastSurface
     public int VertexCount => _verts.Count;
 
     public void Begin(Mesh.PrimitiveType type) { }
+
+    /// <summary>Požiada o výpočet tangentov pri ToMesh (normálové mapy
+    /// fasád a striech potrebujú tangentový bazis). Vyžaduje normály a UV.</summary>
+    public void GenerateTangents() => _wantTangents = true;
 
     public void SetNormal(Vector3 n) => _normal = n;
     public void SetUV(Vector2 uv) => _uv = uv;
@@ -100,6 +105,47 @@ public sealed class FastSurface
         arrays[(int)Mesh.ArrayType.TexUV] = uvs;
         if (colors != null) arrays[(int)Mesh.ArrayType.Color] = colors;
         arrays[(int)Mesh.ArrayType.Index] = indices;
+        if (_wantTangents)
+        {
+            // tangenty z trojuholníkov (rovnaký výsledok ako SurfaceTool.
+            // GenerateTangents, ale bez P/Invoke na každý vrchol)
+            var tan = new Vector3[n];
+            var bitan = new Vector3[n];
+            for (int t = 0; t + 2 < indices.Length; t += 3)
+            {
+                int i0 = indices[t], i1 = indices[t + 1], i2 = indices[t + 2];
+                if (i0 < 0 || i0 >= n || i1 < 0 || i1 >= n || i2 < 0 || i2 >= n) continue;
+                Vector3 e1 = verts[i1] - verts[i0];
+                Vector3 e2 = verts[i2] - verts[i0];
+                Vector2 d1 = uvs[i1] - uvs[i0];
+                Vector2 d2 = uvs[i2] - uvs[i0];
+                float det = d1.X * d2.Y - d2.X * d1.Y;
+                if (Mathf.Abs(det) < 1e-8f) continue;
+                float inv = 1f / det;
+                Vector3 sd = (e1 * d2.Y - e2 * d1.Y) * inv;
+                Vector3 td = (e2 * d1.X - e1 * d2.X) * inv;
+                tan[i0] += sd; tan[i1] += sd; tan[i2] += sd;
+                bitan[i0] += td; bitan[i1] += td; bitan[i2] += td;
+            }
+            var tans = new float[n * 4];
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 nrm = normals[i];
+                Vector3 tv = tan[i] - nrm * nrm.Dot(tan[i]);
+                if (tv.LengthSquared() < 1e-10f)
+                {
+                    tv = nrm.Cross(Mathf.Abs(nrm.Y) < 0.9f ? Vector3.Up : Vector3.Right);
+                    if (tv.LengthSquared() < 1e-10f) tv = Vector3.Right;
+                }
+                tv = tv.Normalized();
+                float w = nrm.Cross(tv).Dot(bitan[i]) < 0f ? -1f : 1f;
+                tans[i * 4] = tv.X;
+                tans[i * 4 + 1] = tv.Y;
+                tans[i * 4 + 2] = tv.Z;
+                tans[i * 4 + 3] = w;
+            }
+            arrays[(int)Mesh.ArrayType.Tangent] = tans;
+        }
         var mesh = new ArrayMesh();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
         _verts.Clear();
@@ -107,6 +153,7 @@ public sealed class FastSurface
         _uvs.Clear();
         _colors.Clear();
         _indices.Clear();
+        _wantTangents = false;
         return mesh;
     }
 }

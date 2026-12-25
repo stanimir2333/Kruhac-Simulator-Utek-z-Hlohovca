@@ -69,6 +69,13 @@ public static class WaterBuilder
         _waterMat.SetShaderParameter("sky_tint", skyTint);
     }
 
+    /// <summary>Dážď: na hladine pribudnú drobné krúžky a mierne vzrastie drsnosť.</summary>
+    public static void SetRain(bool on)
+    {
+        if (_waterMat == null) return;
+        _waterMat.SetShaderParameter("rain", on ? 1f : 0f);
+    }
+
     private static ShaderMaterial BuildMaterial()
     {
         var shader = GD.Load<Shader>("res://Shaders/water.gdshader");

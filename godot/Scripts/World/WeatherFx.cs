@@ -11,15 +11,13 @@ public partial class WeatherFx : Node3D
 {
     private CpuParticles3D _snow, _rain, _leaves;
     private ShaderMaterial _terrainMat;
-    private Godot.Environment _env;
     private float _snowAmount;
     public float SnowAmount => _snowAmount;
     public bool Raining { get; private set; }
 
-    public void Init(Node3D parent, ShaderMaterial terrainMat, Godot.Environment env)
+    public void Init(Node3D parent, ShaderMaterial terrainMat)
     {
         _terrainMat = terrainMat;
-        _env = env;
 
         _snow = MakeParticles(parent, "Sneh", 900, 9f,
             new Vector3(60, 26, 60), new Vector3(0, -2.1f, 0), 18,
@@ -87,15 +85,10 @@ public partial class WeatherFx : Node3D
         _terrainMat?.SetShaderParameter("wetness", wet);
         GrassSystem.SetWetness(wet);
         RoadBuilder.SetWetness(wet);
-        if (_env != null)
-        {
-            float dist = GameConfig.RenderDistance;
-            _env.FogDepthBegin = on ? dist * 0.06f : dist * 0.12f;
-            _env.FogDepthEnd = on ? dist * 0.58f : dist * 0.95f;
-            _env.FogDensity = on ? 0.0045f : 2.2f / dist;
-            _env.FogLightColor = on ? new Color(0.46f, 0.52f, 0.58f) : new Color(0.68f, 0.76f, 0.84f);
-            _env.VolumetricFogDensity = on ? 0.0038f : 0.0012f;
-        }
+        WaterBuilder.SetRain(on);
+        // hmlu a jej hustotu rieši SkyEnvironment (rešpektuje kvalitu aj doľah);
+        // Main.ApplyDayPhase k nej každú snímku mieša farbu podľa fázy dňa
+        SkyEnvironment.SetStorm(on);
     }
 
     public void Update(float dt, Vector3 focus)

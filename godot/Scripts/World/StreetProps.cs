@@ -11,21 +11,106 @@ namespace Kruhac;
 /// </summary>
 public static class StreetProps
 {
+    private const int LightPoolSize = 12;
     private static StandardMaterial3D _lensMat;
+    private static StandardMaterial3D _signMat;
     private static float _lastNight = -1f;
+    private static float _night;
+    private static float _lightTimer;
+    private static OmniLight3D[] _lightPool;
+    // svetové pozície LED modulov lámp (stred ramena ~7,3 m nad zemou)
+    private static readonly List<Vector3> _lampLights = new();
+    private static readonly int[] _pickedLamp = new int[LightPoolSize];
+    private static readonly bool[] _lampUsed = new bool[512];
 
-    /// <summary>Nastaví jas lámp verejného osvetlenia (deň = jemné sklo, noc = teplý jantár).</summary>
+    /// <summary>Nastaví jas lámp a značiek (deň = jemné sklo, noc = teplý jantár).</summary>
     public static void SetNight(float night)
     {
         night = Mathf.Clamp(night, 0f, 1f);
+        _night = night;
         if (_lensMat == null || Mathf.Abs(night - _lastNight) < 0.005f) return;
         _lastNight = night;
-        _lensMat.EmissionEnergyMultiplier = Mathf.Lerp(0.15f, 3.6f, night);
+        _lensMat.EmissionEnergyMultiplier = Mathf.Lerp(0.15f, 4.2f, night);
         _lensMat.AlbedoColor = new Color(0.86f, 0.88f, 0.86f).Lerp(new Color(1f, 0.90f, 0.68f), night);
+        // dopravné značky v noci jemne presvitajú (retroreflexná fólia v svetlách áut)
+        if (_signMat != null)
+            _signMat.EmissionEnergyMultiplier = night * 0.16f;
+    }
+
+    /// <summary>Bazén skutočných OmniLight3D pre najbližšie pouličné lampy okolo
+    /// kamery — v noci osvetľujú cestu, chodník a okolie bez tieňov. Počet
+    /// svetiel škáluje podľa kvality (0 na najnižšej) a poloha sa obnovuje
+    /// ~5× za sekundu, takže 128 lámp stojí len niekoľko svetiel v klastri.</summary>
+    public static void UpdateLights(float dt, Vector3 camPos, float quality)
+    {
+        if (_lightPool == null || _lampLights.Count == 0) return;
+        _lightTimer -= dt;
+        if (_lightTimer > 0f) return;
+        _lightTimer = 0.18f;
+
+        int want = quality < 0.20f ? 0
+                 : quality < 0.45f ? 3
+                 : quality < 0.65f ? 6
+                 : quality < 0.85f ? 8 : 12;
+        if (GameConfig.Mobile) want = Mathf.Min(want, 6);
+        if (_night <= 0.02f) want = 0;
+        int count = Mathf.Min(want, _lightPool.Length);
+        int lamps = Mathf.Min(_lampLights.Count, _lampUsed.Length);
+
+        if (count == 0)
+        {
+            for (int k = 0; k < _lightPool.Length; k++)
+            {
+                if (!_lightPool[k].Visible) continue;
+                _lightPool[k].Visible = false;
+                _lightPool[k].LightEnergy = 0f;
+            }
+            return;
+        }
+
+        for (int i = 0; i < lamps; i++) _lampUsed[i] = false;
+        const float maxDist2 = 82f * 82f;
+        int found = 0;
+        for (int k = 0; k < count; k++)
+        {
+            int best = -1;
+            float bestD = maxDist2;
+            for (int i = 0; i < lamps; i++)
+            {
+                if (_lampUsed[i]) continue;
+                float d = _lampLights[i].DistanceSquaredTo(camPos);
+                if (d < bestD) { bestD = d; best = i; }
+            }
+            if (best < 0) break;
+            _lampUsed[best] = true;
+            _pickedLamp[found++] = best;
+        }
+
+        for (int k = 0; k < _lightPool.Length; k++)
+        {
+            var l = _lightPool[k];
+            if (k >= found)
+            {
+                if (l.Visible) l.Visible = false;
+                l.LightEnergy = 0f;
+                continue;
+            }
+            int idx = _pickedLamp[k];
+            l.GlobalPosition = _lampLights[idx];
+            // jemne odlišný príkon lámp (skutočné LED svietidlá nie sú rovnaké)
+            float perf = 0.90f + 0.10f * Mathf.Sin(idx * 12.9898f);
+            l.LightEnergy = _night * 5.4f * perf;
+            l.Visible = true;
+        }
     }
 
     public static void Build(HeightField hf, RoutePath route, Node3D parent)
     {
+        _lampLights.Clear();
+        _lightPool = null;
+        _night = 0f;
+        _lastNight = -1f;
+        _lightTimer = 0f;
         float len = route.Length;
         if (len < 60f) return;
 
@@ -42,9 +127,34 @@ public static class StreetProps
             var basis = new Basis(Vector3.Up, side > 0 ? h : h + Mathf.Pi);
             lampXf.Add(new Transform3D(basis, new Vector3(p.X, y, p.Y)));
             lensXf.Add(new Transform3D(basis, new Vector3(p.X, y, p.Y)));
+            _lampLights.Add(new Vector3(p.X, y, p.Y) + basis * new Vector3(1.79f, 7.36f, 0f));
         }
         parent.AddChild(Instances("Pouličné osvetlenie", BuildLamp(), lampXf, MetalMat(), false));
         parent.AddChild(Instances("Svetlá lámp", BuildLampLens(), lensXf, LensMat(), false));
+
+        // bazén skutočných svetiel lámp (v noci ich UpdateLights prepína podľa kamery)
+        var poolRoot = new Node3D { Name = "Svetlá lámp (bazén)" };
+        parent.AddChild(poolRoot);
+        _lightPool = new OmniLight3D[LightPoolSize];
+        for (int i = 0; i < LightPoolSize; i++)
+        {
+            var l = new OmniLight3D
+            {
+                Name = $"LampaSvetlo{i}",
+                Visible = false,
+                ShadowEnabled = false,
+                OmniRange = 25f,
+                OmniAttenuation = 1.25f,
+                LightColor = new Color(1.0f, 0.78f, 0.48f),
+                LightEnergy = 0f,
+                LightSpecular = 0.55f,
+                LightIndirectEnergy = 1.0f,
+                // jemná žiara v hmle okolo lampy (volumetrické svetelné kužele)
+                LightVolumetricFogEnergy = 1.35f,
+            };
+            poolRoot.AddChild(l);
+            _lightPool[i] = l;
+        }
 
         // ---------- dopravné značky ----------
         var signXf = new List<Transform3D>();
@@ -431,16 +541,24 @@ public static class StreetProps
 
     private static StandardMaterial3D SignMat()
     {
+        var tex = AssetTextures.SpeedSign();
         var m = new StandardMaterial3D
         {
-            AlbedoTexture = AssetTextures.SpeedSign(),
+            AlbedoTexture = tex,
             Roughness = 0.42f,
             Metallic = 0.10f,
             Transparency = BaseMaterial3D.TransparencyEnum.AlphaScissor,
             AlphaScissorThreshold = 0.5f,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            // v noci značka mierne presvitá (SetNight riadi intenzitu)
+            EmissionEnabled = true,
+            Emission = Colors.White,
+            EmissionTexture = tex,
+            EmissionOperator = BaseMaterial3D.EmissionOperatorEnum.Multiply,
+            EmissionEnergyMultiplier = 0f,
         };
-        m.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmaps;
+        m.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic;
+        _signMat = m;
         return m;
     }
 }

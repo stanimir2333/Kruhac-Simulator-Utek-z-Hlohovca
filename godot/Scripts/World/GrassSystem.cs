@@ -180,15 +180,15 @@ public static class GrassSystem
 
                 // farebná variácia zladená s jasom terénu (presný stred medzi tmavou a svetlou lúkou)
                 float tone = ((h >> 24) & 0xFF) / 255f;
-                // lineárne farby — 0,40..0,62 predtým svietilo ako neón proti
-                // lineárnej albede terénu (~0,09); 0,48..0,68 je prirodzená lúka
+                // lineárne farby zladené s albedom terénu po ACES (svetlejšie
+                // trsy predtým v noci svietili ako neón proti tmavej lúke)
                 Color col;
                 if (tone < 0.55f)
-                    col = new Color(0.30f, 0.44f, 0.20f).Lerp(new Color(0.36f, 0.48f, 0.23f), tone / 0.55f);
+                    col = new Color(0.22f, 0.32f, 0.15f).Lerp(new Color(0.27f, 0.35f, 0.17f), tone / 0.55f);
                 else if (tone < 0.85f)
-                    col = new Color(0.36f, 0.48f, 0.23f).Lerp(new Color(0.42f, 0.46f, 0.23f), (tone - 0.55f) / 0.30f);
+                    col = new Color(0.27f, 0.35f, 0.17f).Lerp(new Color(0.33f, 0.34f, 0.18f), (tone - 0.55f) / 0.30f);
                 else
-                    col = new Color(0.52f, 0.44f, 0.24f); // prirodzené teplé suchšie trsy
+                    col = new Color(0.40f, 0.34f, 0.19f); // prirodzené teplé suchšie trsy
 
                 _grassMm.SetInstanceColor(written, col);
                 written++;

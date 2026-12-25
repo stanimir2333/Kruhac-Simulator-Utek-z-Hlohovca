@@ -164,11 +164,12 @@ public partial class SettingsPanel : CanvasLayer
     private void GfxLabel()
     {
         float q = GameConfig.GraphicsQuality;
-        _gfxSub.Text = q < 0.05f ? "Najrýchlejšie: žiadne odrazy, krátke tiene, bez volumetrickej hmly"
-            : q < 0.35f ? "Nízka: krátke odrazy, menej tienenia okolia"
-            : q < 0.65f ? "Stredná: odrazy na vode (sonda), mäkké tienenie okolia"
-            : q < 0.9f ? "Vysoká: dlhé SSR odrazy, SSIL osvetlenie, tiene až do diaľky"
-            : "Extrémna: zrkadlová voda, globálne osvetlenie SDFGI, najdlhšie odrazy";
+        _gfxSub.Text = q < 0.2f ? "Najrýchlejšie: bez odrazov a hmly, bez SSAO, krátke tiene"
+            : q < 0.25f ? "Veľmi nízka: krátke tiene, bez SSAO, odrazov a hmly"
+            : q < 0.45f ? "Nízka: SSAO tienenie, bez SSR odrazov a volumetrickej hmly"
+            : q < 0.55f ? "Stredná: SSR odrazy a objemová hmla, bez sondy odrazov"
+            : q < 0.9f ? "Vysoká: SSIL osvetlenie, sonda odrazov, mäkké tiene do diaľky"
+            : "Extrémna: SDFGI globálne osvetlenie, najdlhšie odrazy, SoftUltra tiene";
     }
 
     public void Toggle() { if (Open) Close(); else OpenPanel(); }

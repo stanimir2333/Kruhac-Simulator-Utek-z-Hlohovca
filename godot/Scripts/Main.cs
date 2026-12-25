@@ -43,7 +43,9 @@ public partial class Main : Node3D
     private DirectionalLight3D _sun;
     private DirectionalLight3D _moon;
     private Godot.Environment _env;
-    private ProceduralSkyMaterial _skyMat;
+    private ShaderMaterial _skyMat;
+    private float _lastSkyT = -99f;
+    private bool _lastSkyStorm;
     private AudioStreamPlayer _thunder;
 
     private Vector3 _camPos;
@@ -89,7 +91,7 @@ public partial class Main : Node3D
         BootStep("mriežka");
 
         (_sun, _moon, _env) = SkyEnvironment.Build(this);
-        _skyMat = (ProceduralSkyMaterial)_env.Sky.SkyMaterial;
+        _skyMat = SkyEnvironment.SkyMaterial;
         var terrainMesh = TerrainBuilder.Build(Heights, this);
         BootStep("terén");
         _terrainMat = terrainMesh?.MaterialOverride as ShaderMaterial;
@@ -227,7 +229,7 @@ public partial class Main : Node3D
         _garage.Init(_player, _hud);
         _weather = new WeatherFx();
         AddChild(_weather);
-        _weather.Init(this, _terrainMat, _env);
+        _weather.Init(this, _terrainMat);
         _bridgeLights = new BridgeLights();
         AddChild(_bridgeLights);
         _bridgeLights.Init(Heights, Route, this);
@@ -279,6 +281,12 @@ public partial class Main : Node3D
             if (arg == "--shottent") { _shotMode = true; _shotKind = 12; StartGame(); }
             if (arg == "--shotped") { _shotMode = true; _shotKind = 31; StartGame(); }
             if (arg == "--shotprops") { _shotMode = true; _shotKind = 32; StartGame(); }
+            if (arg == "--shotnight")
+            {
+                _shotMode = true; _shotKind = 33; StartGame();
+                WarpToS(Route.NearestS(new Vector2(0, 0)));
+                _dayTime = 0.5f; _timeFreeze = true; ApplyDayPhase(0.5f);
+            }
             if (arg == "--drive")
             {
                 _player.DebugDrive = true;
@@ -589,6 +597,7 @@ public partial class Main : Node3D
         {
             GrassSystem.Update(_camera.GlobalPosition, q);
             GrassSystem.UpdateFlowerFocus(_camera.GlobalPosition);
+            StreetProps.UpdateLights(dt, _camera.GlobalPosition, q);
         }
         if (_touch != null)
         {
@@ -731,6 +740,11 @@ public partial class Main : Node3D
                 _camera.LookAt(new Vector3(sp.X, sy + 1.45f, sp.Y));
                 _camera.Fov = 56f;
             }
+            if (_shotKind == 33)
+            {
+                // nočný záber: osvetlenie ulice, lampy, okná a obloha
+                _hud.Visible = false;
+            }
             if (_shotTime >= 4f)
             {
                 GD.Print($"[shot] hráč {_player.X:F1},{_player.Y:F1},{_player.Z:F1} heading {_player.Heading:F2} · rýchlosť {_player.Kmh:F1} km/h · kolízie {_player.CollisionHits} · kamera {_camera.Position}");
@@ -753,6 +767,7 @@ public partial class Main : Node3D
                     23 => "/tmp/opencode/kruhac_hud.png",
                     31 => "/tmp/opencode/kruhac_ped.png",
                     32 => "/tmp/opencode/kruhac_props.png",
+                    33 => "/tmp/opencode/kruhac_night.png",
                     _ => "/tmp/opencode/kruhac_shot.png",
                 };
                 img.SavePng(file);
@@ -765,8 +780,8 @@ public partial class Main : Node3D
     private void UpdateCamera(float dt)
     {
         if (_player == null || _camera == null) return;
-        // snímkové režimy 7+ majú vlastnú kameru — UpdateCamera by ju prepísal
-        if (_shotMode && _shotKind >= 7) return;
+        // snímkové režimy 7..32 majú vlastnú kameru — UpdateCamera by ju prepísal
+        if (_shotMode && _shotKind >= 7 && _shotKind <= 32) return;
         if (_onfoot != null && _onfoot.Active) return; // kameru drží peší režim
         if (_cutscene != null && _cutscene.Playing) return; // kameru drží cutscéna
         Vector3 carPos = new(_player.X, _player.Y, _player.Z);
@@ -1042,25 +1057,64 @@ public partial class Main : Node3D
             _moon.LightEnergy = night * night * 0.42f;
             _moon.RotationDegrees = new Vector3(-28f - 30f * night, 318f + t * 360f, 0);
         }
-        _env.AmbientLightEnergy = 0.27f + Mathf.Max(0, elev) * 0.60f;
-        _env.BackgroundEnergyMultiplier = 0.08f + Mathf.Clamp(elev + 0.2f, 0, 1) * 0.84f;
-        Color dayFog = new(0.56f, 0.68f, 0.82f), nightFog = new(0.025f, 0.04f, 0.08f);
-        _env.FogLightColor = nightFog.Lerp(dayFog, Mathf.Clamp(elev + 0.15f, 0, 1));
-        if (_skyMat != null)
+        _env.AmbientLightEnergy = 0.30f + Mathf.Max(0, elev) * 0.58f;
+        _env.BackgroundEnergyMultiplier = 0.10f + Mathf.Clamp(elev + 0.2f, 0, 1) * 0.86f;
+
+        // ---------- hmla: farba deň/noc + búrka (hustotu rieši SkyEnvironment) ----------
+        Color dayFog = new(0.56f, 0.68f, 0.82f), nightFog = new(0.022f, 0.036f, 0.075f);
+        Color fogCol = nightFog.Lerp(dayFog, Mathf.Clamp(elev + 0.15f, 0, 1));
+        if (SkyEnvironment.Storm)
+            fogCol = fogCol.Lerp(new Color(0.08f, 0.10f, 0.13f).Lerp(new Color(0.40f, 0.45f, 0.50f), Mathf.Clamp(elev + 0.2f, 0, 1)), 0.72f);
+        _env.FogLightColor = fogCol;
+
+        // ---------- obloha: farby podľa fázy dňa (sky.gdshader) ----------
+        float dayMix = Mathf.Clamp(elev + 0.1f, 0f, 1f);
+        float duskBand = Mathf.Clamp(1f - Mathf.Abs(elev - 0.06f) * 4.5f, 0f, 1f);
+        Color dayTop = new(0.15f, 0.34f, 0.68f);
+        Color dayHor = new(0.64f, 0.76f, 0.89f);
+        Color sunsetHor = new(0.90f, 0.56f, 0.36f);
+        Color skyTop = new Color(0.012f, 0.022f, 0.07f).Lerp(dayTop, dayMix);
+        Color skyHor = new Color(0.045f, 0.065f, 0.13f)
+            .Lerp(dayHor, Mathf.Clamp(elev + 0.15f, 0f, 1f))
+            .Lerp(sunsetHor, duskBand * 0.65f);
+        Color groundCol = new Color(0.06f, 0.075f, 0.065f).Lerp(new Color(0.20f, 0.24f, 0.17f), dayMix);
+        Vector3 toSun = _sun.GlobalTransform.Basis.Z;
+        Vector3 toMoon = _moon != null ? _moon.GlobalTransform.Basis.Z : -toSun;
+
+        // Voda: odrazy a lesk sa synchronizujú každú snímku (lacné)
+        WaterBuilder.SetSunInfo(toSun, _sun.LightColor, _sun.LightEnergy, skyHor);
+
+        // Sky shader: uniformy prepisuj len po kvantovaní fázy dňa (~1× za
+        // sekundu), aby sa radiačná mapa neprepočítavala každú snímku.
+        float skyDelta = Mathf.Abs(Mathf.PosMod(t - _lastSkyT + 0.5f, 1f) - 0.5f);
+        bool stormChanged = _lastSkyStorm != SkyEnvironment.Storm;
+        if (_skyMat != null && (skyDelta > 0.0015f || stormChanged))
         {
-            Color dayTop = new(0.15f, 0.34f, 0.68f);
-            Color dayHor = new(0.64f, 0.76f, 0.89f);
-            Color sunsetHor = new(0.90f, 0.56f, 0.36f);
-            float dayMix = Mathf.Clamp(elev + 0.1f, 0f, 1f);
-            float duskBand = Mathf.Clamp(1f - Mathf.Abs(elev - 0.06f) * 4.5f, 0f, 1f);
-            _skyMat.SkyTopColor = new Color(0.015f, 0.025f, 0.08f).Lerp(dayTop, dayMix);
-            _skyMat.SkyHorizonColor = new Color(0.05f, 0.07f, 0.14f)
-                .Lerp(dayHor, Mathf.Clamp(elev + 0.15f, 0f, 1f))
-                .Lerp(sunsetHor, duskBand * 0.65f);
-            // synchronizácia odrazov a lesku vodnej hladiny
-            Vector3 toSun = _sun.GlobalTransform.Basis.Z;
-            WaterBuilder.SetSunInfo(toSun, _sun.LightColor, _sun.LightEnergy, _skyMat.SkyHorizonColor);
+            _lastSkyT = t;
+            _lastSkyStorm = SkyEnvironment.Storm;
+            float nightAmt = Mathf.Clamp((0.08f - elev) / 0.35f, 0f, 1f);
+            float sunsetAmt = Mathf.Clamp(1f - Mathf.Abs(elev - 0.02f) * 3.2f, 0f, 1f);
+            float starAmt = Mathf.Clamp((0.02f - elev) / 0.22f, 0f, 1f);
+            bool storm = SkyEnvironment.Storm;
+            Color cloudCol = new Color(0.78f, 0.83f, 0.90f)
+                .Lerp(new Color(0.86f, 0.56f, 0.40f), sunsetAmt * 0.55f)
+                .Lerp(new Color(0.07f, 0.09f, 0.14f), Mathf.Max(nightAmt * 0.85f, storm ? 0.35f : 0f));
+            _skyMat.SetShaderParameter("top_color", skyTop);
+            _skyMat.SetShaderParameter("horizon_color", skyHor);
+            _skyMat.SetShaderParameter("ground_color", groundCol);
+            _skyMat.SetShaderParameter("sunset_color", new Color(0.95f, 0.52f, 0.28f).Lerp(new Color(1f, 0.72f, 0.42f), dayMix * 0.5f));
+            _skyMat.SetShaderParameter("sun_dir", toSun);
+            _skyMat.SetShaderParameter("sun_color", _sun.LightColor);
+            _skyMat.SetShaderParameter("sun_energy", Mathf.Clamp(_sun.LightEnergy, 0f, 2f));
+            _skyMat.SetShaderParameter("moon_dir", toMoon);
+            _skyMat.SetShaderParameter("night_amount", nightAmt);
+            _skyMat.SetShaderParameter("sunset_amount", sunsetAmt);
+            _skyMat.SetShaderParameter("star_amount", starAmt);
+            _skyMat.SetShaderParameter("cloud_amount", storm ? 0.62f : 0.34f);
+            _skyMat.SetShaderParameter("cloud_color", cloudCol);
+            _skyMat.SetShaderParameter("cloud_dark", Mathf.Clamp(nightAmt * 0.8f + (storm ? 0.38f : 0f), 0f, 1f));
         }
+
         _isDay = elev > 0;
         // okná budov a pouličné lampy sa rozsvietia pri súmraku (deň = 0, noc = 1)
         float nightBlend = Mathf.Clamp((0.12f - elev) / 0.28f, 0f, 1f);

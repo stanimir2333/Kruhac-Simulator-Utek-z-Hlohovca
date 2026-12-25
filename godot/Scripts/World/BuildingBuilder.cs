@@ -34,12 +34,32 @@ public static class BuildingBuilder
         public Vector3 Center;   // stred bunky — origin výsledného MeshInstance3D
     }
 
-    private static readonly Dictionary<(int Zone, int Cx, int Cz), Batch> Batches = new();
-    // Materiály prevzorkované podľa zóny — držia sa staticky, aby ich
-    // SetNight() mohol v noci rozsvietiť bez prerábania celého sveta.
-    private static readonly StandardMaterial3D[] ZoneMats = new StandardMaterial3D[6];
+    private const int EmissionVariants = 3;
+    private static readonly Dictionary<(int Zone, int Variant, int Cx, int Cz), Batch> Batches = new();
+    // strechy nemajú emisiu — držia sa po jednej na zónu a bunku (nie 3× variant)
+    private static readonly Dictionary<(int Zone, int Cx, int Cz), Batch> RoofBatches = new();
+    // Materiály prevzorkované podľa zóny a variantu emisie okien — držia sa
+    // staticky, aby ich SetNight() mohol v noci rozsvietiť bez prerábania sveta.
+    private static readonly StandardMaterial3D[] ZoneMats = new StandardMaterial3D[6 * EmissionVariants];
     private static readonly StandardMaterial3D[] RoofMats = new StandardMaterial3D[6];
+    private static readonly float[] VariantEnergy = { 1.0f, 0.92f, 0.82f };
     private static float _night = -1f;
+
+    /// <summary>Deterministický variant osvetlenia okien pre budovu (0..2):
+    /// susedné paneláky/domy tak v noci nesvietia všetky rovnako.</summary>
+    private static int EmissionVariant(BuildingData b)
+    {
+        unchecked
+        {
+            uint h = (uint)((int)(b.ObBCenter.X * 7.3f) * 73856093 ^ (int)(b.ObBCenter.Y * 11.7f) * 19349663
+                            ^ (int)(b.Area * 3.1f) * 83492791);
+            h ^= h >> 13;
+            h *= 1274126177u;
+            h ^= h >> 16;
+            float r = (h & 0xFFFF) / 65535f;
+            return r < 0.48f ? 0 : (r < 0.80f ? 1 : 2);
+        }
+    }
 
     /// <summary>0 = deň (okná nesvietia), 1 = noc (teplé svetlo v oknách).
     /// Volá Main.ApplyDayPhase(); emisná mapa je súčasť povrchu fasády,
@@ -49,25 +69,44 @@ public static class BuildingBuilder
         night = Mathf.Clamp(night, 0f, 1f);
         if (Mathf.Abs(night - _night) < 0.002f) return;
         _night = night;
-        float energy = night * 2.2f;
         for (int z = 0; z < 6; z++)
-            if (ZoneMats[z] != null) ZoneMats[z].EmissionEnergyMultiplier = energy;
+            for (int v = 0; v < EmissionVariants; v++)
+            {
+                int idx = z * EmissionVariants + v;
+                if (ZoneMats[idx] != null)
+                    ZoneMats[idx].EmissionEnergyMultiplier = night * 1.65f * VariantEnergy[v];
+            }
     }
 
-    /// <summary>Vráti (a pri prvom použití založí) batch pre zónu + bunku.</summary>
-    private static Batch GetBatch(int zone, Vector2 pos)
+    /// <summary>Vráti (a pri prvom použití založí) batch pre zónu + variant + bunku.</summary>
+    private static Batch GetBatch(int zone, int variant, Vector2 pos)
     {
         int cx = Mathf.FloorToInt(pos.X / ChunkCell);
         int cz = Mathf.FloorToInt(pos.Y / ChunkCell);
-        var key = (zone, cx, cz);
+        var key = (zone, variant, cx, cz);
         if (Batches.TryGetValue(key, out var b)) return b;
         b = new Batch
         {
             Center = new Vector3((cx + 0.5f) * ChunkCell, 0f, (cz + 0.5f) * ChunkCell),
         };
         b.Walls.Begin(Mesh.PrimitiveType.Triangles);
-        b.Roofs.Begin(Mesh.PrimitiveType.Triangles);
         Batches[key] = b;
+        return b;
+    }
+
+    /// <summary>Batch pre strechy: zóna + bunka bez variantu emisie.</summary>
+    private static Batch GetRoofBatch(int zone, Vector2 pos)
+    {
+        int cx = Mathf.FloorToInt(pos.X / ChunkCell);
+        int cz = Mathf.FloorToInt(pos.Y / ChunkCell);
+        var key = (zone, cx, cz);
+        if (RoofBatches.TryGetValue(key, out var b)) return b;
+        b = new Batch
+        {
+            Center = new Vector3((cx + 0.5f) * ChunkCell, 0f, (cz + 0.5f) * ChunkCell),
+        };
+        b.Roofs.Begin(Mesh.PrimitiveType.Triangles);
+        RoofBatches[key] = b;
         return b;
     }
 
@@ -87,6 +126,7 @@ public static class BuildingBuilder
         BuildRouteGrid(route);
         int routeSkipped = 0;
         Batches.Clear();
+        RoofBatches.Clear();
         var collisionFaces = new List<Vector3>(map.Buildings.Count * 30);
 
         // tint je len jemný nádych — farbu fasády nesie textúra, nie dvojité
@@ -125,7 +165,8 @@ public static class BuildingBuilder
             float baseY = minY - 0.6f;
             float topY = baseY + hh;
 
-            var batch = GetBatch(zone, b.ObBCenter);
+            var batch = GetBatch(zone, EmissionVariant(b), b.ObBCenter);
+            var roofBatch = GetRoofBatch(zone, b.ObBCenter);
             Color tint = palette[(built + zone) % palette.Length];
             AppendWalls(batch.Walls, b, baseY, topY, tint, collisionFaces);
             // vstup: portál, schod a strieška na najdlhšej stene (nie pri halách)
@@ -139,22 +180,22 @@ public static class BuildingBuilder
             if (pitched && fill >= 0.75f)
             {
                 // takmer obdĺžnikový dom: sedlo/valba s presahom a rímsou
-                float rh = AppendPitchedRoof(batch.Roofs, b, topY, zone == 3 ? 0.55f : 0.42f);
-                AppendChimney(batch.Roofs, b, topY, rh);
+                float rh = AppendPitchedRoof(roofBatch.Roofs, b, topY, zone == 3 ? 0.55f : 0.42f);
+                AppendChimney(roofBatch.Roofs, b, topY, rh);
             }
             else if (pitched)
             {
                 // L-kové a inak členité domy: šikmá strecha z výškovej funkcie
                 // vzdialenosti od pôdorysu (valba) — OBB strecha by visela nad dvorom
-                AppendTentRoof(batch.Roofs, b, topY, zone == 3 ? 0.55f : 0.42f);
+                AppendTentRoof(roofBatch.Roofs, b, topY, zone == 3 ? 0.55f : 0.42f);
             }
             else
             {
-                AppendFlatRoof(batch.Roofs, b, topY, zone == 1 || zone >= 4);
-                AppendRoofProps(batch.Roofs, b, topY, zone);
+                AppendFlatRoof(roofBatch.Roofs, b, topY, zone == 1 || zone >= 4);
+                AppendRoofProps(roofBatch.Roofs, b, topY, zone);
             }
             // strojovňa výťahu na vysokých panelákoch
-            if (zone == 1 && hh >= 15f) AppendMachineRoom(batch.Roofs, b, topY);
+            if (zone == 1 && hh >= 15f) AppendMachineRoom(roofBatch.Roofs, b, topY);
 
             if (zone == 1 && hh >= 15) AppendBalconies(batch.Walls, b, baseY, topY, tint);
 
@@ -181,10 +222,17 @@ public static class BuildingBuilder
         foreach (var kv in Batches)
         {
             int z = kv.Key.Zone;
+            int v = kv.Key.Variant;
+            int idx = z * EmissionVariants + v;
             var b = kv.Value;
-            ZoneMats[z] ??= ZoneMaterial(z);
+            ZoneMats[idx] ??= ZoneMaterial(z, v);
+            drawn += AddChunk(parent, b, $"Budovy{v}", b.Walls, ZoneMats[idx]);
+        }
+        foreach (var kv in RoofBatches)
+        {
+            int z = kv.Key.Zone;
+            var b = kv.Value;
             RoofMats[z] ??= RoofMaterial(z);
-            drawn += AddChunk(parent, b, "Budovy", b.Walls, ZoneMats[z]);
             drawn += AddChunk(parent, b, "Strechy", b.Roofs, RoofMats[z]);
         }
 
@@ -210,6 +258,8 @@ public static class BuildingBuilder
     {
         int cx = Mathf.RoundToInt(b.Center.X / ChunkCell - 0.5f);
         int cz = Mathf.RoundToInt(b.Center.Z / ChunkCell - 0.5f);
+        // tangenty pre normálové mapy fasád a striech (UV aj normály už máme)
+        st.GenerateTangents();
         var mesh = CommitShifted(st, b.Center);
         if (mesh == null) return 0;
         var mi = new MeshInstance3D
@@ -882,7 +932,7 @@ public static class BuildingBuilder
     }
 
     // ---------- materiály ----------
-    private static StandardMaterial3D ZoneMaterial(int zone)
+    private static StandardMaterial3D ZoneMaterial(int zone, int variant)
     {
         var m = new StandardMaterial3D
         {
@@ -916,15 +966,17 @@ public static class BuildingBuilder
         // emisia okien: v noci fasády ožijú teplými oknami (SetNight)
         m.EmissionEnabled = true;
         m.Emission = Colors.White;
-        m.EmissionOperator = BaseMaterial3D.EmissionOperatorEnum.Add;
+        // Multiply = emisný štítok (okná) krát farba; Add by pripočítal bielu
+        // k celej stene a fasády by v noci vyhoreli do biela
+        m.EmissionOperator = BaseMaterial3D.EmissionOperatorEnum.Multiply;
         m.EmissionTexture = zone switch
         {
-            1 => AssetTextures.PanelEmission(512),
-            0 => AssetTextures.HouseEmission(512),
-            3 => AssetTextures.CivicEmission(512),
-            4 => AssetTextures.CivicEmission(512),
-            2 => AssetTextures.IndustrialEmission(512),
-            _ => AssetTextures.HouseEmission(512),
+            1 => AssetTextures.PanelEmission(512, variant),
+            0 => AssetTextures.HouseEmission(512, variant),
+            3 => AssetTextures.CivicEmission(512, variant),
+            4 => AssetTextures.CivicEmission(512, variant),
+            2 => AssetTextures.IndustrialEmission(512, variant),
+            _ => AssetTextures.HouseEmission(512, variant),
         };
         m.EmissionEnergyMultiplier = 0f;
         return m;

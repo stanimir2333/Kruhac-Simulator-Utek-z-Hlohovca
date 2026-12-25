@@ -3,8 +3,10 @@ using Godot;
 namespace Kruhac;
 
 /// <summary>
-/// Atmosféra: ProceduralSkyMaterial, ACES tonemapping, exponeciálna aj
-/// volumetrická hmla, Glow a smerové slnko s PCF soft tieňmi.
+/// Atmosféra: vlastná procedurálna obloha (sky.gdshader — slnko, mesiac,
+/// hviezdy, oblaky), ACES tonemapping s jemným farebným ladením, exponeciálna
+/// aj volumetrická hmla (jednotný fog kontrolér pre počasie + kvalitu),
+/// Glow a smerové slnko s PCF soft tieňmi.
 /// Navyše škáluje efekty podľa GameConfig.GraphicsQuality (0 = rýchle,
 /// 1 = extrém: dlhé SSR odrazy, SSIL, SDFGI, ReflectionProbe nad hráčom).
 /// </summary>
@@ -16,28 +18,31 @@ public static class SkyEnvironment
     private static Node3D _parent;
     private static ReflectionProbe _probe;
     private static MeshInstance3D _water;
+    private static ShaderMaterial _skyMat;
     private static float _appliedQ = -1f;
     private static float _appliedDist = -1f;
     private static Vector3 _probePos = new(1e9f, 0f, 0f);
+    private static bool _storm;
+
+    public static ShaderMaterial SkyMaterial => _skyMat;
+    public static bool Storm => _storm;
 
     public static (DirectionalLight3D Sun, DirectionalLight3D Moon, Godot.Environment Env) Build(Node3D parent)
     {
         _parent = parent;
-        var skyMat = new ProceduralSkyMaterial
+        _storm = false;
+        _appliedQ = -1f;
+        _appliedDist = -1f;
+        var shader = GD.Load<Shader>("res://Shaders/sky.gdshader");
+        _skyMat = new ShaderMaterial { Shader = shader };
+        var sky = new Sky
         {
-            // hlbšia modrá v zenite, teplejší opár pri obzore a zem ladená
-            // do farby lúk — obloha tak splýva s terénom bez tvrdej linky
-            SkyTopColor = new Color(0.15f, 0.34f, 0.68f),
-            SkyHorizonColor = new Color(0.64f, 0.76f, 0.89f),
-            SkyCurve = 0.12f,
-            SkyEnergyMultiplier = 0.94f,
-            GroundBottomColor = new Color(0.19f, 0.23f, 0.17f),
-            GroundHorizonColor = new Color(0.52f, 0.57f, 0.50f),
-            GroundCurve = 0.07f,
-            SunAngleMax = 14f,
-            SunCurve = 0.10f,
+            SkyMaterial = _skyMat,
+            // statický shader bez TIME — Incremental rozloží prepočet radiačnej
+            // mapy do viacerých snímok, takže zmena fázy dňa nespôsobí záseky
+            ProcessMode = Sky.ProcessModeEnum.Incremental,
+            RadianceSize = Sky.RadianceSizeEnum.Size256,
         };
-        var sky = new Sky { SkyMaterial = skyMat };
 
         var env = new Godot.Environment
         {
@@ -49,12 +54,10 @@ public static class SkyEnvironment
             AmbientLightSkyContribution = 0.72f,
             AmbientLightEnergy = 1.0f,
             ReflectedLightSource = Godot.Environment.ReflectionSource.Sky,
-            // AgX: prirodzenejší roll-off svetiel bez vyblednutých/neónových farieb
-            TonemapMode = Godot.Environment.ToneMapper.Agx,
-            TonemapExposure = 1.24f,
-            TonemapWhite = 5f,
-            TonemapAgxWhite = 5f,
-            TonemapAgxContrast = 1.10f,
+            // ACES: filmový kontrast a prirodzené podanie svetiel/odleskov
+            TonemapMode = Godot.Environment.ToneMapper.Aces,
+            TonemapExposure = 1.05f,
+            TonemapWhite = 6.0f,
 
             // priestorové tienenie: dostane hĺbku do zákutí, pod stromy a pod autá
             SsaoEnabled = true,
@@ -66,17 +69,17 @@ public static class SkyEnvironment
             SsaoSharpness = 0.98f,
             SsaoLightAffect = 0.55f,
 
-            // jemné farebné ladenie, aby HDR scéna nebola vyblednutá
+            // jemné farebné ladenie pre ACES (kontrast + sýtosť bez neónu)
             AdjustmentEnabled = true,
             AdjustmentBrightness = 1.0f,
-            AdjustmentContrast = 1.03f,
-            AdjustmentSaturation = 1.03f,
+            AdjustmentContrast = 1.07f,
+            AdjustmentSaturation = 1.08f,
 
             GlowEnabled = true,
-            GlowIntensity = 0.22f,
-            GlowStrength = 1.0f,
-            GlowBloom = 0.07f,
-            GlowHdrThreshold = 1.25f,
+            GlowIntensity = 0.38f,
+            GlowStrength = 1.15f,
+            GlowBloom = 0.10f,
+            GlowHdrThreshold = 1.05f,
 
             FogEnabled = true,
             // Depth hmla: do 12 % doľahu je čisto, na konci doľahu úplne hustá.
@@ -168,6 +171,15 @@ public static class SkyEnvironment
     /// <summary>Hladina z WaterBuilder — pre škálovanie odrazov podľa kvality.</summary>
     public static void SetWater(MeshInstance3D water) => _water = water;
 
+    /// <summary>Búrka/dážď: zhusťuje hmlu, ale stále rešpektuje kvalitu (volumetrická
+    /// hmla ostáva vypnutá pod q=0.45) a doľah z nastavení.</summary>
+    public static void SetStorm(bool on)
+    {
+        if (_storm == on) return;
+        _storm = on;
+        ApplyFog();
+    }
+
     /// <summary>
     /// Poll kvality grafiky: volá Main každý snímok. Zmena hodnoty prepíše
     /// nastavenia prostredia; poloha sondy nasleduje hráča vždy.
@@ -190,6 +202,46 @@ public static class SkyEnvironment
         ApplyDistance(GameConfig.RenderDistance);
     }
 
+    private static float CurrentQuality()
+        => _appliedQ >= 0f ? Mathf.Clamp(_appliedQ, 0f, 1f) : Mathf.Clamp(GameConfig.GraphicsQuality, 0f, 1f);
+
+    /// <summary>Jednotný fog kontrolér: deň/noc (Main), búrka (WeatherFx),
+    /// kvalita (volumetrická hmla) aj doľah idú cez jedno miesto.</summary>
+    private static void ApplyFog()
+    {
+        if (_env == null) return;
+        float q = CurrentQuality();
+        float distance = Mathf.Clamp(GameConfig.RenderDistance, GameConfig.MinRenderDistance, GameConfig.MaxRenderDistance);
+        _env.FogMode = Godot.Environment.FogModeEnum.Depth;
+        _env.FogDepthBegin = distance * (_storm ? 0.06f : 0.12f);
+        _env.FogDepthEnd = distance * (_storm ? 0.58f : 0.95f);
+        _env.FogDepthCurve = _storm ? 1.65f : 1.35f;
+        _env.FogDensity = _storm ? 0.0045f : 2.2f / distance;
+        _env.FogAerialPerspective = _storm ? 0.52f : 0.30f;
+        _env.FogSkyAffect = _storm ? 0.42f : 0.22f;
+
+        _env.VolumetricFogEnabled = q >= 0.45f;
+        _env.VolumetricFogDensity = (_storm ? 0.0034f : 0.0011f) * Mathf.Lerp(0.6f, 1.3f, q);
+        _env.VolumetricFogLength = Mathf.Min(160f, distance * 0.45f);
+    }
+
+    private static void ApplySunShadow()
+    {
+        if (_sun == null) return;
+        float q = CurrentQuality();
+        float distance = Mathf.Clamp(GameConfig.RenderDistance, GameConfig.MinRenderDistance, GameConfig.MaxRenderDistance);
+        // vždy prepočítaj z q a doľahu — žiadne trvalé zmenšovanie cez Min(current)
+        _sun.ShadowBlur = Mathf.Lerp(0.6f, 2.0f, q);
+        _sun.DirectionalShadowMaxDistance = Mathf.Min(Mathf.Lerp(150f, 460f, q), distance * 0.8f);
+        _sun.DirectionalShadowBlendSplits = true;
+        var fq = q < 0.25f ? RenderingServer.ShadowQuality.Hard
+               : q < 0.50f ? RenderingServer.ShadowQuality.SoftLow
+               : q < 0.75f ? RenderingServer.ShadowQuality.SoftMedium
+               : q < 0.95f ? RenderingServer.ShadowQuality.SoftHigh
+               : RenderingServer.ShadowQuality.SoftUltra;
+        RenderingServer.DirectionalSoftShadowFilterSetQuality(fq);
+    }
+
     /// <summary>Doľah/hmla zo settings: hmla zhustne presne na konci doľahu,
     /// kamera aj visibility range končia tesne za ňou.</summary>
     private static void ApplyDistance(float distance)
@@ -198,14 +250,11 @@ public static class SkyEnvironment
         distance = Mathf.Clamp(distance, GameConfig.MinRenderDistance, GameConfig.MaxRenderDistance);
         if (Mathf.IsEqualApprox(distance, _appliedDist)) return;
         _appliedDist = distance;
-        _env.FogMode = Godot.Environment.FogModeEnum.Depth;
-        _env.FogDepthBegin = distance * 0.12f;
-        _env.FogDepthEnd = distance * 0.95f;
-        _env.FogDepthCurve = 1.35f;
-        _env.FogDensity = 2.2f / distance; // fallback pre staré uložené scény
-        _env.VolumetricFogLength = Mathf.Min(160f, distance * 0.45f);
-        if (_sun != null)
-            _sun.DirectionalShadowMaxDistance = Mathf.Min(_sun.DirectionalShadowMaxDistance, distance * 0.8f);
+        ApplyFog();
+        ApplySunShadow();
+        // SSR fade-out drž v medziach nového doľahu
+        if (_appliedQ >= 0.45f)
+            _env.SsrFadeOut = Mathf.Min(Mathf.Lerp(10f, 60f, _appliedQ), distance * 0.8f);
     }
 
     private static void Apply(float q)
@@ -237,24 +286,9 @@ public static class SkyEnvironment
         _env.GlowBloom = Mathf.Lerp(0.05f, 0.16f, q);
         _env.GlowHdrThreshold = Mathf.Lerp(1.35f, 1.05f, q);
 
-        // ---------- volumetrická hmla: na najnižšej kvalite vypnutá ----------
-        _env.VolumetricFogEnabled = q >= 0.45f;
-        _env.VolumetricFogDensity = 0.0011f * Mathf.Lerp(0.6f, 1.3f, q);
-        _env.VolumetricFogLength = Mathf.Min(160f, GameConfig.RenderDistance * 0.45f);
-
-        // ---------- tiene smerového svetla ----------
-        if (_sun != null)
-        {
-            _sun.ShadowBlur = Mathf.Lerp(0.6f, 2.0f, q);
-            _sun.DirectionalShadowMaxDistance = Mathf.Min(Mathf.Lerp(150f, 460f, q), GameConfig.RenderDistance * 0.8f);
-            _sun.DirectionalShadowBlendSplits = true;
-            var fq = q < 0.25f ? RenderingServer.ShadowQuality.Hard
-                   : q < 0.50f ? RenderingServer.ShadowQuality.SoftLow
-                   : q < 0.75f ? RenderingServer.ShadowQuality.SoftMedium
-                   : q < 0.95f ? RenderingServer.ShadowQuality.SoftHigh
-                   : RenderingServer.ShadowQuality.SoftUltra;
-            RenderingServer.DirectionalSoftShadowFilterSetQuality(fq);
-        }
+        // ---------- hmla a tiene smerového svetla (jednotné prepočítanie) ----------
+        ApplyFog();
+        ApplySunShadow();
 
         // ---------- ReflectionProbe: zrkadlové odrazy okolia (vodná hladina) ----------
         bool wantProbe = q >= 0.55f;

@@ -41,10 +41,22 @@ public static class AssetTextures
             Error err = resPath.EndsWith(".jpg") || resPath.EndsWith(".jpeg")
                 ? img.LoadJpgFromBuffer(bytes)
                 : img.LoadPngFromBuffer(bytes);
-            if (err == Error.Ok) return img;
+            if (err == Error.Ok) return WithMipmaps(img);
         }
         // export: súbor je importovaný ako textúra, nie surový
-        return GD.Load<Texture2D>(resPath)?.GetImage();
+        return WithMipmaps(GD.Load<Texture2D>(resPath)?.GetImage());
+    }
+
+    /// <summary>Mipmapy sú kritické pre minifikáciu (tráva, asfalt, fasády v
+    /// diaľke bez mipchainu blikali a šumeli). Surové buffer-loadované obrázky
+    /// žiadne nemajú, preto ich dopočítame hneď po načítaní.</summary>
+    private static Image WithMipmaps(Image img)
+    {
+        if (img == null) return null;
+        if (img.HasMipmaps()) return img;
+        if (img.IsCompressed() && img.Decompress() != Error.Ok) return img;
+        img.GenerateMipmaps();
+        return img;
     }
 
     public static ImageTexture LoadTexture(string resPath)
@@ -278,11 +290,12 @@ public static class AssetTextures
     // Rovnaká mriežka okien ako Facade() — v noci sa rozsvietia teplé okná.
     // Emisná mapa je čierna všade okrem okien, takže stojí 0 draw callov
     // navyše (jeden povrch fasády, len pribudne druhá textúra).
-    private static ImageTexture Emission(int size, FacadeKind kind)
+    private static ImageTexture Emission(int size, FacadeKind kind, int variant)
     {
         int W = size, H = size;
         var px = new byte[W * H * 3];   // čierna = žiadna emisia
         float S = size;
+        int v = ((variant % 3) + 3) % 3;
         void Put(int x, int y, float r, float g, float b)
         {
             int i = (y * W + x) * 3;
@@ -298,31 +311,48 @@ public static class AssetTextures
                 for (int x = Mathf.Max(0, x0); x < Mathf.Min(size, x1); x++)
                 {
                     float u = (x - x0) / Mathf.Max(1f, x1 - x0);
-                    float v = (y - y0) / Mathf.Max(1f, y1 - y0);
+                    float vv = (y - y0) / Mathf.Max(1f, y1 - y0);
                     // nerovnomerné osvetlenie miestnosti (lampa, záclona, TV)
-                    float g = 0.78f + 0.22f * (1f - Mathf.Abs(v - 0.62f) * 1.6f);
+                    float g = 0.78f + 0.22f * (1f - Mathf.Abs(vv - 0.62f) * 1.6f);
                     g *= 0.84f + 0.16f * Mathf.Sin(u * 7.0f + y * 0.11f);
-                    if (blinds && v < 0.32f) g *= 0.10f;      // žalúzie hore
+                    if (blinds && vv < 0.32f) g *= 0.10f;      // žalúzie hore
                     if (mullions && Mathf.Abs(u - 0.5f) < 0.030f) g *= 0.06f;
-                    if (mullions && Mathf.Abs(v - 0.55f) < 0.024f) g *= 0.06f;
+                    if (mullions && Mathf.Abs(vv - 0.55f) < 0.024f) g *= 0.06f;
                     // jemná tmavá linka pod okenným rámom
-                    if (v > 0.94f) g *= 0.55f;
+                    if (vv > 0.94f) g *= 0.55f;
                     Put(x, y, warm.R * g * bright, warm.G * g * bright, warm.B * g * bright);
                 }
         }
 
         var warm = new Color(1.0f, 0.78f, 0.46f);
         var warmWhite = new Color(1.0f, 0.90f, 0.72f);
-        var cool = new Color(0.70f, 0.82f, 1.0f);
+        var cool = new Color(0.62f, 0.78f, 1.0f);
         switch (kind)
         {
             case FacadeKind.Panel:
-                LitWindow(S * 0.52f, S * 0.33f, S * 0.42f, S * 0.38f, true, true, warm, 1.0f);
+                // tri varianty bytov: teplé svetlo, chladný TV/PC odtieň, stlmené svetlo
+                if (v == 0)
+                    LitWindow(S * 0.52f, S * 0.33f, S * 0.42f, S * 0.38f, true, true, warm, 1.0f);
+                else if (v == 1)
+                    LitWindow(S * 0.52f, S * 0.33f, S * 0.42f, S * 0.38f, true, true, cool, 0.58f);
+                else
+                    LitWindow(S * 0.52f, S * 0.33f, S * 0.42f, S * 0.38f, true, true, warmWhite, 0.34f);
                 break;
             case FacadeKind.House:
-                // jedno okno rozsvietené, druhé stlmené (záclona) — domy nežiaria rovnako
-                LitWindow(S * 0.27f, S * 0.30f, S * 0.24f, S * 0.30f, true, true, warm, 1.0f);
-                LitWindow(S * 0.71f, S * 0.30f, S * 0.24f, S * 0.30f, true, true, warmWhite, 0.55f);
+                // domy nežiaria rovnako: raz ľavé okno, raz pravé, raz len slabá lampa
+                if (v == 0)
+                {
+                    LitWindow(S * 0.27f, S * 0.30f, S * 0.24f, S * 0.30f, true, true, warm, 1.0f);
+                    LitWindow(S * 0.71f, S * 0.30f, S * 0.24f, S * 0.30f, true, true, warmWhite, 0.55f);
+                }
+                else if (v == 1)
+                {
+                    LitWindow(S * 0.71f, S * 0.30f, S * 0.24f, S * 0.30f, true, true, warm, 0.88f);
+                }
+                else
+                {
+                    LitWindow(S * 0.27f, S * 0.30f, S * 0.24f, S * 0.30f, true, true, warmWhite, 0.40f);
+                }
                 break;
             case FacadeKind.Industrial:
                 // pásové okná: segmenty sa striedajú (niektoré dielne svietia, iné sú tmavé)
@@ -332,30 +362,40 @@ public static class AssetTextures
                 {
                     int xb = Mathf.Min(size, xa + segW);
                     int y0 = (int)(S * 0.245f), y1 = (int)(S * 0.295f);
-                    float lit = (k % 3 == 0) ? 0.30f : 0.95f;
+                    bool hall = v == 0;
+                    float lit = hall ? ((k % 3 == 0) ? 0.30f : 0.95f)
+                                     : ((k % 4 == 2) ? 0.18f : 0.62f);
                     for (int y = y0; y < y1; y++)
                         for (int x = xa + 3; x < xb - 3; x++)
                         {
-                            float v = (y - y0) / Mathf.Max(1f, y1 - y0);
-                            float g = lit * (0.72f + 0.28f * (1f - Mathf.Abs(v - 0.55f) * 1.8f));
-                            var c = (k % 4 == 1) ? cool : warmWhite;
+                            float vv = (y - y0) / Mathf.Max(1f, y1 - y0);
+                            float g = lit * (0.72f + 0.28f * (1f - Mathf.Abs(vv - 0.55f) * 1.8f));
+                            var c = hall ? ((k % 4 == 1) ? cool : warmWhite)
+                                         : ((k % 3 == 0) ? warm : cool);
                             Put(x, y, c.R * g, c.G * g, c.B * g);
                         }
                     xa = xb; k++;
                 }
                 break;
             default: // Civic — vysoké úzke okná, chodba a kancelária
-                LitWindow(S * 0.25f, S * 0.38f, S * 0.16f, S * 0.44f, false, false, warmWhite, 0.95f);
-                LitWindow(S * 0.75f, S * 0.38f, S * 0.16f, S * 0.44f, false, false, warm, 0.85f);
+                if (v == 0)
+                {
+                    LitWindow(S * 0.25f, S * 0.38f, S * 0.16f, S * 0.44f, false, false, warmWhite, 0.95f);
+                    LitWindow(S * 0.75f, S * 0.38f, S * 0.16f, S * 0.44f, false, false, warm, 0.85f);
+                }
+                else if (v == 1)
+                    LitWindow(S * 0.25f, S * 0.38f, S * 0.16f, S * 0.44f, false, false, cool, 0.72f);
+                else
+                    LitWindow(S * 0.75f, S * 0.38f, S * 0.16f, S * 0.44f, false, false, warm, 0.48f);
                 break;
         }
         return Finish(px, W, H);
     }
 
-    public static ImageTexture PanelEmission(int size = 512) => Emission(size, FacadeKind.Panel);
-    public static ImageTexture HouseEmission(int size = 512) => Emission(size, FacadeKind.House);
-    public static ImageTexture IndustrialEmission(int size = 512) => Emission(size, FacadeKind.Industrial);
-    public static ImageTexture CivicEmission(int size = 512) => Emission(size, FacadeKind.Civic);
+    public static ImageTexture PanelEmission(int size = 512, int variant = 0) => Emission(size, FacadeKind.Panel, variant);
+    public static ImageTexture HouseEmission(int size = 512, int variant = 0) => Emission(size, FacadeKind.House, variant);
+    public static ImageTexture IndustrialEmission(int size = 512, int variant = 0) => Emission(size, FacadeKind.Industrial, variant);
+    public static ImageTexture CivicEmission(int size = 512, int variant = 0) => Emission(size, FacadeKind.Civic, variant);
 
     /// <summary>Hrubosť odvodená zo svetlosti fasády: sklo je tmavé a hladké,
     /// omietka svetlá a matná. Grayscale do všetkých kanálov (Godot číta G).</summary>
