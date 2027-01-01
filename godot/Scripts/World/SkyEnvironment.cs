@@ -61,13 +61,13 @@ public static class SkyEnvironment
 
             // priestorové tienenie: dostane hĺbku do zákutí, pod stromy a pod autá
             SsaoEnabled = true,
-            SsaoRadius = 1.7f,
-            SsaoIntensity = 1.25f,
-            SsaoPower = 1.45f,
-            SsaoDetail = 0.6f,
-            SsaoHorizon = 0.06f,
+            SsaoRadius = 1.9f,
+            SsaoIntensity = 1.55f,
+            SsaoPower = 1.6f,
+            SsaoDetail = 0.75f,
+            SsaoHorizon = 0.05f,
             SsaoSharpness = 0.98f,
-            SsaoLightAffect = 0.55f,
+            SsaoLightAffect = 0.65f,
 
             // jemné farebné ladenie pre ACES (kontrast + sýtosť bez neónu)
             AdjustmentEnabled = true,
@@ -95,10 +95,12 @@ public static class SkyEnvironment
             FogSkyAffect = 0.22f,
 
             VolumetricFogEnabled = true,
-            VolumetricFogDensity = 0.0008f,
-            VolumetricFogAlbedo = new Color(0.72f, 0.80f, 0.88f),
-            VolumetricFogAnisotropy = 0.30f,
-            VolumetricFogLength = 160f,
+            VolumetricFogDensity = 0.0012f,
+            VolumetricFogAlbedo = new Color(0.80f, 0.86f, 0.92f),
+            // vyššia anizotropia = viac dopredného rozptylu → viditeľné slnečné
+            // lúče (god rays) v hmle popri budovách a stromoch
+            VolumetricFogAnisotropy = 0.58f,
+            VolumetricFogLength = 180f,
             VolumetricFogDetailSpread = 1.6f,
             VolumetricFogAmbientInject = 0.4f,
             VolumetricFogSkyAffect = 0.20f,
@@ -126,6 +128,8 @@ public static class SkyEnvironment
             DirectionalShadowMaxDistance = 380f,
             DirectionalShadowBlendSplits = true,
             SkyMode = DirectionalLight3D.SkyModeEnum.LightAndSky,
+            // objemové slnečné lúče (volumetric fog shafts) — sila sa ladí v ApplyFog
+            LightVolumetricFogEnergy = 2.4f,
         };
         _sun = sun;
         parent.AddChild(sun);
@@ -221,8 +225,16 @@ public static class SkyEnvironment
         _env.FogSkyAffect = _storm ? 0.42f : 0.22f;
 
         _env.VolumetricFogEnabled = q >= 0.45f;
-        _env.VolumetricFogDensity = (_storm ? 0.0034f : 0.0011f) * Mathf.Lerp(0.6f, 1.3f, q);
-        _env.VolumetricFogLength = Mathf.Min(160f, distance * 0.45f);
+        _env.VolumetricFogDensity = (_storm ? 0.0034f : 0.0014f) * Mathf.Lerp(0.6f, 1.3f, q);
+        _env.VolumetricFogLength = Mathf.Min(180f, distance * 0.45f);
+        _env.VolumetricFogAnisotropy = _storm ? 0.30f : Mathf.Lerp(0.45f, 0.68f, q);
+        _env.VolumetricFogAlbedo = _storm ? new Color(0.62f, 0.68f, 0.74f) : new Color(0.80f, 0.86f, 0.92f);
+        // slnečné lúče cez hmytu: v búrke slabšie, v noci (slnko pod obzorom) nulové
+        if (_sun != null)
+        {
+            float sunUp = Mathf.Clamp(_sun.LightEnergy / 1.22f, 0f, 1f);
+            _sun.LightVolumetricFogEnergy = (q >= 0.45f ? 1f : 0f) * sunUp * (_storm ? 0.5f : Mathf.Lerp(1.6f, 3.2f, q));
+        }
     }
 
     private static void ApplySunShadow()
@@ -270,11 +282,12 @@ public static class SkyEnvironment
 
         // ---------- tienenie okolia: SSAO + SSIL ----------
         _env.SsaoEnabled = q >= 0.25f;
-        _env.SsaoRadius = Mathf.Lerp(1.0f, 2.3f, q);
-        _env.SsaoIntensity = 1.25f * Mathf.Lerp(0.45f, 1.1f, q);
+        _env.SsaoRadius = Mathf.Lerp(1.1f, 2.6f, q);
+        _env.SsaoIntensity = 1.55f * Mathf.Lerp(0.50f, 1.15f, q);
+        _env.SsaoPower = Mathf.Lerp(1.40f, 1.75f, q);
         _env.SsilEnabled = q >= 0.55f;
         _env.SsilRadius = Mathf.Lerp(3.5f, 8f, q);
-        _env.SsilIntensity = 1.2f * Mathf.Lerp(0.3f, 1.0f, q);
+        _env.SsilIntensity = 1.35f * Mathf.Lerp(0.3f, 1.0f, q);
 
         // ---------- globálne osvetlenie (SDFGI) len na extrémnej kvalite ----------
         _env.SdfgiEnabled = q >= 0.90f;

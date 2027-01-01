@@ -88,6 +88,7 @@ public partial class PlayerVehicle : Node3D
     private Node3D _visual;
     private readonly Node3D[] _wheels = new Node3D[4];
     private StandardMaterial3D _brakeMat;
+    private StandardMaterial3D _playerTailMat;
     private StandardMaterial3D _paintMat;
     private SpotLight3D _headL, _headR;
     private float _wheelSpin;
@@ -130,20 +131,20 @@ public partial class PlayerVehicle : Node3D
         {
             // sýta oranžová bez neónového presvitu (hodnoty sú lineárne)
             AlbedoColor = new Color(0.80f, 0.30f, 0.025f),
-            Metallic = 0.38f,
-            Roughness = 0.28f,
+            Metallic = 0.60f,
+            Roughness = 0.25f,
             ClearcoatEnabled = true,
             Clearcoat = 1.0f,
-            ClearcoatRoughness = 0.04f,
+            ClearcoatRoughness = 0.10f,
             MetallicSpecular = 0.58f,
             VertexColorUseAsAlbedo = true,
         };
         _paintMat = paint;
         var glass = new StandardMaterial3D
         {
-            AlbedoColor = new Color(0.018f, 0.028f, 0.040f, 0.42f),
-            Metallic = 0.0f,
-            Roughness = 0.16f,
+            AlbedoColor = new Color(0.05f, 0.08f, 0.10f, 0.85f),
+            Metallic = 0.90f,
+            Roughness = 0.05f,
             MetallicSpecular = 0.62f,
             Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
             // okná sú jednoduché plochy; bez vypnutého cullingu zadné sklo
@@ -171,13 +172,17 @@ public partial class PlayerVehicle : Node3D
         // sklom a bez stredu kabíny, takže ako hráčov model neobstál.
         Mesh tyre = LoadModel("skoda_tyre.obj");
         Mesh rim = LoadModel("skoda_wheel.obj");
-        if (tyre != null && rim != null) BuildLoftCar(tyre, rim, paint, glass);
-        else BuildBoxCar(paint, glass, dark, headMat);
-
-        // Svetlá: nízke lišty pre brzdovú signalizáciu (karoséria má vlastné
-        // priehľadné kryty; tieto dve sa rozsvecujú pri brzdení).
-        Box(new Vector3(0.40f, 0.11f, 0.03f), new Vector3(-0.60f, 0.70f, -2.06f), _brakeMat);
-        Box(new Vector3(0.40f, 0.11f, 0.03f), new Vector3(0.60f, 0.70f, -2.06f), _brakeMat);
+        if (tyre != null && rim != null)
+        {
+            BuildLoftCar(tyre, rim, paint, glass);
+        }
+        else
+        {
+            BuildBoxCar(paint, glass, dark, headMat);
+            // záložné krabicové auto nemá multi-surface zadné svetlá
+            Box(new Vector3(0.40f, 0.11f, 0.03f), new Vector3(-0.60f, 0.70f, -2.06f), _brakeMat);
+            Box(new Vector3(0.40f, 0.11f, 0.03f), new Vector3(0.60f, 0.70f, -2.06f), _brakeMat);
+        }
 
         AddContactShadow();
 
@@ -226,6 +231,24 @@ public partial class PlayerVehicle : Node3D
         };
         body.SetSurfaceOverrideMaterial(0, paint);
         if (shell.GetSurfaceCount() > 1) body.SetSurfaceOverrideMaterial(1, glass);
+        // zadné brzdové svetlá (surface 5 = tail) majú vlastný materiál, aby
+        // sa dali rozsvietiť pri brzdení bez ovplyvnenia ostatných áut
+        if (shell.GetSurfaceCount() > 5)
+        {
+            _playerTailMat = new StandardMaterial3D
+            {
+                AlbedoColor = new Color(0.55f, 0.04f, 0.03f),
+                EmissionEnabled = true,
+                Emission = new Color(0.95f, 0.06f, 0.03f),
+                EmissionEnergyMultiplier = 0.35f,
+                Roughness = 0.10f,
+                ClearcoatEnabled = true,
+                Clearcoat = 0.8f,
+                ClearcoatRoughness = 0.05f,
+                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            };
+            body.SetSurfaceOverrideMaterial(5, _playerTailMat);
+        }
         _shell.AddChild(body);
 
         const float sxz = 0.0368f;
@@ -238,10 +261,10 @@ public partial class PlayerVehicle : Node3D
         };
         var rimMat = new StandardMaterial3D
         {
-            // leštený hliník: vyššia kovovosť + mierny clearcoat odlesk
+            // hliníkový ráfik: metallic 0.85 / roughness 0.20 + mierny clearcoat
             AlbedoColor = new Color(0.58f, 0.60f, 0.64f),
-            Metallic = 0.86f,
-            Roughness = 0.26f,
+            Metallic = 0.85f,
+            Roughness = 0.20f,
             MetallicSpecular = 0.62f,
             ClearcoatEnabled = true,
             Clearcoat = 0.25f,
@@ -665,8 +688,11 @@ public partial class PlayerVehicle : Node3D
         {
             _wheels[i].Rotation = new Vector3(i < 2 ? _wheelSpin : _wheelSpinRear, i < 2 ? wheelSteer : 0, 0);
         }
+        bool braking = Braking || Handbrake;
         if (_brakeMat != null)
-            _brakeMat.EmissionEnergyMultiplier = Braking || Handbrake ? 2.8f : Mathf.Lerp(0.35f, 1.25f, _nightBlend);
+            _brakeMat.EmissionEnergyMultiplier = braking ? 2.8f : Mathf.Lerp(0.35f, 1.25f, _nightBlend);
+        if (_playerTailMat != null)
+            _playerTailMat.EmissionEnergyMultiplier = braking ? 3.4f : Mathf.Lerp(0.32f, 1.75f, _nightBlend);
     }
 
     private float _nightBlend;

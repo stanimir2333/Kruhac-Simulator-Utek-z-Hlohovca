@@ -21,6 +21,7 @@ uniform float star_amount = 0.0;
 uniform float cloud_amount = 0.34;
 uniform vec3 cloud_color = vec3(0.78, 0.83, 0.90);
 uniform float cloud_dark = 0.0;
+uniform float sun_rays = 0.0; // 0 = žiadne, 1 = plné slnečné lúče (Main podľa fázy dňa a búrky)
 
 float hash12(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -72,6 +73,28 @@ void sky() {
     float sun_visible = smoothstep(-0.08, 0.06, sdir.y);
     col += sun_color * sun_energy * sun_visible *
            (pow(sd, 900.0) * 14.0 + pow(sd, 36.0) * 0.42 + pow(sd, 6.0) * 0.08);
+
+    // slnečné lúče (god rays): uhlové prúžky okolo smeru slnka, miznú
+    // ďalej od slnka aj pod obzorom; kreslia sa pred oblakmi, takže oblaky
+    // ich prirodzene prekryjú
+    if (sun_rays > 0.001 && sun_visible > 0.001) {
+        vec3 rup = abs(sdir.y) < 0.98 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        vec3 rx = normalize(cross(rup, sdir));
+        vec3 ry = cross(sdir, rx);
+        float facing = dot(dir, sdir);
+        vec2 rp = vec2(dot(dir, rx), dot(dir, ry)) / max(facing, 0.06);
+        float ang = atan(rp.y, rp.x);
+        float dist = length(rp);
+        // dva octavy šumu po uhle → rôzne dlhé prúžky
+        float rn = value_noise(vec2(ang * 5.0 + 2.3, 3.1)) * 0.62
+                 + value_noise(vec2(ang * 13.0 + 7.7, 8.4)) * 0.38;
+        float streak = smoothstep(0.46, 0.86, rn);
+        float radial = exp(-dist * 1.9) * smoothstep(0.0, 0.08, facing);
+        // nad obzorom, nech lúče nesvietia cez zem
+        float above = smoothstep(-0.04, 0.22, h);
+        col += sun_color * sun_energy * sun_visible * sun_rays *
+               streak * radial * above * 0.85;
+    }
 
     // hviezdy: statické bodky v sférických bunkách, jas aj teplota podľa hashu
     if (star_amount > 0.001 && h > -0.02) {

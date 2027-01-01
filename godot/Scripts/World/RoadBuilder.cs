@@ -5,13 +5,30 @@ using Godot;
 namespace Kruhac;
 
 /// <summary>
-/// Cesty, trasa 513, chodníky, kruháče, železnica a zábradlie mosta.
+/// Cesty, trasa 513, chodníky, kruháče, železnica, zábradlia a zvodidlá.
 /// Geometria ide do ChunkBatch buniek po 300 m (WorldCulling) — za doľahom
 /// a za kamerou sa nič nevykresľuje.
 /// Port src/world/roads.js (geometria pásov, šírky z OSM).
 /// </summary>
 public static class RoadBuilder
 {
+    // Zdieľané s StreetProps — ozdobné stĺpiky mosta sedia na tej istej línii.
+    public const float BridgeRailLat = 5.34f;
+    public const float BridgeRailPostSpacing = 2.4f;
+    public const float WalkSurfaceLift = 0.31f;
+
+    private const float GuardLat = 5.70f;
+    private const float GuardScanStep = 2f;
+    private const float GuardPostSpacing = 4f;
+    private static readonly (float D, float Y)[] GuardBeamProfile =
+    {
+        (0.000f, 0.780f),
+        (0.055f, 0.725f),
+        (0.020f, 0.625f),
+        (0.055f, 0.525f),
+        (0.000f, 0.470f),
+    };
+
     public static void Build(HeightField hf, OsmMap map, RoutePath route, Node3D parent)
     {
         var asphalt = new ChunkBatch();
@@ -21,6 +38,8 @@ public static class RoadBuilder
         var railSt = new ChunkBatch();
         var metalSt = new ChunkBatch();
         var curbSt = new ChunkBatch();
+        var railingSt = new ChunkBatch();
+        var guardSt = new ChunkBatch();
 
         int roadQuads = 0;
         // 1) mestské cesty z OSM (L[0] = polovičná šírka)
@@ -36,10 +55,16 @@ public static class RoadBuilder
             if (line.Points.Count < 2) continue;
             Ribbon(dirtSt, line.Points, line.Width, p => hf.GetHeight(p.X, p.Y) + 0.08f, 4f, 4f);
         }
-        // 3) trasa 513 + chodníky + zábradlie mosta
-        BuildRoute(hf, route, routeSt, walkSt, metalSt, curbSt);
-        // 4) kruháče: asfaltový prstenec + zelený ostrov
-        foreach (var rb in map.Rounds) BuildRoundabout(hf, rb, asphalt, dirtSt);
+        // 3) trasa 513 + chodníky + zábradlia a zvodidlá
+        BuildRoute(hf, route, routeSt, walkSt, curbSt);
+        BuildBridgeRailing(hf, route, railingSt);
+        // 4) kruháče: asfaltový prstenec + zelený ostrov + zábradlie ostrova
+        foreach (var rb in map.Rounds)
+        {
+            BuildRoundabout(hf, rb, asphalt, dirtSt);
+            BuildRoundaboutRailing(hf, rb, railingSt);
+        }
+        BuildRouteGuardrails(hf, route, map, guardSt);
         // 5) železnica
         foreach (var rl in map.Rails) BuildRail(hf, rl, railSt, metalSt);
 
@@ -50,6 +75,8 @@ public static class RoadBuilder
         AddMesh(parent, "Železnica", railSt, RailBallastMaterial());
         AddMesh(parent, "Koľajnice", metalSt, MetalMaterial());
         AddMesh(parent, "Obrubníky", curbSt, CurbMaterial());
+        AddMesh(parent, "Zábradlia", railingSt, RailingMaterial());
+        AddMesh(parent, "Zvodidlá", guardSt, GuardrailMaterial());
         GD.Print($"[cesty] {map.Roads.Count} ciest z OSM · {roadQuads} segmentov");
     }
 
@@ -83,7 +110,7 @@ public static class RoadBuilder
 
     // ---------- trasa ----------
     private static void BuildRoute(HeightField hf, RoutePath route, ChunkBatch road, ChunkBatch walk,
-                                   ChunkBatch metal, ChunkBatch curb)
+                                   ChunkBatch curb)
     {
         const float halfW = 3.5f;
         const float curbW = 0.30f;
@@ -143,26 +170,309 @@ public static class RoadBuilder
             curb.QuadN(rCurbC[i - 1], rCurbC[i], rCurbB[i], rCurbB[i - 1], Vector3.Up, u0, u1, 0, 0.30f);
         }
 
-        // zábradlie mosta: zvislé pásy po oboch stranách mostovky
-        if (route.BridgeS1 > route.BridgeS0)
+    }
+
+    // ---------- zábradlia a zvodidlá ----------
+    private static void RouteStation(RoutePath route, HeightField hf, float s, float lat,
+                                     out Vector3 point, out Vector3 right, out Vector3 fwd, out float groundY)
+    {
+        Vector2 q = route.Pose(s, lat, out float h);
+        groundY = hf.WheelGroundY(q.X, q.Y, s, lat);
+        right = new Vector3(-Mathf.Cos(h), 0f, Mathf.Sin(h));
+        fwd = new Vector3(Mathf.Sin(h), 0f, Mathf.Cos(h));
+        point = new Vector3(q.X, groundY, q.Y);
+    }
+
+    /// <summary>Kváder v lokálnej sústave (right, Y, fwd) — bočné steny, vrch a voliteľne spodok.</summary>
+    private static void OrientedBox(ChunkBatch cb, Vector3 center, Vector3 right, Vector3 fwd,
+                                    float halfRight, float halfY, float halfFwd, bool bottom = false)
+    {
+        Vector3 up = Vector3.Up;
+        Vector3 Pos(float lr, float ly, float lf) => center + right * lr + up * ly + fwd * lf;
+        cb.QuadN(Pos(halfRight, -halfY, -halfFwd), Pos(halfRight, -halfY, halfFwd),
+                 Pos(halfRight, halfY, halfFwd), Pos(halfRight, halfY, -halfFwd), right, 0f, 1f, 0f, 1f);
+        cb.QuadN(Pos(-halfRight, -halfY, -halfFwd), Pos(-halfRight, -halfY, halfFwd),
+                 Pos(-halfRight, halfY, halfFwd), Pos(-halfRight, halfY, -halfFwd), -right, 0f, 1f, 0f, 1f);
+        cb.QuadN(Pos(-halfRight, -halfY, halfFwd), Pos(halfRight, -halfY, halfFwd),
+                 Pos(halfRight, halfY, halfFwd), Pos(-halfRight, halfY, halfFwd), fwd, 0f, 1f, 0f, 1f);
+        cb.QuadN(Pos(-halfRight, -halfY, -halfFwd), Pos(halfRight, -halfY, -halfFwd),
+                 Pos(halfRight, halfY, -halfFwd), Pos(-halfRight, halfY, -halfFwd), -fwd, 0f, 1f, 0f, 1f);
+        cb.QuadN(Pos(-halfRight, halfY, -halfFwd), Pos(halfRight, halfY, -halfFwd),
+                 Pos(halfRight, halfY, halfFwd), Pos(-halfRight, halfY, halfFwd), up, 0f, 1f, 0f, 1f);
+        if (bottom)
+            cb.QuadN(Pos(-halfRight, -halfY, -halfFwd), Pos(halfRight, -halfY, -halfFwd),
+                     Pos(halfRight, -halfY, halfFwd), Pos(-halfRight, -halfY, halfFwd), -up, 0f, 1f, 0f, 1f);
+    }
+
+    /// <summary>Hranolový nosník medzi dvoma bodmi trasy (madlo, priečky, spodný lem).</summary>
+    private static void BeamSegment(ChunkBatch cb, Vector3 p0, Vector3 p1, Vector3 r0, Vector3 r1,
+                                    float halfWidth, float halfHeight)
+    {
+        Vector3 up = Vector3.Up;
+        Vector3 aLo = p0 - r0 * halfWidth - up * halfHeight;
+        Vector3 aHi = p0 - r0 * halfWidth + up * halfHeight;
+        Vector3 bLo = p0 + r0 * halfWidth - up * halfHeight;
+        Vector3 bHi = p0 + r0 * halfWidth + up * halfHeight;
+        Vector3 cLo = p1 - r1 * halfWidth - up * halfHeight;
+        Vector3 cHi = p1 - r1 * halfWidth + up * halfHeight;
+        Vector3 dLo = p1 + r1 * halfWidth - up * halfHeight;
+        Vector3 dHi = p1 + r1 * halfWidth + up * halfHeight;
+        Vector3 rn = (r0 + r1).Normalized();
+        cb.QuadN(bLo, dLo, dHi, bHi, rn, 0f, 1f, 0f, 1f);
+        cb.QuadN(aLo, cLo, cHi, aHi, -rn, 0f, 1f, 0f, 1f);
+        cb.QuadN(aHi, bHi, dHi, cHi, up, 0f, 1f, 0f, 1f);
+        cb.QuadN(aLo, bLo, dLo, cLo, -up, 0f, 1f, 0f, 1f);
+    }
+
+    /// <summary>Mostné zábradlie na okraji chodníka (lat ±5,34 — chodník končí na 5,5):
+    /// stĺpiky po 2,4 m s pätkou a golierom, tyčové výplne, spodný lem a súvislé
+    /// madlo 1,16 m nad chodníkom. Ozdobné stĺpiky rieši StreetProps na tej istej línii.</summary>
+    private static void BuildBridgeRailing(HeightField hf, RoutePath route, ChunkBatch cb)
+    {
+        if (route.BridgeS1 <= route.BridgeS0) return;
+        float len = route.BridgeS1 - route.BridgeS0;
+        int spans = Mathf.Max(1, Mathf.CeilToInt(len / BridgeRailPostSpacing));
+        float step = len / spans;
+        for (int side = -1; side <= 1; side += 2)
         {
-            int i0 = Mathf.Clamp(Mathf.FloorToInt(route.BridgeS0 / route.Length * n), 0, n);
-            int i1 = Mathf.Clamp(Mathf.CeilToInt(route.BridgeS1 / route.Length * n), 0, n);
-            for (int i = i0; i < i1; i++)
+            float lat = side * BridgeRailLat;
+            var pts = new Vector3[spans + 1];
+            var rights = new Vector3[spans + 1];
+            var fwds = new Vector3[spans + 1];
+            for (int i = 0; i <= spans; i++)
             {
-                for (int side = -1; side <= 1; side += 2)
+                float s = route.BridgeS0 + i * step;
+                RouteStation(route, hf, s, lat, out Vector3 p, out Vector3 r, out Vector3 t, out float gy);
+                pts[i] = new Vector3(p.X, gy + WalkSurfaceLift, p.Z);
+                rights[i] = r;
+                fwds[i] = t;
+            }
+            for (int i = 0; i <= spans; i++)
+            {
+                Vector3 b = pts[i];
+                // pätka: kotvová doska, liatinový golier a štíhly stĺpik
+                OrientedBox(cb, b + Vector3.Up * 0.02f, rights[i], fwds[i], 0.11f, 0.02f, 0.11f);
+                OrientedBox(cb, b + Vector3.Up * 0.085f, rights[i], fwds[i], 0.07f, 0.045f, 0.07f);
+                OrientedBox(cb, b + Vector3.Up * 0.615f, rights[i], fwds[i], 0.04f, 0.485f, 0.04f);
+            }
+            for (int i = 0; i < spans; i++)
+            {
+                Vector3 up = Vector3.Up;
+                // súvislé madlo (vrch ~1,16 m nad chodníkom) a spodný lem
+                BeamSegment(cb, pts[i] + up * 1.13f, pts[i + 1] + up * 1.13f,
+                    rights[i], rights[i + 1], 0.045f, 0.03f);
+                BeamSegment(cb, pts[i] + up * 0.18f, pts[i + 1] + up * 0.18f,
+                    rights[i], rights[i + 1], 0.022f, 0.02f);
+                for (int j = 1; j <= 5; j++)
                 {
-                    Vector2 p0 = route.Points[i], p1 = route.Points[i + 1];
-                    float h0 = route.Heading[i], h1 = route.Heading[i + 1];
-                    Vector2 r0 = new Vector2(-Mathf.Cos(h0), Mathf.Sin(h0)) * (7.0f * side);
-                    Vector2 r1 = new Vector2(-Mathf.Cos(h1), Mathf.Sin(h1)) * (7.0f * side);
-                    float y0 = hf.WheelGroundY(p0.X, p0.Y, i * route.Length / n, 0);
-                    float y1 = hf.WheelGroundY(p1.X, p1.Y, (i + 1) * route.Length / n, 0);
-                    Vector3 a = new(p0.X + r0.X, y0 + 0.2f, p0.Y + r0.Y);
-                    Vector3 b = new(p1.X + r1.X, y1 + 0.2f, p1.Y + r1.Y);
-                    Vector3 c = b + Vector3.Up * 1.1f;
-                    Vector3 d = a + Vector3.Up * 1.1f;
-                    metal.Quad(a, b, c, d, 0, 1, 0, 1);
+                    float f = j / 6f;
+                    float s = route.BridgeS0 + (i + f) * step;
+                    RouteStation(route, hf, s, lat, out Vector3 p, out Vector3 r, out Vector3 t, out float gy);
+                    OrientedBox(cb, new Vector3(p.X, gy + WalkSurfaceLift + 0.65f, p.Z),
+                        r, t, 0.012f, 0.45f, 0.012f);
+                }
+            }
+        }
+    }
+
+    /// <summary>Zábradlie okolo zeleného ostrova kruháča (vnútri na okraji zelene):
+    /// stĺpiky s pätkou, dve priečky a zvislé prúty — čistý obvodový rám.</summary>
+    private static void BuildRoundaboutRailing(HeightField hf, Roundabout rb, ChunkBatch cb)
+    {
+        float inner = Mathf.Max(2f, rb.Radius - 7f);
+        float fenceR = inner - 0.20f;
+        if (fenceR < 2.4f) return;
+        int seg = Mathf.Max(12, Mathf.RoundToInt(Mathf.Tau * fenceR / 2.4f));
+        var P = new Vector3[seg];
+        var R = new Vector3[seg];
+        var T = new Vector3[seg];
+        for (int i = 0; i < seg; i++)
+        {
+            float a = Mathf.Tau * i / seg;
+            float ca = Mathf.Cos(a), sa = Mathf.Sin(a);
+            float x = rb.Center.X + ca * fenceR;
+            float z = rb.Center.Y + sa * fenceR;
+            float y = hf.GetHeight(x, z) + 0.12f; // horná plocha zeleného ostrova
+            P[i] = new Vector3(x, y, z);
+            R[i] = new Vector3(ca, 0f, sa);
+            T[i] = new Vector3(-sa, 0f, ca);
+        }
+        for (int i = 0; i < seg; i++)
+        {
+            Vector3 b = P[i];
+            OrientedBox(cb, b + Vector3.Up * 0.0175f, R[i], T[i], 0.09f, 0.0175f, 0.09f);
+            OrientedBox(cb, b + Vector3.Up * 0.075f, R[i], T[i], 0.06f, 0.04f, 0.06f);
+            OrientedBox(cb, b + Vector3.Up * 0.49f, R[i], T[i], 0.035f, 0.46f, 0.035f);
+            OrientedBox(cb, b + Vector3.Up * 0.962f, R[i], T[i], 0.048f, 0.022f, 0.048f);
+            int n = (i + 1) % seg;
+            Vector3 up = Vector3.Up;
+            BeamSegment(cb, b + up * 0.91f, P[n] + up * 0.91f, R[i], R[n], 0.032f, 0.028f);
+            BeamSegment(cb, b + up * 0.18f, P[n] + up * 0.18f, R[i], R[n], 0.024f, 0.02f);
+            for (int j = 1; j <= 4; j++)
+            {
+                float f = j / 5f;
+                float a = Mathf.Tau * (i + f) / seg;
+                float x = rb.Center.X + Mathf.Cos(a) * fenceR;
+                float z = rb.Center.Y + Mathf.Sin(a) * fenceR;
+                float gy = hf.GetHeight(x, z) + 0.12f;
+                Vector3 r = new(Mathf.Cos(a), 0f, Mathf.Sin(a));
+                Vector3 t = new(-Mathf.Sin(a), 0f, Mathf.Cos(a));
+                OrientedBox(cb, new Vector3(x, gy + 0.54f, z), r, t, 0.011f, 0.345f, 0.011f);
+            }
+        }
+    }
+
+    private static float DistSqPointSeg(Vector2 p, Vector2 a, Vector2 b)
+    {
+        Vector2 ab = b - a;
+        float l2 = ab.LengthSquared();
+        if (l2 < 1e-6f) return p.DistanceSquaredTo(a);
+        float t = Mathf.Clamp((p - a).Dot(ab) / l2, 0f, 1f);
+        return p.DistanceSquaredTo(a + ab * t);
+    }
+
+    /// <summary>Miesto pre zvodidlo je zablokované: pri moste, kruháči, križovatke
+    /// s OSM cestou alebo pri smerovom stĺpiku (inak by zvodidlo prešlo cez vjazd).</summary>
+    private static bool GuardBlocked(float s, int side, float len, RoutePath route, OsmMap map,
+        List<(Vector2 A, Vector2 B, float Clear, float MinX, float MaxX, float MinZ, float MaxZ)> segs)
+    {
+        if (s < 8f || s > len - 8f) return true;
+        if (route.BridgeS1 > route.BridgeS0 && s >= route.BridgeS0 - 5f && s <= route.BridgeS1 + 5f)
+            return true;
+        Vector2 q = route.Pose(s, side * GuardLat, out _);
+        foreach (var rb in map.Rounds)
+        {
+            float rr = rb.Radius + 2.5f;
+            if (q.DistanceSquaredTo(rb.Center) < rr * rr) return true;
+        }
+        foreach (var seg in segs)
+        {
+            if (q.X < seg.MinX - seg.Clear || q.X > seg.MaxX + seg.Clear ||
+                q.Y < seg.MinZ - seg.Clear || q.Y > seg.MaxZ + seg.Clear) continue;
+            if (DistSqPointSeg(q, seg.A, seg.B) < seg.Clear * seg.Clear) return true;
+        }
+        // smerové tabule v StreetProps: s = 120 + n*145, strana sa strieda
+        for (float ss = 120f; ss < len - 80f; ss += 145f)
+        {
+            int signSide = ((int)(ss / 145f)) % 2 == 0 ? 1 : -1;
+            if (signSide == side && Mathf.Abs(s - ss) < 2.2f) return true;
+        }
+        // autobusové zastávky v StreetProps: 4× pozdĺž trasy, strana sa strieda
+        for (int i = 0; i < 4; i++)
+        {
+            float ss = len * (0.18f + i * 0.22f);
+            int stopSide = i % 2 == 0 ? 1 : -1;
+            if (stopSide == side && Mathf.Abs(s - ss) < 4.5f) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Oceľové zvodidlo (dvojvlnný W-beam) pozdĺž trasy mimo chodníka na
+    /// lat ±5,70: vlnitý profil, stĺpiky po 4 m s kotvovou pätkou a zapustením.</summary>
+    private static void BuildGuardrailRun(HeightField hf, RoutePath route, int side,
+                                          float s0, float s1, ChunkBatch cb)
+    {
+        float runLen = s1 - s0;
+        int spans = Mathf.Max(1, Mathf.CeilToInt(runLen / GuardPostSpacing));
+        float step = runLen / spans;
+        int n = spans + 1;
+        var pts = new Vector3[n];
+        var toward = new Vector3[n];
+        var fwd = new Vector3[n];
+        for (int i = 0; i < n; i++)
+        {
+            RouteStation(route, hf, s0 + i * step, side * GuardLat,
+                out Vector3 p, out Vector3 r, out Vector3 t, out _);
+            pts[i] = p;
+            toward[i] = -side * r; // smer k vozovke
+            fwd[i] = t;
+        }
+        for (int i = 0; i < spans; i++)
+        {
+            Vector3 up = Vector3.Up;
+            Vector3 midToward = (toward[i] + toward[i + 1]).Normalized();
+            for (int k = 0; k < GuardBeamProfile.Length - 1; k++)
+            {
+                var pA = GuardBeamProfile[k];
+                var pB = GuardBeamProfile[k + 1];
+                Vector3 a = pts[i] + toward[i] * pA.D + up * pA.Y;
+                Vector3 b = pts[i + 1] + toward[i + 1] * pA.D + up * pA.Y;
+                Vector3 c = pts[i + 1] + toward[i + 1] * pB.D + up * pB.Y;
+                Vector3 d = pts[i] + toward[i] * pB.D + up * pB.Y;
+                float nd = -(pB.Y - pA.Y);
+                float ny = pB.D - pA.D;
+                Vector3 nrm = (midToward * nd + up * ny).Normalized();
+                cb.QuadN(a, b, c, d, nrm, 0f, 1f, 0f, 1f);
+            }
+            // zadná strana profilu a horný/spodný lem
+            Vector3 aBackTop = pts[i] - toward[i] * 0.022f + up * 0.78f;
+            Vector3 bBackTop = pts[i + 1] - toward[i + 1] * 0.022f + up * 0.78f;
+            Vector3 aBackBot = pts[i] - toward[i] * 0.022f + up * 0.47f;
+            Vector3 bBackBot = pts[i + 1] - toward[i + 1] * 0.022f + up * 0.47f;
+            Vector3 backN = -midToward;
+            cb.QuadN(aBackBot, bBackBot, bBackTop, aBackTop, backN, 0f, 1f, 0f, 1f);
+            cb.QuadN(pts[i] + up * 0.78f, pts[i + 1] + up * 0.78f, bBackTop, aBackTop,
+                up, 0f, 1f, 0f, 1f);
+            cb.QuadN(pts[i] + up * 0.47f, pts[i + 1] + up * 0.47f, bBackBot, aBackBot,
+                Vector3.Down, 0f, 1f, 0f, 1f);
+        }
+        // čelné uzavierky krajov pásu
+        for (int end = 0; end < 2; end++)
+        {
+            int idx = end == 0 ? 0 : n - 1;
+            Vector3 en = end == 0 ? -fwd[idx] : fwd[idx];
+            Vector3 a = pts[idx] - toward[idx] * 0.022f + Vector3.Up * 0.47f;
+            Vector3 b = pts[idx] + toward[idx] * 0.055f + Vector3.Up * 0.47f;
+            Vector3 c = pts[idx] + toward[idx] * 0.055f + Vector3.Up * 0.78f;
+            Vector3 d = pts[idx] - toward[idx] * 0.022f + Vector3.Up * 0.78f;
+            cb.QuadN(a, b, c, d, en, 0f, 1f, 0f, 1f);
+        }
+        // stĺpiky s pätkou, mierne za pásom (mimo vozovky aj chodníka)
+        for (int i = 0; i < n; i++)
+        {
+            Vector3 c = pts[i] - toward[i] * 0.055f;
+            OrientedBox(cb, c + Vector3.Up * 0.02f, toward[i], fwd[i], 0.08f, 0.02f, 0.105f);
+            OrientedBox(cb, c + Vector3.Up * 0.275f, toward[i], fwd[i], 0.04f, 0.525f, 0.07f);
+        }
+    }
+
+    private static void BuildRouteGuardrails(HeightField hf, RoutePath route, OsmMap map, ChunkBatch cb)
+    {
+        float len = route.Length;
+        if (len < 40f) return;
+        var segs = new List<(Vector2 A, Vector2 B, float Clear, float MinX, float MaxX, float MinZ, float MaxZ)>();
+        foreach (var line in map.Roads)
+        {
+            if (line.Points.Count < 2) continue;
+            float clear = line.Width + 0.6f;
+            for (int i = 1; i < line.Points.Count; i++)
+            {
+                Vector2 a = line.Points[i - 1], b = line.Points[i];
+                segs.Add((a, b, clear,
+                    Mathf.Min(a.X, b.X), Mathf.Max(a.X, b.X),
+                    Mathf.Min(a.Y, b.Y), Mathf.Max(a.Y, b.Y)));
+            }
+        }
+        for (int side = -1; side <= 1; side += 2)
+        {
+            bool inRun = false;
+            float runStart = 0f;
+            int count = Mathf.CeilToInt(len / GuardScanStep);
+            for (int k = 0; k <= count; k++)
+            {
+                float s = Mathf.Min(k * GuardScanStep, len);
+                bool ok = k < count && !GuardBlocked(s, side, len, route, map, segs);
+                if (ok && !inRun)
+                {
+                    inRun = true;
+                    runStart = s;
+                }
+                else if (!ok && inRun)
+                {
+                    inRun = false;
+                    float runEnd = s - GuardScanStep;
+                    if (runEnd - runStart >= 12f)
+                        BuildGuardrailRun(hf, route, side, runStart, runEnd, cb);
                 }
             }
         }
@@ -346,4 +656,12 @@ public static class RoadBuilder
 
     private static StandardMaterial3D MetalMaterial()
         => new() { AlbedoColor = new Color(0.42f, 0.44f, 0.46f), Metallic = 0.8f, Roughness = 0.35f };
+
+    /// <summary>Zábradlia (most, ostrovy kruháčov): tmavý náterovaný kov.</summary>
+    private static StandardMaterial3D RailingMaterial()
+        => new() { AlbedoColor = new Color(0.20f, 0.22f, 0.25f), Metallic = 0.62f, Roughness = 0.42f };
+
+    /// <summary>Zvodidlá: galvanizovaná oceľ.</summary>
+    private static StandardMaterial3D GuardrailMaterial()
+        => new() { AlbedoColor = new Color(0.58f, 0.60f, 0.63f), Metallic = 0.78f, Roughness = 0.34f };
 }

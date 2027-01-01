@@ -1,3 +1,4 @@
+For any game-development task, load the `router` skill first and follow the skill it points to.
 # AGENTS.md — Godot 4 (.NET) port
 
 Natívny port webovej Three.js hry z koreňa repa. **Toto je samostatný Godot

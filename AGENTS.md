@@ -1,3 +1,4 @@
+For any game-development task, load the `router` skill first and follow the skill it points to.
 # RESPONSE STYLE
 
 Respond in terse caveman style to save output tokens.

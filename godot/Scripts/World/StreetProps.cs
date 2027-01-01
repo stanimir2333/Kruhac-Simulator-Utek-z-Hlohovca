@@ -12,13 +12,17 @@ namespace Kruhac;
 public static class StreetProps
 {
     private const int LightPoolSize = 12;
+    // rozmery lampy (1 jednotka = 1 m) — zdieľané telom, šošovkami aj svetelným poolom
+    private const float LampLensX = 2.35f;
+    private const float LampLensY = 7.895f;
+    private const float LampHeadY = 7.96f;
     private static StandardMaterial3D _lensMat;
     private static StandardMaterial3D _signMat;
     private static float _lastNight = -1f;
     private static float _night;
     private static float _lightTimer;
     private static OmniLight3D[] _lightPool;
-    // svetové pozície LED modulov lámp (stred ramena ~7,3 m nad zemou)
+    // svetové pozície LED modulov lámp (stred svietidla ~7,9 m nad zemou)
     private static readonly List<Vector3> _lampLights = new();
     private static readonly int[] _pickedLamp = new int[LightPoolSize];
     private static readonly bool[] _lampUsed = new bool[512];
@@ -127,7 +131,7 @@ public static class StreetProps
             var basis = new Basis(Vector3.Up, side > 0 ? h : h + Mathf.Pi);
             lampXf.Add(new Transform3D(basis, new Vector3(p.X, y, p.Y)));
             lensXf.Add(new Transform3D(basis, new Vector3(p.X, y, p.Y)));
-            _lampLights.Add(new Vector3(p.X, y, p.Y) + basis * new Vector3(1.79f, 7.36f, 0f));
+            _lampLights.Add(new Vector3(p.X, y, p.Y) + basis * new Vector3(LampLensX, LampLensY, 0f));
         }
         parent.AddChild(Instances("Pouličné osvetlenie", BuildLamp(), lampXf, MetalMat(), false));
         parent.AddChild(Instances("Svetlá lámp", BuildLampLens(), lensXf, LensMat(), false));
@@ -185,18 +189,27 @@ public static class StreetProps
         // zastávka má dva povrchy (rám + priehľadné sklo), materiály nesie mesh
         parent.AddChild(Instances("Autobusové zastávky", BuildBusStop(), stopXf, null, true));
 
-        // ---------- stĺpiky mostného zábradlia ----------
+        // ---------- ozdobné stĺpiky mostného zábradlia ----------
+        // Sedia na tej istej línii ako stĺpiky v RoadBuilderi (každý piaty = 12 m),
+        // pätka na chodníku, hlava tesne pod madlom.
         if (route.BridgeS1 > route.BridgeS0)
         {
             var postXf = new List<Transform3D>();
-            for (float s = route.BridgeS0; s <= route.BridgeS1; s += 3f)
+            float span = route.BridgeS1 - route.BridgeS0;
+            int spans = Mathf.Max(1, Mathf.CeilToInt(span / RoadBuilder.BridgeRailPostSpacing));
+            float step = span / spans;
+            for (int i = 0; i <= spans; i++)
+            {
+                if (i % 5 != 0 && i != spans) continue;
+                float s = route.BridgeS0 + i * step;
                 for (int side = -1; side <= 1; side += 2)
                 {
-                    float lat = side * 4.25f;
-                    Vector2 p = route.Pose(s, lat, out _);
-                    float y = hf.WheelGroundY(p.X, p.Y, s, lat);
-                    postXf.Add(new Transform3D(Basis.Identity, new Vector3(p.X, y + 1.3f, p.Y)));
+                    float lat = side * RoadBuilder.BridgeRailLat;
+                    Vector2 p = route.Pose(s, lat, out float h);
+                    float y = hf.WheelGroundY(p.X, p.Y, s, lat) + RoadBuilder.WalkSurfaceLift;
+                    postXf.Add(new Transform3D(new Basis(Vector3.Up, h), new Vector3(p.X, y, p.Y)));
                 }
+            }
             parent.AddChild(Instances("Stĺpiky mosta", BuildBridgePost(), postXf, MetalMat(), false));
         }
 
@@ -244,70 +257,76 @@ public static class StreetProps
     }
 
     // ---------- geometria ----------
-    /// <summary>Pouličná lampa: stupňovitá pätka so skrutkami, tvarovaný stĺp so
-    /// skriňou predradníka, oblúkové rameno s výstuhou a LED svietidlo s rebrami.</summary>
+    /// <summary>Pouličná lampa (~8 m): pätka s kotvami, liatinový podstavec,
+    /// tvarovaný stĺp s revíznou skrinkou, oblúkové rameno s výstuhou siahajúce
+    /// ~2,35 m nad vozovku a LED svietidlo s rebrami a oddelenými šošovkami.</summary>
     private static ArrayMesh BuildLamp()
     {
         var g = new Geo();
         var dark = new Color(0.15f, 0.16f, 0.17f);
         var metal = new Color(0.36f, 0.37f, 0.39f);
         var trim = new Color(0.50f, 0.51f, 0.52f);
-        // pätka: betónová doska, oceľový plech, skrutky
-        g.RoundedBox(new Vector3(0, 0.045f, 0), new Vector3(0.68f, 0.09f, 0.68f), new Color(0.40f, 0.40f, 0.38f), 0.18f);
-        g.RoundedBox(new Vector3(0, 0.118f, 0), new Vector3(0.52f, 0.065f, 0.52f), dark, 0.20f);
+        // betónová pätka, oceľová kotvová doska a štyri skrutky
+        g.RoundedBox(new Vector3(0f, 0.055f, 0f), new Vector3(0.72f, 0.11f, 0.72f), new Color(0.40f, 0.40f, 0.38f), 0.18f);
+        g.RoundedBox(new Vector3(0f, 0.135f, 0f), new Vector3(0.50f, 0.05f, 0.50f), dark, 0.20f);
         for (int sx = -1; sx <= 1; sx += 2)
             for (int sz = -1; sz <= 1; sz += 2)
-                g.Tube(new Vector3(sx * 0.205f, 0.148f, sz * 0.205f), new Vector3(sx * 0.205f, 0.185f, sz * 0.205f),
-                    0.027f, 0.022f, trim, 6, caps: true);
-        // tvarovaný podstavec (osemuholník) a ozdobné prstence
+                g.Tube(new Vector3(sx * 0.195f, 0.155f, sz * 0.195f),
+                    new Vector3(sx * 0.195f, 0.195f, sz * 0.195f),
+                    0.028f, 0.022f, trim, 6, caps: true);
+        // liatinový podstavec (osemuholník) s ozdobnými prstencami
         g.LoftY(new[]
         {
-            (0.14f, 0.165f, 0.165f), (0.22f, 0.155f, 0.155f), (0.50f, 0.115f, 0.115f),
-            (0.66f, 0.090f, 0.090f), (0.72f, 0.082f, 0.082f),
+            (0.16f, 0.170f, 0.170f), (0.24f, 0.160f, 0.160f), (0.52f, 0.118f, 0.118f),
+            (0.72f, 0.095f, 0.095f), (0.80f, 0.085f, 0.085f),
         }, dark, 8, 0.78f);
-        g.Torus(new Vector3(0, 0.66f, 0), Vector3.Up, 0.094f, 0.020f, trim, 16, 7);
-        g.Torus(new Vector3(0, 0.24f, 0), Vector3.Up, 0.158f, 0.016f, trim, 16, 7);
+        g.Torus(new Vector3(0f, 0.72f, 0f), Vector3.Up, 0.098f, 0.020f, trim, 16, 7);
+        g.Torus(new Vector3(0f, 0.24f, 0f), Vector3.Up, 0.160f, 0.015f, trim, 16, 7);
         // stĺp so zúžením a spojmi
         g.LoftY(new[]
         {
-            (0.68f, 0.078f, 0.078f), (1.50f, 0.068f, 0.068f), (3.20f, 0.058f, 0.058f),
-            (5.00f, 0.053f, 0.053f), (6.55f, 0.050f, 0.050f), (7.05f, 0.047f, 0.047f),
+            (0.76f, 0.082f, 0.082f), (1.60f, 0.074f, 0.074f), (3.40f, 0.065f, 0.065f),
+            (5.40f, 0.058f, 0.058f), (7.00f, 0.054f, 0.054f), (7.62f, 0.050f, 0.050f),
         }, metal, 14, 0.95f);
-        foreach (float ry in new[] { 1.18f, 3.30f, 6.35f })
-            g.Torus(new Vector3(0, ry, 0), Vector3.Up, ry > 5f ? 0.060f : 0.066f, 0.013f, trim, 14, 6);
-        // revízna skriňa na stĺpe
-        g.RoundedBox(new Vector3(0, 1.32f, -0.074f), new Vector3(0.085f, 0.36f, 0.022f), dark, 0.30f);
-        g.RoundedBox(new Vector3(0, 1.32f, -0.088f), new Vector3(0.052f, 0.06f, 0.008f), trim, 0.30f);
-        // oblúkové rameno a šikmá výstuha
+        g.Torus(new Vector3(0f, 1.14f, 0f), Vector3.Up, 0.075f, 0.012f, trim, 12, 6);
+        g.Torus(new Vector3(0f, 3.36f, 0f), Vector3.Up, 0.067f, 0.012f, trim, 12, 6);
+        g.Torus(new Vector3(0f, 6.62f, 0f), Vector3.Up, 0.062f, 0.012f, trim, 12, 6);
+        // revízna skrinka / dvierka na stĺpe
+        g.RoundedBox(new Vector3(0f, 1.32f, -0.086f), new Vector3(0.10f, 0.42f, 0.03f), dark, 0.30f);
+        g.RoundedBox(new Vector3(0f, 1.32f, -0.103f), new Vector3(0.060f, 0.065f, 0.008f), trim, 0.30f);
+        // oblúkové rameno nad vozovku a šikmá výstuha
         Vector3[] arm =
         {
-            new(0f, 7.02f, 0f), new(0.26f, 7.35f, 0f), new(0.68f, 7.57f, 0f),
-            new(1.18f, 7.65f, 0f), new(1.62f, 7.61f, 0f), new(1.86f, 7.55f, 0f),
+            new(0f, 7.40f, 0f), new(0.24f, 7.75f, 0f), new(0.64f, 7.95f, 0f),
+            new(1.14f, 8.02f, 0f), new(1.64f, 8.01f, 0f), new(2.00f, 7.98f, 0f),
         };
         for (int i = 0; i < arm.Length - 1; i++)
-            g.Tube(arm[i], arm[i + 1], 0.052f - i * 0.003f, 0.048f - i * 0.003f, metal, 10, caps: i == 0);
-        g.Tube(new Vector3(0.055f, 6.46f, 0f), new Vector3(0.66f, 7.53f, 0f), 0.024f, 0.020f, metal, 8, caps: true);
-        g.Torus(new Vector3(0.055f, 6.46f, 0f), new Vector3(0f, 0f, 1f), 0.036f, 0.012f, trim, 10, 6);
-        // LED svietidlo: zaoblené telo, chladiaci blok a rebrovanie
-        g.RoundedBox(new Vector3(1.79f, 7.51f, 0f), new Vector3(0.74f, 0.155f, 0.34f), dark, 0.36f);
-        g.RoundedBox(new Vector3(1.79f, 7.585f, 0f), new Vector3(0.58f, 0.045f, 0.25f), new Color(0.24f, 0.25f, 0.27f), 0.30f);
-        for (int i = 0; i < 6; i++)
-            g.RoundedBox(new Vector3(1.56f + i * 0.092f, 7.625f, 0f), new Vector3(0.032f, 0.045f, 0.21f), new Color(0.30f, 0.31f, 0.33f), 0.25f);
-        // držiak a fotobuňka
-        g.Torus(new Vector3(1.86f, 7.55f, 0f), new Vector3(0f, 0f, 1f), 0.058f, 0.018f, trim, 12, 6);
-        g.Ellipsoid(new Vector3(2.105f, 7.49f, 0f), new Vector3(0.032f, 0.026f, 0.032f), trim, 6, 10, 1f, 0.08f);
-        // ozdobná špica stĺpa
-        g.Ellipsoid(new Vector3(0f, 7.10f, 0f), new Vector3(0.060f, 0.070f, 0.060f), dark, 8, 12, 1f, 0.10f);
-        g.Tube(new Vector3(0f, 7.16f, 0f), new Vector3(0f, 7.31f, 0f), 0.022f, 0.008f, trim, 6, caps: true);
+            g.Tube(arm[i], arm[i + 1], 0.050f - i * 0.0012f, 0.048f - i * 0.0012f, metal, 10, caps: i == 0);
+        g.Tube(new Vector3(0.055f, 6.62f, 0f), new Vector3(0.95f, 7.93f, 0f), 0.026f, 0.018f, metal, 8, caps: true);
+        g.Torus(new Vector3(0f, 6.62f, 0f), Vector3.Up, 0.064f, 0.014f, trim, 12, 6);
+        // LED svietidlo: telo, chladiaci blok s rebrami a prstenec pri ramene
+        g.RoundedBox(new Vector3(LampLensX, LampHeadY, 0f), new Vector3(0.74f, 0.115f, 0.32f), dark, 0.34f);
+        g.RoundedBox(new Vector3(LampLensX, LampHeadY + 0.075f, 0f), new Vector3(0.58f, 0.045f, 0.24f),
+            new Color(0.24f, 0.25f, 0.27f), 0.30f);
+        for (int i = 0; i < 7; i++)
+            g.RoundedBox(new Vector3(LampLensX - 0.26f + i * 0.085f, LampHeadY + 0.125f, 0f),
+                new Vector3(0.032f, 0.055f, 0.20f), new Color(0.30f, 0.31f, 0.33f), 0.25f);
+        g.Torus(new Vector3(LampLensX - 0.40f, 7.98f, 0f), Vector3.Right, 0.058f, 0.016f, trim, 12, 6);
+        // fotobuňka na vrchu krytu a ozdobná špica stĺpa
+        g.Ellipsoid(new Vector3(LampLensX + 0.27f, LampHeadY + 0.092f, 0.095f),
+            new Vector3(0.030f, 0.024f, 0.030f), trim, 6, 10, 1f, 0.08f);
+        g.Ellipsoid(new Vector3(0f, 7.67f, 0f), new Vector3(0.062f, 0.075f, 0.062f), dark, 8, 12, 1f, 0.10f);
+        g.Tube(new Vector3(0f, 7.73f, 0f), new Vector3(0f, 7.89f, 0f), 0.022f, 0.006f, trim, 6, caps: true);
         return MeshKit.Commit(new[] { (g, (Material)null) });
     }
 
     private static ArrayMesh BuildLampLens()
     {
         var g = new Geo();
-        // tri oddelené LED moduly pod rebrovaním
-        for (int i = 0; i < 3; i++)
-            g.RoundedBox(new Vector3(1.59f + i * 0.20f, 7.412f, 0f), new Vector3(0.165f, 0.055f, 0.245f), Colors.White, 0.30f);
+        // tri oddelené LED moduly pod rebrovaním (stred = svetelný zdroj v _lampLights)
+        for (int i = -1; i <= 1; i++)
+            g.RoundedBox(new Vector3(LampLensX + i * 0.23f, LampLensY, 0f),
+                new Vector3(0.175f, 0.055f, 0.235f), Colors.White, 0.30f);
         return MeshKit.Commit(new[] { (g, (Material)null) });
     }
 
@@ -481,30 +500,29 @@ public static class StreetProps
             g.Tube(pts[i].P, pts[i + 1].P, pts[i].R, pts[i + 1].R, col, seg, caps: false);
     }
 
-    /// <summary>Mostný stĺpik: liatinová pätka, tvarované telo, reflexný prstenec,
-    /// guľová špica. Inštancia je posadená do stredu stĺpika (y = 0).</summary>
+    /// <summary>Ozdobný liatinový stĺpik mostného zábradlia: kotvová pätka,
+    /// tvarovaný podstavec, reflexný pás a obruče. Origin je na chodníku (y = 0),
+    /// výška 1,10 m lícuje so spodnou hranou madla v RoadBuilderi.</summary>
     private static ArrayMesh BuildBridgePost()
     {
         var g = new Geo();
         var metal = new Color(0.36f, 0.39f, 0.42f);
         var trim = new Color(0.52f, 0.55f, 0.58f);
-        g.RoundedBox(new Vector3(0, -0.49f, 0), new Vector3(0.24f, 0.10f, 0.24f), metal, 0.22f);
+        g.RoundedBox(new Vector3(0f, 0.022f, 0f), new Vector3(0.28f, 0.044f, 0.28f), metal, 0.24f);
         g.LoftY(new[]
         {
-            (-0.45f, 0.092f, 0.092f), (-0.33f, 0.074f, 0.074f), (-0.08f, 0.064f, 0.064f),
-            (0.03f, 0.076f, 0.076f), (0.16f, 0.076f, 0.076f), (0.26f, 0.060f, 0.060f),
-            (0.42f, 0.052f, 0.052f),
+            (0.044f, 0.132f, 0.132f), (0.12f, 0.122f, 0.122f), (0.22f, 0.098f, 0.098f),
+            (0.30f, 0.080f, 0.080f), (0.42f, 0.070f, 0.070f), (0.86f, 0.060f, 0.060f),
+            (1.04f, 0.064f, 0.064f), (1.10f, 0.072f, 0.072f),
         }, metal, 12, 0.82f);
         // reflexný pás (svetlá krémová) a dve ozdobné obruče
         g.LoftY(new[]
         {
-            (0.045f, 0.079f, 0.079f), (0.075f, 0.082f, 0.082f), (0.125f, 0.082f, 0.082f), (0.155f, 0.079f, 0.079f),
-        }, new Color(0.88f, 0.82f, 0.62f), 12, 0.82f, caps: false);
-        g.Torus(new Vector3(0, -0.34f, 0), Vector3.Up, 0.078f, 0.018f, trim, 14, 6);
-        g.Torus(new Vector3(0, 0.27f, 0), Vector3.Up, 0.064f, 0.016f, trim, 14, 6);
-        g.Torus(new Vector3(0, 0.43f, 0), Vector3.Up, 0.054f, 0.014f, trim, 14, 6);
-        g.Ellipsoid(new Vector3(0, 0.50f, 0), new Vector3(0.064f, 0.066f, 0.064f), metal, 9, 14, 1f, 0.10f);
-        g.Tube(new Vector3(0, 0.555f, 0), new Vector3(0, 0.64f, 0), 0.022f, 0.006f, trim, 6, caps: true);
+            (0.560f, 0.068f, 0.068f), (0.575f, 0.072f, 0.072f),
+            (0.685f, 0.072f, 0.072f), (0.700f, 0.068f, 0.068f),
+        }, new Color(0.86f, 0.80f, 0.62f), 12, 0.82f, caps: false);
+        g.Torus(new Vector3(0f, 0.115f, 0f), Vector3.Up, 0.126f, 0.017f, trim, 14, 6);
+        g.Torus(new Vector3(0f, 1.04f, 0f), Vector3.Up, 0.070f, 0.014f, trim, 14, 6);
         return MeshKit.Commit(new[] { (g, (Material)null) });
     }
 

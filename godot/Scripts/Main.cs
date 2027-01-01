@@ -1113,6 +1113,11 @@ public partial class Main : Node3D
             _skyMat.SetShaderParameter("cloud_amount", storm ? 0.62f : 0.34f);
             _skyMat.SetShaderParameter("cloud_color", cloudCol);
             _skyMat.SetShaderParameter("cloud_dark", Mathf.Clamp(nightAmt * 0.8f + (storm ? 0.38f : 0f), 0f, 1f));
+            // slnečné lúče: najsilnejšie nízko nad obzorom, v búrke a v noci slabé
+            float lowSun = Mathf.Clamp(1f - elev * 0.85f, 0f, 1f);
+            float rayAmt = Mathf.Clamp((elev + 0.04f) * 3.5f, 0f, 1f) * lowSun;
+            if (storm) rayAmt *= 0.22f;
+            _skyMat.SetShaderParameter("sun_rays", rayAmt);
         }
 
         _isDay = elev > 0;

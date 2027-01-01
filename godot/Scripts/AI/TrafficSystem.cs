@@ -30,6 +30,8 @@ public partial class TrafficSystem : Node3D
         public int Slot;       // index v MultiMesh-i svojho typu
         public bool Hidden;    // skryté nad rámec aktívnej hustoty
         public bool Culled;    // skryté lebo je ďaleko od hráča (distance cull)
+        public bool Braking;   // aktuálne brzdí (pre brzdové svetlá)
+        public bool GlowOn;    // inštancia žiari v prídavnom MultiMesh-i
         public Vector2 Pos;    // poloha z 1. priechodu (pre brzdenie medzi autami)
     }
 
@@ -42,6 +44,9 @@ public partial class TrafficSystem : Node3D
     private Car[] _vis = System.Array.Empty<Car>();
     private readonly MultiMesh[] _mm = new MultiMesh[4];
     private readonly MultiMeshInstance3D[] _mmi = new MultiMeshInstance3D[4];
+    // prídavné brzdové svetlá: inštancia sa objaví len keď auto brzdí
+    private readonly MultiMesh[] _brakeMm = new MultiMesh[4];
+    private readonly MultiMeshInstance3D[] _brakeMmi = new MultiMeshInstance3D[4];
     private HeightField _hf;
     private OsmMap _map;
     private RoutePath _route;
@@ -112,6 +117,23 @@ public partial class TrafficSystem : Node3D
             };
             _mmi[t].Multimesh = _mm[t];
             parent.AddChild(_mmi[t]);
+
+            _brakeMmi[t] = new MultiMeshInstance3D
+            {
+                Name = "Brzdy" + t,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            };
+            _brakeMm[t] = new MultiMesh
+            {
+                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                UseColors = false,
+                Mesh = CarModels.BuildBrakeGlow(t),
+                InstanceCount = perType[t],
+            };
+            _brakeMmi[t].Multimesh = _brakeMm[t];
+            parent.AddChild(_brakeMmi[t]);
+            for (int s = 0; s < perType[t]; s++)
+                _brakeMm[t].SetInstanceTransform(s, ZeroXf);
         }
         var colorIdx = new int[4];
         for (int i = 0; i < _cars.Count; i++)
@@ -182,6 +204,11 @@ public partial class TrafficSystem : Node3D
                 {
                     car.Hidden = true;
                     _mm[car.Vt].SetInstanceTransform(car.Slot, ZeroXf);
+                    if (car.GlowOn)
+                    {
+                        _brakeMm[car.Vt].SetInstanceTransform(car.Slot, ZeroXf);
+                        car.GlowOn = false;
+                    }
                 }
                 continue;
             }
@@ -199,6 +226,11 @@ public partial class TrafficSystem : Node3D
                 {
                     car.Culled = true;
                     _mm[car.Vt].SetInstanceTransform(car.Slot, ZeroXf);
+                    if (car.GlowOn)
+                    {
+                        _brakeMm[car.Vt].SetInstanceTransform(car.Slot, ZeroXf);
+                        car.GlowOn = false;
+                    }
                 }
                 continue;
             }
@@ -316,6 +348,8 @@ public partial class TrafficSystem : Node3D
                 fwd = new Vector2(Mathf.Cos(car.Angle + car.Turn * Mathf.Pi * 0.5f), Mathf.Sin(car.Angle + car.Turn * Mathf.Pi * 0.5f));
             }
 
+            bool braking = target < car.Speed - 0.6f || (target < 0.4f && car.Speed > 0.3f);
+            car.Braking = braking;
             car.Speed = Mathf.MoveToward(car.Speed, target, (target < car.Speed ? 9f : 3.5f) * dt);
             Vector2 finalPos = car.Mode == 0 ? Sample(_roads[car.Road].Points, car.T) : pos;
             // výška rešpektuje mostovú palubu trasy 513 (WheelGroundY), inak by
@@ -330,7 +364,18 @@ public partial class TrafficSystem : Node3D
             Positions.Add(new Vector3(finalPos.X, y, finalPos.Y));
             float heading = Mathf.Atan2(fwd.X, fwd.Y);
             var basis = new Basis(Vector3.Up, heading).Scaled(Vector3.One * car.Scale);
-            _mm[car.Vt].SetInstanceTransform(car.Slot, new Transform3D(basis, new Vector3(finalPos.X, y, finalPos.Y)));
+            var xf = new Transform3D(basis, new Vector3(finalPos.X, y, finalPos.Y));
+            _mm[car.Vt].SetInstanceTransform(car.Slot, xf);
+            if (braking)
+            {
+                _brakeMm[car.Vt].SetInstanceTransform(car.Slot, xf);
+                car.GlowOn = true;
+            }
+            else if (car.GlowOn)
+            {
+                _brakeMm[car.Vt].SetInstanceTransform(car.Slot, ZeroXf);
+                car.GlowOn = false;
+            }
         }
     }
 

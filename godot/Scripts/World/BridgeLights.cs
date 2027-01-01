@@ -47,9 +47,10 @@ public partial class BridgeLights : Node3D
             float s = s0 + (s1 - s0) * (k / (float)(n - 1));
             for (int side = 0; side < 2; side++)
             {
-                float lat = side == 0 ? 4.28f : -4.28f;
+                // gule sedia na madle mostného zábradlia (rovnaká línia ako RoadBuilder)
+                float lat = side == 0 ? RoadBuilder.BridgeRailLat : -RoadBuilder.BridgeRailLat;
                 Vector2 p = route.Pose(s, lat, out _);
-                float y = hf.WheelGroundY(p.X, p.Y, s, lat) + 1.30f;
+                float y = hf.WheelGroundY(p.X, p.Y, s, lat) + RoadBuilder.WalkSurfaceLift + 1.30f;
                 _mm.SetInstanceTransform(i, new Transform3D(Basis.Identity, new Vector3(p.X, y, p.Y)));
                 _mm.SetInstanceColor(i, Colors.White);
                 i++;

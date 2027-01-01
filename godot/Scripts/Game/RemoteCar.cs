@@ -28,12 +28,12 @@ public partial class RemoteCar : Node3D
         var paint = new StandardMaterial3D
         {
             AlbedoColor = paintColor,
-            Metallic = 0.28f,
-            Roughness = 0.36f,
+            Metallic = 0.60f,
+            Roughness = 0.25f,
             ClearcoatEnabled = true,
-            Clearcoat = 0.85f,
-            ClearcoatRoughness = 0.07f,
-            MetallicSpecular = 0.52f,
+            Clearcoat = 1.0f,
+            ClearcoatRoughness = 0.10f,
+            MetallicSpecular = 0.55f,
             VertexColorUseAsAlbedo = true,
         };
         var mesh = CarModels.Build(0, withWheels: true, lod: false);

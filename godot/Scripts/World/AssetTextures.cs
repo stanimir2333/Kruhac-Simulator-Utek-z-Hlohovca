@@ -445,7 +445,8 @@ public static class AssetTextures
         return Finish(px, size, size);
     }
 
-    /// <summary>Strešná krytina: tmavý štrk / plech s jemnými pruhmi.</summary>
+    /// <summary>Plochá strecha: jemný štrk / šedý betón. Farbu (šedá, atika,
+    /// technika) doručí vertex tint, textúra je preto neutrálna a svetlá.</summary>
     public static ImageTexture RoofTexture(int size = 256, int seed = 71)
     {
         var px = new byte[size * size * 3];
@@ -453,11 +454,52 @@ public static class AssetTextures
         for (int y = 0; y < size; y++)
             for (int x = 0; x < size; x++)
             {
-                float n = rng.Range(-0.06f, 0.06f) + 0.03f * Mathf.Sin(y * 0.5f);
-                // svetlý štrk: farbu strechy doručí vertex tint (sedlová vs plochá)
-                float g = Mathf.Clamp(0.86f + n, 0f, 1f);
+                // vrúbkovaný štrk: zrno + drobné kamienky + jemné pásy
+                float n = rng.Range(-0.075f, 0.075f) + 0.028f * Mathf.Sin(y * 0.37f + x * 0.11f);
+                float pebble = rng.Next() < 0.05f ? rng.Range(-0.11f, 0.08f) : 0f;
+                float g = Mathf.Clamp(0.84f + n + pebble, 0.30f, 1.0f);
                 int i = (y * size + x) * 3;
-                px[i] = B8(g); px[i + 1] = B8(g * 0.98f); px[i + 2] = B8(g * 0.95f);
+                px[i] = B8(g); px[i + 1] = B8(g * 0.995f); px[i + 2] = B8(g * 0.98f);
+            }
+        return Finish(px, size, size);
+    }
+
+    /// <summary>Škridlová krytina pre šikmé strechy: rady škridiel so škárami,
+    /// svetlým stredom každého dielu a tmavším prekrytím. Textúra je neutrálna
+    /// (šedá), tmavý červeno-hnedý odtieň a svahové osvetlenie dodá vertex tint.
+    /// </summary>
+    public static ImageTexture TileRoofTexture(int size = 256, int seed = 73)
+    {
+        var px = new byte[size * size * 3];
+        var rng = new FastRng((uint)seed);
+        const int Rows = 12;   // rady škridiel
+        const int Cols = 8;    // škridly v rade
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float ry = y / (float)size * Rows;
+                float rx = x / (float)size * Cols;
+                int row = (int)ry;
+                // striedavý posun radov (škáry sa neprekrývajú)
+                float shift = (row & 1) == 0 ? 0.0f : 0.5f;
+                float cx = rx + shift;
+                int col = (int)cx % Cols;
+                float ly = ry - row;
+                float lx = cx - Mathf.Floor(cx);
+                // náhodná svetlosť dielu + jemný gradient v rámci škridly
+                uint h = (uint)(row * 73856093 ^ col * 19349663 ^ seed * 83492791);
+                h ^= h >> 13; h *= 1274126177u; h ^= h >> 16;
+                float tileVar = 0.86f + (h & 0xFF) / 255f * 0.18f;
+                float grad = 0.90f + 0.14f * Mathf.Sin(ly * Mathf.Pi);
+                // prekrytie na spodku škridly (tmavá linka) a zvislá škára
+                float overlap = ly > 0.86f ? 0.48f : (ly > 0.78f ? 0.78f : 1.0f);
+                float joint = lx < 0.055f || lx > 0.945f ? 0.62f : 1.0f;
+                float n = rng.Range(-0.035f, 0.035f);
+                float g = Mathf.Clamp(tileVar * grad * overlap * joint + n, 0.22f, 1.0f);
+                int i = (y * size + x) * 3;
+                px[i] = B8(g);
+                px[i + 1] = B8(g * 0.98f);
+                px[i + 2] = B8(g * 0.97f);
             }
         return Finish(px, size, size);
     }
