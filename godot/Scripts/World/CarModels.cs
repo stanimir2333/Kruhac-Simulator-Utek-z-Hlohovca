@@ -187,11 +187,16 @@ public static class CarModels
             TriN(a, c, d, n, n, n, col);
         }
 
-        /// <summary>Štvoruholník s vinutím otočeným podľa normály.</summary>
+        /// <summary>Štvoruholník s normálou n. Geometrický krížový súčin ladí
+        /// s n, ale Godot má predné steny v smere hodinových ručičiek (ich krížový
+        /// súčin mieri PROTI normále), preto sa trojuholníky vyskladajú opačne —
+        /// bez toho boli steny karosérií zvonku odstránené back-face cullingom
+        /// a autá vyzerali priesvitne.</summary>
         public void QuadFace(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 n, Color col)
         {
             if ((b - a).Cross(c - a).Dot(n) < 0) (b, d) = (d, b);
-            QuadN(a, b, c, d, n, col);
+            TriN(a, d, c, n, n, n, col);
+            TriN(a, c, b, n, n, n, col);
         }
 
         /// <summary>Zrazená krabica (6 stien + skosené hrany) namiesto ostrého kvádra.</summary>
@@ -466,8 +471,8 @@ public static class CarModels
                 new Vector3(x, cb.Yb + 0.08f, frontSeatZ), seat);
             Box(g, new Vector3(0.40f, 0.34f, 0.12f),
                 new Vector3(x, cb.Yb + 0.25f, frontSeatZ - 0.28f), seat);
-            Box(g, new Vector3(0.16f, 0.08f, 0.08f),
-                new Vector3(x, cb.Yb + 0.42f, frontSeatZ - 0.27f), trim);
+            Box(g, new Vector3(0.16f, 0.07f, 0.08f),
+                new Vector3(x, cb.Yb + 0.34f, frontSeatZ - 0.27f), trim);
         }
         // zadná lavica musí zostať POD zadným sklom — pri B0-0,10 trčala
         // z karosérie nad kufor ako plošina
@@ -571,15 +576,18 @@ public static class CarModels
             Clearcoat = 1.0f,
             ClearcoatRoughness = 0.10f,
             MetallicSpecular = 0.55f,
+            // poistka proti dieram v karosérii (LOD geometria má tenké plochy)
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         });
         AppendSurface(mesh, ref surf, glass, new StandardMaterial3D
         {
-            // tmavé reflexné sklo podľa zadania (metallic 0.9 + nízka drsnosť)
-            AlbedoColor = new Color(0.05f, 0.08f, 0.10f, 0.85f),
+            // tmavé reflexné sklo (metallic 0.9 + nízka drsnosť). Bez priehľadnosti:
+            // AI autá (LOD) nemajú interiér, takže priesvitné sklo ich robilo
+            // doslova priehľadné — cez kabínu bolo vidno cestu a svet za autom.
+            AlbedoColor = new Color(0.035f, 0.055f, 0.075f),
             Metallic = 0.90f,
             Roughness = 0.05f,
             MetallicSpecular = 0.62f,
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         });
         AppendSurface(mesh, ref surf, metal, new StandardMaterial3D

@@ -32,6 +32,7 @@ public static class RoadBuilder
     public static void Build(HeightField hf, OsmMap map, RoutePath route, Node3D parent)
     {
         var asphalt = new ChunkBatch();
+        var islandSt = new ChunkBatch();
         var routeSt = new ChunkBatch();
         var walkSt = new ChunkBatch();
         var dirtSt = new ChunkBatch();
@@ -58,10 +59,10 @@ public static class RoadBuilder
         // 3) trasa 513 + chodníky + zábradlia a zvodidlá
         BuildRoute(hf, route, routeSt, walkSt, curbSt);
         BuildBridgeRailing(hf, route, railingSt);
-        // 4) kruháče: asfaltový prstenec + zelený ostrov + zábradlie ostrova
+        // 4) kruháče: asfaltový prstenec + vyvýšený zelený ostrov s obrubníkom
         foreach (var rb in map.Rounds)
         {
-            BuildRoundabout(hf, rb, asphalt, dirtSt);
+            BuildRoundabout(hf, rb, asphalt, islandSt, curbSt);
             BuildRoundaboutRailing(hf, rb, railingSt);
         }
         BuildRouteGuardrails(hf, route, map, guardSt);
@@ -72,6 +73,7 @@ public static class RoadBuilder
         AddMesh(parent, "Trasa513", routeSt, RouteMaterial());
         AddMesh(parent, "Chodníky", walkSt, WalkMaterial());
         AddMesh(parent, "PoľnéCesty", dirtSt, DirtMaterial());
+        AddMesh(parent, "Ostrovčeky", islandSt, IslandMaterial());
         AddMesh(parent, "Železnica", railSt, RailBallastMaterial());
         AddMesh(parent, "Koľajnice", metalSt, MetalMaterial());
         AddMesh(parent, "Obrubníky", curbSt, CurbMaterial());
@@ -84,26 +86,51 @@ public static class RoadBuilder
         => st.CommitAll(parent, name, mat);
 
     // ---------- pás pozdĺž polyline ----------
+    /// <summary>Pás vozovky pozdĺž polyline. Výška sa počíta v KAŽDOM rohu
+    /// zvlášť (nie z výšky stredovej čiary) a priečne aj pozdĺžne je rozdelený —
+    /// inak sa široké alebo dlhé úseky na svahu vznášali nad terénom.</summary>
     private static void Ribbon(ChunkBatch st, IReadOnlyList<Vector2> pts, float halfW,
                                Func<Vector2, float> yAt, float uMeters, float vMeters)
     {
         if (pts.Count < 2) return;
+        int nPts = pts.Count;
+        // smer v každom bode z okolitých bodov (hladké napojenie segmentov)
+        var frames = new Vector2[nPts];
+        for (int i = 0; i < nPts; i++)
+        {
+            Vector2 a = pts[Math.Max(0, i - 1)], b = pts[Math.Min(nPts - 1, i + 1)];
+            Vector2 t = b - a;
+            float l = t.Length();
+            t = l > 1e-5f ? t / l : Vector2.Right;
+            frames[i] = new Vector2(-t.Y, t.X);
+        }
+        const int Lanes = 2;
         float dist = 0;
-        for (int i = 1; i < pts.Count; i++)
+        for (int i = 1; i < nPts; i++)
         {
             Vector2 a = pts[i - 1], b = pts[i];
-            Vector2 t = b - a;
-            float len = t.Length();
+            float len = a.DistanceTo(b);
             if (len < 0.05f) continue;
-            t /= len;
-            Vector2 n = new(-t.Y, t.X);
-            var aL = new Vector3(a.X + n.X * halfW, yAt(a), a.Y + n.Y * halfW);
-            var aR = new Vector3(a.X - n.X * halfW, yAt(a), a.Y - n.Y * halfW);
-            var bL = new Vector3(b.X + n.X * halfW, yAt(b), b.Y + n.Y * halfW);
-            var bR = new Vector3(b.X - n.X * halfW, yAt(b), b.Y - n.Y * halfW);
-            float u0 = 0, u1 = halfW * 2 / uMeters;
-            float v0 = dist / vMeters, v1 = (dist + len) / vMeters;
-            st.Quad(aL, aR, bR, bL, u0, u1, v0, v1);
+            int steps = Mathf.Max(1, Mathf.CeilToInt(len / 6f));
+            for (int s = 0; s < steps; s++)
+            {
+                float f0 = s / (float)steps, f1 = (s + 1) / (float)steps;
+                Vector2 p0 = a.Lerp(b, f0), p1 = a.Lerp(b, f1);
+                Vector2 n0 = frames[i - 1].Lerp(frames[i], f0).Normalized();
+                Vector2 n1 = frames[i - 1].Lerp(frames[i], f1).Normalized();
+                float v0 = (dist + len * f0) / vMeters, v1 = (dist + len * f1) / vMeters;
+                for (int lane = 0; lane < Lanes; lane++)
+                {
+                    // od ľavého (+n) okraja k pravému (−n) — rovnaké vinutie ako predtým
+                    float o0 = halfW - 2f * halfW * lane / Lanes;
+                    float o1 = halfW - 2f * halfW * (lane + 1) / Lanes;
+                    Vector2 q00 = p0 + n0 * o0, q01 = p0 + n0 * o1;
+                    Vector2 q10 = p1 + n1 * o0, q11 = p1 + n1 * o1;
+                    Vector3 V(Vector2 q) => new(q.X, yAt(q), q.Y);
+                    float u0 = (halfW - o0) / uMeters, u1 = (halfW - o1) / uMeters;
+                    st.Quad(V(q00), V(q01), V(q11), V(q10), u0, u1, v0, v1);
+                }
+            }
             dist += len;
         }
     }
@@ -133,23 +160,26 @@ public static class RoadBuilder
             Vector2 p = route.Points[i];
             float h = route.Heading[i];
             Vector2 rightV = new(-Mathf.Cos(h), Mathf.Sin(h));
-            // vozovka o 0,12 m vyššie ako terén; obruba má 0,19 m, takže chodník
-            // a vozovka sa už nikde nepretínajú (predtým z-fighting na moste)
-            float y = hf.WheelGroundY(p.X, p.Y, s, 0) + 0.12f;
-            left[i] = new Vector3(p.X + rightV.X * halfW, y, p.Y + rightV.Y * halfW);
-            right[i] = new Vector3(p.X - rightV.X * halfW, y, p.Y - rightV.Y * halfW);
-            float yw = y + 0.19f;
+            // Výška každého okraja zvlášť (WheelGroundY rešpektuje mostovku cez
+            // s/lat) — na svahu sa okraje vozovky a chodníka nevnásajú.
             float lat = halfW + curbW;
+            float LatY(float l) => hf.WheelGroundY(p.X + rightV.X * l, p.Y + rightV.Y * l, s, l);
+            float roadLift = 0.12f;
+            float curbTop = roadLift + 0.19f;
+            float walkLift = roadLift + 0.19f; // chodník je na hornej ploche obruby
+            left[i] = new Vector3(p.X + rightV.X * halfW, LatY(halfW) + roadLift, p.Y + rightV.Y * halfW);
+            right[i] = new Vector3(p.X - rightV.X * halfW, LatY(-halfW) + roadLift, p.Y - rightV.Y * halfW);
             lCurbA[i] = left[i];
-            lCurbB[i] = new Vector3(p.X + rightV.X * halfW, yw, p.Y + rightV.Y * halfW);
-            lCurbC[i] = new Vector3(p.X + rightV.X * lat, yw, p.Y + rightV.Y * lat);
+            lCurbB[i] = new Vector3(p.X + rightV.X * halfW, LatY(halfW) + curbTop, p.Y + rightV.Y * halfW);
+            lCurbC[i] = new Vector3(p.X + rightV.X * lat, LatY(lat) + curbTop, p.Y + rightV.Y * lat);
             rCurbA[i] = right[i];
-            rCurbB[i] = new Vector3(p.X - rightV.X * halfW, yw, p.Y - rightV.Y * halfW);
-            rCurbC[i] = new Vector3(p.X - rightV.X * lat, yw, p.Y - rightV.Y * lat);
-            lWalkL[i] = new Vector3(p.X + rightV.X * (halfW + 2.0f), yw, p.Y + rightV.Y * (halfW + 2.0f));
+            rCurbB[i] = new Vector3(p.X - rightV.X * halfW, LatY(-halfW) + curbTop, p.Y - rightV.Y * halfW);
+            rCurbC[i] = new Vector3(p.X - rightV.X * lat, LatY(-lat) + curbTop, p.Y - rightV.Y * lat);
+            float walkLat = halfW + 2.0f;
+            lWalkL[i] = new Vector3(p.X + rightV.X * walkLat, LatY(walkLat) + walkLift, p.Y + rightV.Y * walkLat);
             lWalkR[i] = lCurbC[i];
             rWalkL[i] = rCurbC[i];
-            rWalkR[i] = new Vector3(p.X - rightV.X * (halfW + 2.0f), yw, p.Y - rightV.Y * (halfW + 2.0f));
+            rWalkR[i] = new Vector3(p.X - rightV.X * walkLat, LatY(-walkLat) + walkLift, p.Y - rightV.Y * walkLat);
         }
         float step = route.Length / n;
         for (int i = 1; i <= n; i++)
@@ -279,9 +309,11 @@ public static class RoadBuilder
     /// stĺpiky s pätkou, dve priečky a zvislé prúty — čistý obvodový rám.</summary>
     private static void BuildRoundaboutRailing(HeightField hf, Roundabout rb, ChunkBatch cb)
     {
-        float inner = Mathf.Max(2f, rb.Radius - 7f);
-        float fenceR = inner - 0.20f;
+        // ostrovček má polomer rb.Radius − 2,9 m; zábradlie je 0,55 m vnútri
+        float islR = Mathf.Max(2f, rb.Radius - 2.9f);
+        float fenceR = islR - 0.55f;
         if (fenceR < 2.4f) return;
+        float islY = hf.GetHeight(rb.Center.X, rb.Center.Y) + 0.30f;
         int seg = Mathf.Max(12, Mathf.RoundToInt(Mathf.Tau * fenceR / 2.4f));
         var P = new Vector3[seg];
         var R = new Vector3[seg];
@@ -292,7 +324,7 @@ public static class RoadBuilder
             float ca = Mathf.Cos(a), sa = Mathf.Sin(a);
             float x = rb.Center.X + ca * fenceR;
             float z = rb.Center.Y + sa * fenceR;
-            float y = hf.GetHeight(x, z) + 0.12f; // horná plocha zeleného ostrova
+            float y = islY; // horná plocha vyvýšeného zeleného ostrova
             P[i] = new Vector3(x, y, z);
             R[i] = new Vector3(ca, 0f, sa);
             T[i] = new Vector3(-sa, 0f, ca);
@@ -314,7 +346,7 @@ public static class RoadBuilder
                 float a = Mathf.Tau * (i + f) / seg;
                 float x = rb.Center.X + Mathf.Cos(a) * fenceR;
                 float z = rb.Center.Y + Mathf.Sin(a) * fenceR;
-                float gy = hf.GetHeight(x, z) + 0.12f;
+                float gy = islY;
                 Vector3 r = new(Mathf.Cos(a), 0f, Mathf.Sin(a));
                 Vector3 t = new(-Mathf.Sin(a), 0f, Mathf.Cos(a));
                 OrientedBox(cb, new Vector3(x, gy + 0.54f, z), r, t, 0.011f, 0.345f, 0.011f);
@@ -479,22 +511,54 @@ public static class RoadBuilder
     }
 
     // ---------- kruháče ----------
-    private static void BuildRoundabout(HeightField hf, Roundabout rb, ChunkBatch asphalt, ChunkBatch green)
+    /// <summary>Okružná križovatka podľa web portu: asfaltový prstenec 6 m široký
+    /// okolo stredu (R−3..R+3), plný vyvýšený trávnatý ostrovček (R−2,9) a obrubník
+    /// s valcovou stenou 0,35 m pod terén. Predtým chýbal stred ostrovčeka aj obruba
+    /// a prstenec mal opačné vinutie (zhora bol neviditeľný).</summary>
+    private static void BuildRoundabout(HeightField hf, Roundabout rb, ChunkBatch asphalt,
+                                        ChunkBatch island, ChunkBatch curb)
     {
-        const int seg = 48;
-        float outer = rb.Radius;
-        float inner = Mathf.Max(2f, rb.Radius - 7f);
-        Vector3 At(float r, float a, float lift)
+        const int seg = 80;
+        float outer = rb.Radius + 3f;
+        float inner = Mathf.Max(2f, rb.Radius - 3f);
+        float islR = Mathf.Max(1.5f, rb.Radius - 2.9f);
+        float cy = hf.GetHeight(rb.Center.X, rb.Center.Y);
+        float islY = cy + 0.30f; // ostrovček je o 30 cm nad vozovkou/terénom
+        float roadY = cy + 0.10f;
+        Vector3 At(float r, float a, float y)
+        {
+            float x = rb.Center.X + Mathf.Cos(a) * r;
+            float z = rb.Center.Y + Mathf.Sin(a) * r;
+            return new Vector3(x, y, z);
+        }
+        Vector3 AtGround(float r, float a, float lift)
         {
             float x = rb.Center.X + Mathf.Cos(a) * r;
             float z = rb.Center.Y + Mathf.Sin(a) * r;
             return new Vector3(x, hf.GetHeight(x, z) + lift, z);
         }
+        float arc = Mathf.Tau * rb.Radius / seg;
         for (int i = 0; i < seg; i++)
         {
             float a0 = i / (float)seg * Mathf.Tau, a1 = (i + 1) / (float)seg * Mathf.Tau;
-            asphalt.Quad(At(outer, a0, 0.08f), At(inner, a0, 0.08f), At(inner, a1, 0.08f), At(outer, a1, 0.08f), 0, 1, 0, 1);
-            green.Quad(At(inner, a0, 0.12f), At(1.5f, a0, 0.12f), At(1.5f, a1, 0.12f), At(inner, a1, 0.12f), 0, 1, 0, 1);
+            // asfaltový prstenec — vinutie zhodné s cestnými pásmi (vidno zhora)
+            asphalt.Quad(At(inner, a0, roadY), At(outer, a0, roadY),
+                         At(outer, a1, roadY), At(inner, a1, roadY),
+                         0f, (outer - inner) / 5f, i * arc / 5f, (i + 1) * arc / 5f);
+            // plný ostrovček (vejár od stredu) — tráva na svetových UV
+            Vector3 ctr = new(rb.Center.X, islY, rb.Center.Y);
+            Vector3 p0 = At(islR, a0, islY), p1 = At(islR, a1, islY);
+            Vector2 U(Vector3 p) => new(p.X / 4f, p.Z / 4f);
+            island.Tri(ctr, p0, p1, Vector3.Up, U(ctr), U(p0), U(p1));
+            // obrubník ostrovčeka: horná 0,35 m široká plocha + vonkajšia stena
+            float cr0 = islR - 0.35f;
+            curb.Quad(At(cr0, a0, islY + 0.02f), At(islR, a0, islY + 0.02f),
+                      At(islR, a1, islY + 0.02f), At(cr0, a1, islY + 0.02f),
+                      0f, 0.35f / 2f, i * arc / 2f, (i + 1) * arc / 2f);
+            Vector3 w0t = At(islR, a0, islY + 0.02f), w1t = At(islR, a1, islY + 0.02f);
+            Vector3 w0b = AtGround(islR, a0, -0.35f), w1b = AtGround(islR, a1, -0.35f);
+            Vector3 wn = new(Mathf.Cos(a0), 0f, Mathf.Sin(a0));
+            curb.QuadN(w0b, w1b, w1t, w0t, wn, i * arc / 2f, (i + 1) * arc / 2f, 0f, 0.37f / 2f);
         }
     }
 
@@ -619,9 +683,32 @@ public static class RoadBuilder
             AlbedoTexture = tex,
             Roughness = 0.94f,
             TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
+            // obruby sú tenké steny z oboch strán viditeľné — bez toho borce
+            // obrubníka z niektorých uhlov mizli
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         };
         _curbMat = m;
         return m;
+    }
+
+    /// <summary>Tráva ostrovčeka kruháča — rovnaké foto textúry ako terén,
+    /// UV sú planárne vo svetových metroch (x/4, z/4).</summary>
+    private static StandardMaterial3D IslandMaterial()
+    {
+        var tex = AssetTextures.LoadTexture("res://Data/terrain/grass_diffuse.jpg");
+        var nrm = AssetTextures.LoadTexture("res://Data/terrain/terrain_normal.jpg");
+        var rough = AssetTextures.LoadTexture("res://Data/terrain/grass_roughness.jpg");
+        return new StandardMaterial3D
+        {
+            Roughness = 0.96f,
+            AlbedoTexture = tex,
+            NormalEnabled = nrm != null,
+            NormalTexture = nrm,
+            NormalScale = 0.45f,
+            RoughnessTexture = rough,
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+        };
     }
 
     private static StandardMaterial3D DirtMaterial()

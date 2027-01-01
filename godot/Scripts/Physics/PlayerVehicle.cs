@@ -138,15 +138,17 @@ public partial class PlayerVehicle : Node3D
             ClearcoatRoughness = 0.10f,
             MetallicSpecular = 0.58f,
             VertexColorUseAsAlbedo = true,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
         };
         _paintMat = paint;
         var glass = new StandardMaterial3D
         {
-            AlbedoColor = new Color(0.05f, 0.08f, 0.10f, 0.85f),
+            // nepriehľadné tmavé reflexné sklo — priesvitné sklo odhaľovalo
+            // dutú karosériu (auto vyzeralo priesvitne / „see-through“)
+            AlbedoColor = new Color(0.035f, 0.055f, 0.075f),
             Metallic = 0.90f,
             Roughness = 0.05f,
             MetallicSpecular = 0.62f,
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
             // okná sú jednoduché plochy; bez vypnutého cullingu zadné sklo
             // zmizne a cez kabínu vidno konštrukciu
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,

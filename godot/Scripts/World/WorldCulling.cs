@@ -112,6 +112,15 @@ public sealed class ChunkBatch
         Vert(st, d, n, new Vector2(u0, v1), center);
     }
 
+    /// <summary>Trojuholník (vejár ostrovčeka) — vinutie volí volajúci, normála je daná.</summary>
+    public void Tri(Vector3 a, Vector3 b, Vector3 c, Vector3 n, Vector2 ua, Vector2 ub, Vector2 uc)
+    {
+        var (st, center) = CellFor((a + b + c) / 3f);
+        Vert(st, a, n, ua, center);
+        Vert(st, b, n, ub, center);
+        Vert(st, c, n, uc, center);
+    }
+
     /// <summary>Quad s pevne danou normálou (obruby, voda). Ak vinutie mieri proti
     /// normále, prehodí b/d — inak by zvislá stena obruby z cesty zmizla (cull back).</summary>
     public void QuadN(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 n, float u0, float u1, float v0, float v1)
