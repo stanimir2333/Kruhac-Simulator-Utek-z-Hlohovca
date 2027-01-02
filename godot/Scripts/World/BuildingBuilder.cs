@@ -206,6 +206,11 @@ public static class BuildingBuilder
             AppendWalls(batch.Walls, b, baseY, topY, tint, collisionFaces);
             // vstup: portál, schod a strieška na najdlhšej stene (nie pri halách)
             if (zone != 2 && b.W > 4.5f && b.D > 4.5f) AppendEntrance(batch.Walls, b, baseY, tint);
+            // skutočný geometrický reliéf fasády (nie len shader): vystúpená
+            // rímsa, zvody dažďa v rohoch a klimatizačné jednotky na stenách
+            AppendCornice(batch.Walls, b, baseY, topY, tint, zone);
+            AppendDownpipes(batch.Walls, b, baseY, topY);
+            AppendWallUnits(batch.Walls, b, baseY, topY, zone);
             // Strecha podľa pôdorysu a zóny:
             //  - malé/úzke domy, kostoly a malé občianske stavby → sedlo/valba
             //    (alebo stanová strecha pre L-kové pôdorysy),
@@ -1171,6 +1176,145 @@ public static class BuildingBuilder
         Quad(st, P(-1, -1, -1), P(-1, 1, -1), P(-1, 1, 1), P(-1, -1, 1), rot * Vector3.Left, col);
     }
 
+    // ---------- geometrický reliéf fasády ----------
+    /// <summary>Vystúpená rímsa po obvode strechy. Doteraz bola rímsa len
+    /// namaľovaný pruh vo farbe steny; teraz je to skutočná geometria, ktorá
+    /// láme siluetu budovy a vrhá tieň na stenu.</summary>
+    private static void AppendCornice(FastSurface st, BuildingData b, float y0, float y1,
+                                      Color tint, int zone)
+    {
+        var fp = b.Footprint;
+        int n = fp.Length;
+        float h = y1 - y0;
+        if (h < 2.6f || n < 3) return;
+        float protrude = zone == 2 ? 0.12f : 0.17f;
+        float thick = zone == 1 ? 0.26f : 0.22f;
+        var col = Masked(tint.Darkened(0.06f), 0f);
+        var under = Masked(tint.Darkened(0.40f), 0f);
+        float yb = y1 - thick, yt = y1 + 0.03f;
+        for (int i = 0; i < n; i++)
+        {
+            Vector2 a = fp[i], c = fp[(i + 1) % n];
+            float len = a.DistanceTo(c);
+            if (len < 0.05f) continue;
+            Vector2 dir = (c - a) / len;
+            Vector2 nrm = new(-dir.Y, dir.X);
+            Vector2 mid = (a + c) * 0.5f;
+            if (nrm.Dot(mid - b.Center) < 0) nrm = -nrm;
+            Vector2 ao = a + nrm * protrude;
+            Vector2 co = c + nrm * protrude;
+            Vector3 a0 = new(a.X, yb, a.Y), c0 = new(c.X, yb, c.Y);
+            Vector3 a1 = new(a.X, yt, a.Y), c1v = new(c.X, yt, c.Y);
+            Vector3 ao0 = new(ao.X, yb, ao.Y), co0 = new(co.X, yb, co.Y);
+            Vector3 ao1 = new(ao.X, yt, ao.Y), co1 = new(co.X, yt, co.Y);
+            Vector3 outN = new(nrm.X, 0f, nrm.Y);
+            // čelná plocha rímsy, spodná (vidno z ulice) a vrchná
+            Quad(st, ao0, co0, co1, ao1, outN, col);
+            Quad(st, a0, c0, co0, ao0, -Vector3.Up, under);
+            Quad(st, a1, c1v, co1, ao1, Vector3.Up, col);
+        }
+    }
+
+    /// <summary>Zvod dažďa (odkvapová rúra) v rohoch budovy — tenký stĺpik
+    /// prilepený k fasáde; dáva zvislú líniu a hĺbku na inak plochej stene.</summary>
+    private static void AppendDownpipes(FastSurface st, BuildingData b, float y0, float y1)
+    {
+        var fp = b.Footprint;
+        int n = fp.Length;
+        float h = y1 - y0;
+        if (h < 3.2f || n < 3) return;
+        // vonkajšie normály hrán (rovnaká orientácia ako pri stenách)
+        var en = new Vector2[n];
+        for (int i = 0; i < n; i++)
+        {
+            Vector2 a = fp[i], c = fp[(i + 1) % n];
+            float len = a.DistanceTo(c);
+            if (len < 0.05f) { en[i] = Vector2.Zero; continue; }
+            Vector2 dir = (c - a) / len;
+            Vector2 nrm = new(-dir.Y, dir.X);
+            if (nrm.Dot((a + c) * 0.5f - b.Center) < 0) nrm = -nrm;
+            en[i] = nrm;
+        }
+        int seed = (int)(b.ObBCenter.X * 0.73f) * 73856093 ^ (int)(b.ObBCenter.Y * 0.91f) * 19349663;
+        int start = Mathf.Abs(seed) % n;
+        int wanted = b.W * b.D > 220f ? 2 : 1;
+        var pipeCol = new Color(0.205f, 0.215f, 0.225f, 0f);
+        var capCol = new Color(0.12f, 0.125f, 0.13f, 0f);
+        float ya = y0 + 0.55f, yb = y1 - 0.28f;
+        if (yb - ya < 1.2f) return;
+        int placed = 0;
+        for (int k = 0; k < n && placed < wanted; k++)
+        {
+            int i = (start + k * (n / 2)) % n;
+            Vector2 outN = en[(i - 1 + n) % n] + en[i];
+            if (outN.LengthSquared() < 0.05f) continue;
+            outN = outN.Normalized();
+            Vector2 corner = fp[i];
+            if (outN.Dot(corner - b.Center) < 0) continue;   // konkávny roh
+            Vector2 pos = corner + outN * 0.11f;
+            float half = (yb - ya) * 0.5f;
+            var ctr = new Vector3(pos.X, ya + half, pos.Y);
+            Box(st, ctr, new Vector3(0.055f, half, 0.055f), 0f, pipeCol);
+            // objímky (dve) a lievik pod strechou
+            float bracketH = y1 - 0.65f;
+            Box(st, new Vector3(pos.X, bracketH, pos.Y), new Vector3(0.075f, 0.05f, 0.075f), 0f, capCol);
+            Box(st, new Vector3(pos.X, ya + 0.9f, pos.Y), new Vector3(0.075f, 0.05f, 0.075f), 0f, capCol);
+            placed++;
+        }
+    }
+
+    /// <summary>Klimatizačné jednotky na stene (domy, občianske a služby) —
+    /// skutočné boxy s mriežkou, ktoré vrhajú tieň a lámu plochú fasádu.</summary>
+    private static void AppendWallUnits(FastSurface st, BuildingData b, float y0, float y1, int zone)
+    {
+        if (zone != 0 && zone != 4 && zone != 5) return;
+        var fp = b.Footprint;
+        int n = fp.Length;
+        float h = y1 - y0;
+        if (h < 4.2f || n < 3) return;
+        int floors = Mathf.FloorToInt((h - 0.6f) / 3f);
+        if (floors < 1) return;
+        int seed = (int)(b.ObBCenter.X * 0.47f) * 83492791 ^ (int)(b.ObBCenter.Y * 0.63f) * 2097593;
+        var rng = new RandomNumberGenerator { Seed = (ulong)(uint)seed };
+        int wanted = zone == 0 ? (h > 6.2f ? 2 : 1) : 2;
+        var acCol = new Color(0.58f, 0.59f, 0.57f, 0f);
+        var acTop = new Color(0.34f, 0.35f, 0.35f, 0f);
+        var grille = new Color(0.14f, 0.15f, 0.16f, 0f);
+        const float Module = 3f;
+        int placed = 0;
+        float dist = 0f;
+        for (int i = 0; i < n && placed < wanted; i++)
+        {
+            Vector2 a = fp[i], c = fp[(i + 1) % n];
+            float len = a.DistanceTo(c);
+            if (len < 2.6f) { dist += len; continue; }
+            Vector2 dir = (c - a) / len;
+            Vector2 nrm = new(-dir.Y, dir.X);
+            Vector2 mid = (a + c) * 0.5f;
+            if (nrm.Dot(mid - b.Center) < 0) nrm = -nrm;
+            float angle = Mathf.Atan2(dir.Y, dir.X);
+            int m0 = Mathf.CeilToInt(dist / Module);
+            int m1 = Mathf.FloorToInt((dist + len) / Module) - 1;
+            if (m1 < m0) { dist += len; continue; }
+            if (rng.Randf() < 0.45f) { dist += len; continue; }
+            int m = m0 + Mathf.Abs((int)(rng.Randf() * (m1 - m0 + 1))) % (m1 - m0 + 1);
+            int f = Mathf.Abs((int)(rng.Randf() * floors)) % floors;
+            float u = (m + 0.5f) * Module - dist;      // stred okenného modulu
+            float ud = Mathf.Clamp(u + rng.RandfRange(0.55f, 0.95f), 0.6f, len - 0.6f);
+            Vector2 wp = a + dir * ud;
+            float y = y0 + f * Module + 1.02f;
+            Vector3 ctr = new(wp.X + nrm.X * 0.19f, y, wp.Y + nrm.Y * 0.19f);
+            Box(st, ctr, new Vector3(0.42f, 0.30f, 0.17f), angle, acCol);
+            // horná krycia lišta a tmavá mriežka na čelnej strane
+            Vector3 up = new(0f, 0.31f, 0f);
+            Box(st, ctr + up, new Vector3(0.44f, 0.035f, 0.18f), angle, acTop);
+            Vector3 outN = new(nrm.X, 0f, nrm.Y);
+            Box(st, ctr + outN * 0.175f, new Vector3(0.30f, 0.20f, 0.02f), angle, grille);
+            placed++;
+            dist += len;
+        }
+    }
+
     // ---------- materiály ----------
     /// <summary>Fasáda = ShaderMaterial s procedurálnymi oknami vo svetových
     /// súradniciach (facade.gdshader). Keby shader chýbal, vráti sa starý
@@ -1213,12 +1357,13 @@ public static class BuildingBuilder
         {
             1 or 2 => "concrete_normal.jpg",
             5 => "brick_normal.jpg",
-            _ => "",
+            _ => "wall_normal.jpg",
         };
         string rgh = zone switch
         {
             1 or 2 => "concrete_roughness.jpg",
             5 => "brick_roughness.jpg",
+            0 or 3 or 4 => "wall_roughness.jpg",
             _ => "concrete_roughness.jpg",
         };
         var tAlb = BuildingTex(alb);

@@ -235,6 +235,8 @@ public partial class Main : Node3D
         _touch = new TouchControls();
         AddChild(_touch);
         _touch.Init();
+        // dotykové ovládanie: HUD panely sa posunú mimo joysticku a tlačidiel
+        _hud.ApplyTouchLayout(_touch.Enabled);
         _onfoot = new OnFoot();
         AddChild(_onfoot);
         _onfoot.Init(_player, Heights, Route, _camera, _peds, _weapons, _hud, () => _settings.Sensitivity);
@@ -294,6 +296,7 @@ public partial class Main : Node3D
             if (arg == "--shotcar") { _shotMode = true; _shotKind = 9; StartGame(); }
             if (arg == "--shotroof") { _shotMode = true; _shotKind = 10; StartGame(); }
             if (arg == "--shottent") { _shotMode = true; _shotKind = 12; StartGame(); }
+            if (arg == "--shotclose") { _shotMode = true; _shotKind = 13; StartGame(); }
             if (arg == "--shotped") { _shotMode = true; _shotKind = 31; StartGame(); }
             if (arg == "--shotprops") { _shotMode = true; _shotKind = 32; StartGame(); }
             if (arg == "--shotnight")
@@ -468,6 +471,40 @@ public partial class Main : Node3D
         _shotCamReady = true;
         GD.Print($"[shot] budova {b.Center.X:F0},{b.Center.Y:F0} W{b.W:F1} D{b.D:F1} H{b.Height:F1} " +
                  $"zone {b.Zone} fill {FillOf(b):F2}");
+    }
+
+    /// <summary>Detailný šikmý pohľad na fasádu zblízka ( kontrola POM hĺbky
+    /// okien, rímsy, zvodov a jednotiek na stene).</summary>
+    private void SetupCloseShot()
+    {
+        var b = MostIsolated(1, 99999f, 0f) ?? MostIsolated(0, 320f, 0.75f);
+        if (b == null) return;
+        float baseY = Heights.GetHeight(b.Center.X, b.Center.Y);
+        var tgt = new Vector3(b.Center.X, baseY + 5.5f, b.Center.Y);
+        // smer s najväčším odstupom od susedov (rovnako ako pri širokom zábere)
+        Vector3 bestDir = new(0.7f, 0, 0.7f);
+        float bestScore = -1f;
+        for (int k = 0; k < 12; k++)
+        {
+            float a = Mathf.Tau * k / 12f;
+            Vector3 dir = new(Mathf.Cos(a), 0, Mathf.Sin(a));
+            Vector3 pos = tgt + dir * 26f;
+            float score = 999f;
+            foreach (var o in World.Map.Buildings)
+            {
+                if (o == b) continue;
+                float d = new Vector2(o.Center.X - pos.X, o.Center.Y - pos.Z).Length()
+                          - Mathf.Max(o.W, o.D) * 0.5f;
+                if (d < score) score = d;
+            }
+            if (score > bestScore) { bestScore = score; bestDir = dir; }
+        }
+        Vector3 side = new(-bestDir.Z, 0, bestDir.X);
+        _camera.Position = tgt + bestDir * 9f + side * 8f + Vector3.Up * 1.2f;
+        _camera.LookAt(tgt + Vector3.Up * 1.5f);
+        _camera.Fov = 46;
+        _shotCamReady = true;
+        GD.Print($"[shot] fasáda zblízka {b.Center.X:F0},{b.Center.Y:F0} W{b.W:F1} D{b.D:F1} H{b.Height:F1} zone {b.Zone}");
     }
 
     private void WarpToS(float s)
@@ -695,6 +732,13 @@ public partial class Main : Node3D
                     _env.VolumetricFogEnabled = false;
                     if (!_shotCamReady) SetupBuildingShot(_shotKind == 7);
                 }
+            if (_shotKind == 13)
+            {
+                _hud.Visible = false;
+                _env.FogEnabled = false;
+                _env.VolumetricFogEnabled = false;
+                if (!_shotCamReady) SetupCloseShot();
+            }
             if (_shotKind == 9)
             {
                 _hud.Visible = false;
@@ -778,6 +822,7 @@ public partial class Main : Node3D
                     10 => "/tmp/opencode/kruhac_roof.png",
                     11 => "/tmp/opencode/kruhac_tent.png",
                     12 => "/tmp/opencode/kruhac_tent2.png",
+                    13 => "/tmp/opencode/kruhac_close.png",
                     21 => "/tmp/opencode/kruhac_castle.png",
                     22 => "/tmp/opencode/kruhac_bridge.png",
                     23 => "/tmp/opencode/kruhac_hud.png",

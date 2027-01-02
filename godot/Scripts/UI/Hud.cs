@@ -19,6 +19,8 @@ public partial class Hud : CanvasLayer
 
     private Control _root;
     private Control _menu;
+    private Control _dash;
+    private Panel _radioPanel;
     private LineEdit _nameEdit, _codeEdit;
     private Label _mpStatus, _mpInfo;
     private Panel _mpInfoPanel;
@@ -68,6 +70,7 @@ public partial class Hud : CanvasLayer
 
         // ---------- dashboard (vpravo dole; radar je vľavo dole ako v GTA IV) ----------
         var dash = MkPanel(_root, new Rect2(1112, 648, 438, 236), new Color(0.02f, 0.022f, 0.025f, 0.58f));
+        _dash = dash;
         _speed = MkLabel(dash, "0", 96, Ink, new Rect2(18, 4, 250, 112));
         MkLabel(dash, "km/h", 20, Dim, new Rect2(272, 78, 80, 30));
         _gear = MkLabel(dash, "1", 64, Orange, new Rect2(360, 10, 60, 80));
@@ -83,6 +86,7 @@ public partial class Hud : CanvasLayer
 
         // ---------- rádio ----------
         var radioPanel = MkPanel(_root, new Rect2(1160, 24, 416, 62), PanelBg);
+        _radioPanel = radioPanel;
         _radio = MkLabel(radioPanel, "RÁDIO HLOHOVEC", 18, Ink, new Rect2(14, 6, 390, 30));
         MkLabel(radioPanel, "Q / E stanica · X mute", 12, Dim, new Rect2(14, 34, 390, 20));
 
@@ -266,6 +270,56 @@ public partial class Hud : CanvasLayer
     public void SetPlayerName(string name)
     {
         if (_nameEdit != null && !string.IsNullOrEmpty(name)) _nameEdit.Text = name;
+    }
+
+    /// <summary>Mobilná dotyková obrazovka: posunie HUD panely mimo joysticku
+    /// a tlačidiel TouchControls (rovnaké súradnice 1600×900). Joystick je
+    /// vľavo dole, akčné tlačidlá vpravo dole, lišta hore vpravo a ŠTART
+    /// hore vľavo — HUD sa im vyhne, aby sa nič neprekrývalo.</summary>
+    public void ApplyTouchLayout(bool touch)
+    {
+        if (_hint != null) _hint.Visible = !touch;
+        if (_dash == null || Minimap == null) return;
+        if (touch)
+        {
+            Minimap.Position = new Vector2(24, 80);
+            Minimap.Size = new Vector2(180, 180);
+            _missionPanel.Position = new Vector2(230, 12);
+            _dash.Position = new Vector2(390, 656);
+            if (_radioPanel != null) _radioPanel.Position = new Vector2(1160, 76);
+            if (_weaponPanel != null) _weaponPanel.Position = new Vector2(1160, 142);
+            if (_mpInfoPanel != null) _mpInfoPanel.Position = new Vector2(1160, 190);
+            if (_cheatPanel != null) _cheatPanel.Position = new Vector2(540, 140);
+            if (_toastPanel != null) _toastPanel.Position = new Vector2(540, 200);
+            if (_peterPanel != null) _peterPanel.Position = new Vector2(360, 536);
+            if (_replayPanel != null) _replayPanel.Position = new Vector2(24, 272);
+        }
+        else
+        {
+            Minimap.Position = new Vector2(24, 648);
+            Minimap.Size = new Vector2(228, 228);
+            _missionPanel.Position = new Vector2(24, 24);
+            _dash.Position = new Vector2(1112, 648);
+            if (_radioPanel != null) _radioPanel.Position = new Vector2(1160, 24);
+            if (_weaponPanel != null) _weaponPanel.Position = new Vector2(1160, 94);
+            if (_mpInfoPanel != null) _mpInfoPanel.Position = new Vector2(1160, 150);
+            if (_cheatPanel != null) _cheatPanel.Position = new Vector2(540, 84);
+            if (_toastPanel != null) _toastPanel.Position = new Vector2(540, 160);
+            if (_peterPanel != null) _peterPanel.Position = new Vector2(370, 556);
+            if (_replayPanel != null) _replayPanel.Position = new Vector2(24, 150);
+        }
+        if (BigMap != null && !touch)
+        {
+            BigMap.Position = new Vector2(250, 55);
+            BigMap.Size = new Vector2(1100, 790);
+        }
+        else if (BigMap != null)
+        {
+            // veľká mapa na dotykovej obrazovke: menšia, aby vľavo ostal
+            // radar a hore lišta s MAPA tlačidlom
+            BigMap.Position = new Vector2(250, 72);
+            BigMap.Size = new Vector2(1100, 760);
+        }
     }
 
     public bool MenuVisible => _menu != null && _menu.Visible;

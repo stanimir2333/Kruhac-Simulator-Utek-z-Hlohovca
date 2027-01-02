@@ -38,11 +38,15 @@ public partial class TouchControls : CanvasLayer
         set { if (_pad != null) _pad.Paused = value; }
     }
 
+    /// <summary>True ak je dotykové ovládanie naozaj zapnuté (dotyková obrazovka).</summary>
+    public bool Enabled => _pad?.TouchEnabled ?? false;
+
     public void Init()
     {
         Layer = 15;
         bool touch = DisplayServer.IsTouchscreenAvailable()
-                     || OS.HasFeature("mobile") || OS.HasFeature("android");
+                     || OS.HasFeature("mobile") || OS.HasFeature("android")
+                     || System.Array.IndexOf(OS.GetCmdlineUserArgs(), "--touchui") >= 0;
         _pad = new TouchPad();
         AddChild(_pad);
         _pad.Init(touch);
@@ -112,9 +116,13 @@ internal partial class TouchPad : Control
         }
     }
 
+    /// <summary>Či je dotykové ovládanie aktívne (Hud podľa toho posúva panely).</summary>
+    public bool TouchEnabled { get; private set; }
+
     public void Init(bool enabled)
     {
         _enabled = enabled;
+        TouchEnabled = enabled;
         Visible = false;
         MouseFilter = MouseFilterEnum.Ignore;
         SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);

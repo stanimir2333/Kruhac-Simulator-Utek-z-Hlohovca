@@ -65,6 +65,17 @@ vec2 rect_grad(vec2 p, vec2 c, vec2 h) {
     return vec2(0.0, sign(q.y));
 }
 
+// Výška fasády v metroch pre parallax (POM): 0 = stena, záporné = hĺbka.
+// Okenný otvor je vpustený (špaleta 0,13 m), sklo ešte hlbšie (ďalších 0,24 m).
+float pom_height(vec2 q, vec2 c1, vec2 h1, vec2 c2, vec2 h2, float two, vec2 fpad) {
+    vec2 open_pad = fpad + vec2(0.15, 0.13);
+    float dO = min(sd_rect(q, c1, h1 + open_pad), two > 0.5 ? sd_rect(q, c2, h2 + open_pad) : 1000.0);
+    float dG = min(sd_rect(q, c1, h1), two > 0.5 ? sd_rect(q, c2, h2) : 1000.0);
+    float recess = -0.14 * smoothstep(0.0, 0.12, -dO);
+    float deep = -0.23 * smoothstep(0.0, 0.08, -dG);
+    return recess + deep;
+}
+
 void vertex() {
     v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
     v_world_n = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
@@ -96,8 +107,89 @@ void fragment() {
     float col_id = floor(along / 3.0);
     float wall_seed = dot(wn, vec2(37.0, 53.0));
 
+    // ---------- geometria okien podľa zóny (rovnaké pre POM aj masky) ----------
+    vec2 c1;
+    vec2 h1;
+    vec2 c2;
+    vec2 h2;
+    bool two = true;
+    if (zone_kind == 1) {
+        // panelák: široké okno v strede modulu
+        c1 = vec2(1.56, 2.01);
+        h1 = vec2(0.63, 0.57);
+        c2 = c1;
+        h2 = vec2(0.0);
+        two = false;
+    } else if (zone_kind == 2) {
+        // hala: vysoké pásové okno cez takmer celý modul
+        c1 = vec2(1.50, 2.10);
+        h1 = vec2(1.27, 0.40);
+        c2 = c1;
+        h2 = vec2(0.0);
+        two = false;
+    } else if (zone_kind == 3 || zone_kind == 4) {
+        // kostol / občianska budova: dve vysoké úzke okná
+        c1 = vec2(0.75, 2.10);
+        h1 = vec2(0.24, 0.66);
+        c2 = vec2(2.25, 2.10);
+        h2 = vec2(0.24, 0.66);
+    } else {
+        // rodinný dom / služby: dve okná s rámom
+        c1 = vec2(0.81, 2.10);
+        h1 = vec2(0.36, 0.45);
+        c2 = vec2(2.13, 2.10);
+        h2 = vec2(0.36, 0.45);
+    }
+    vec2 frame_pad = vec2(0.09, 0.08);
+
+    // ---------- POM (parallax occlusion mapping): skutočná hĺbka okien ----------
+    // Lúč z kamery sa v tangentovej rovine steny (os po stene, os nahor)
+    // pochodí výškovým poľom fasády; nájde sa priesečník s vnoreným oknom,
+    // takže z bočného pohľadu vidno špaletu rámu a sklo je naozaj hlbšie.
+    // Vzdialené budovy (mimo detailu) POM vypnú, aby netrpela mobilná GPU.
+    vec3 Nw = normalize(v_world_n);
+    vec3 camW = (INV_VIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    vec3 viewW = camW - v_world_pos;
+    float viewDist = length(viewW);
+    viewW /= max(viewDist, 0.0001);
+    float dn = clamp(dot(viewW, Nw), 0.22, 1.0);
+    vec3 Tw = normalize(vec3(Nw.z, 0.0, -Nw.x) + vec3(1e-4, 0.0, 1e-4));
+    float pomFade = (1.0 - smoothstep(28.0, 95.0, viewDist)) * step(0.5, mask);
+    vec2 vt = vec2(dot(viewW, Tw), viewW.y) * pomFade;
+    vec2 pomShift = vec2(0.0);
+    float pomDepthHit = 0.0;
+    if (pomFade > 0.01) {
+        float twoF = two ? 1.0 : 0.0;
+        int steps = int(mix(12.0, 4.0, clamp(viewDist / 75.0, 0.0, 1.0)));
+        const float MaxD = 0.38;
+        float prevT = 0.0;
+        float prevDiff = 0.0;
+        for (int i = 1; i <= 12; i++) {
+            if (i > steps) break;
+            float t = MaxD * float(i) / float(steps);
+            float rayD = dn * t;
+            vec2 q = mod(p - vt * t, 3.0);
+            float surfD = -pom_height(q, c1, h1, c2, h2, twoF, frame_pad);
+            float diff = surfD - rayD;
+            if (diff <= 0.0) {
+                float frac = prevDiff / max(prevDiff - diff, 1e-4);
+                float tHit = mix(prevT, t, clamp(frac, 0.0, 1.0));
+                pomShift = -vt * tHit;
+                float sl = length(pomShift);
+                if (sl > 0.85) pomShift *= 0.85 / sl;
+                pomDepthHit = max(-pom_height(mod(p + pomShift, 3.0),
+                                             c1, h1, c2, h2, twoF, frame_pad), 0.0);
+                break;
+            }
+            prevT = t;
+            prevDiff = diff;
+        }
+    }
+    p = mod(p + pomShift, 3.0);
+
     // ---------- foto PBR textúra steny (svetové súradnice pozdĺž steny) ----------
-    vec2 wuv = vec2(along, world_y) / max(wall_tile, 0.05);
+    // vzorkuje sa na posunutej svetovej pozícii, aby textúra sedela na špalete
+    vec2 wuv = vec2(along + pomShift.x, world_y + pomShift.y) / max(wall_tile, 0.05);
     vec3 photo_d = texture(wall_diffuse, wuv).rgb;
     vec2 photo_n = texture(wall_normal, wuv).xy * 2.0 - 1.0;
     float photo_r = texture(wall_roughness, wuv).r;
@@ -113,7 +205,7 @@ void fragment() {
     float rough = mix(0.88 - 0.04 * plaster, clamp(photo_r, 0.10, 1.0), photo_mix);
     float metal = 0.0;
     float spec = 0.30;
-    vec2 nrm_xy = photo_n * 0.45 * photo_mix * mask;
+    vec2 nrm_xy = photo_n * 0.70 * photo_mix * mask;
     float ao = 1.0;
     float seam = 0.0;
 
@@ -147,59 +239,33 @@ void fragment() {
         rough = 0.78;
     }
 
-    // ---------- okná ----------
-    vec2 c1;
-    vec2 h1;
-    vec2 c2;
-    vec2 h2;
-    bool two = true;
-    if (zone_kind == 1) {
-        // panelák: široké okno v strede modulu
-        c1 = vec2(1.56, 2.01);
-        h1 = vec2(0.63, 0.57);
-        c2 = c1;
-        h2 = vec2(0.0);
-        two = false;
-    } else if (zone_kind == 2) {
-        // hala: vysoké pásové okno cez takmer celý modul
-        c1 = vec2(1.50, 2.10);
-        h1 = vec2(1.27, 0.40);
-        c2 = c1;
-        h2 = vec2(0.0);
-        two = false;
-    } else if (zone_kind == 3 || zone_kind == 4) {
-        // kostol / občianska budova: dve vysoké úzke okná (spodok 1,44 m
-        // modulu = 0,84 m nad terénom, nad pásom machu)
-        c1 = vec2(0.75, 2.10);
-        h1 = vec2(0.24, 0.66);
-        c2 = vec2(2.25, 2.10);
-        h2 = vec2(0.24, 0.66);
-    } else {
-        // rodinný dom / služby: dve okná s rámom
-        c1 = vec2(0.81, 2.10);
-        h1 = vec2(0.36, 0.45);
-        c2 = vec2(2.13, 2.10);
-        h2 = vec2(0.36, 0.45);
-    }
-
-    vec2 frame_pad = vec2(0.09, 0.08);
-    float d1_out = sd_rect(p, c1, h1 + frame_pad);
-    float d2_out = two ? sd_rect(p, c2, h2 + frame_pad) : 1000.0;
+    // ---------- okná (masky na posunutej súradnici z POM) ----------
+    // Vonkajší otvor v stene je väčší ako rám: medzi stenou a rámom je
+    // vidno špaletu (boky vnoreného okna), ktorá pri bočnom pohľade ukáže
+    // skutočnú hĺbku otvoru. Rám je samostatný pášik okolo skla.
+    vec2 reveal_pad = vec2(0.15, 0.13);
+    float d1_out = sd_rect(p, c1, h1 + frame_pad + reveal_pad);
+    float d2_out = two ? sd_rect(p, c2, h2 + frame_pad + reveal_pad) : 1000.0;
     float d_out = min(d1_out, d2_out);
     bool first = d1_out <= d2_out;
     vec2 wc = first ? c1 : c2;
     vec2 wh = first ? h1 : h2;
     float wid = first ? 0.0 : 1.0;
 
+    float d_frame = sd_rect(p, wc, wh + frame_pad);
     float d_glass = sd_rect(p, wc, wh);
     float in_outer = 1.0 - smoothstep(-0.014, 0.014, d_out);
+    float in_frame = 1.0 - smoothstep(-0.014, 0.014, d_frame);
     float in_glass = 1.0 - smoothstep(-0.012, 0.012, d_glass);
-    float frame_mask = clamp(in_outer - in_glass, 0.0, 1.0);
+    float reveal_mask = clamp(in_outer - in_frame, 0.0, 1.0);
+    float frame_mask = clamp(in_frame - in_glass, 0.0, 1.0);
 
     // parapetná doska + tieň pod ňou
-    float d_sill = sd_rect(p, wc + vec2(0.0, -wh.y - 0.105), vec2(wh.x + 0.14, 0.055));
+    float d_sill = sd_rect(p, wc + vec2(0.0, -wh.y - 0.140),
+                           vec2(wh.x + frame_pad.x + reveal_pad.x - 0.01, 0.060));
     float sill_mask = 1.0 - smoothstep(-0.014, 0.014, d_sill);
-    float d_sill_shadow = sd_rect(p, wc + vec2(0.0, -wh.y - 0.185), vec2(wh.x + 0.10, 0.032));
+    float d_sill_shadow = sd_rect(p, wc + vec2(0.0, -wh.y - 0.220),
+                                  vec2(wh.x + frame_pad.x + reveal_pad.x - 0.03, 0.034));
     float sill_shadow = 1.0 - smoothstep(-0.020, 0.020, d_sill_shadow);
 
     // priečne stĺpiky rámu (rôzne podľa zóny)
@@ -246,15 +312,23 @@ void fragment() {
     // jemný gradient odrazu oblohy (na skle je aj tak hlavný PBR odraz)
     glass_col += vec3(0.05, 0.075, 0.105) * smoothstep(0.25, 1.0, q.y) * (1.0 - curtain * 0.6);
 
-    // rám a parapet: tmavší rám, svetlejšia doska, tieň pod oknom
-    vec3 frame_col = wall * 0.40 + vec3(0.015, 0.017, 0.020);
-    vec3 sill_col = mix(wall * 1.12, vec3(0.42, 0.41, 0.38), 0.30);
+    // špaleta (boky vnoreného otvoru), rám a parapet
+    vec3 reveal_col = mix(wall * 0.96, vec3(0.54, 0.52, 0.48), 0.22);
+    reveal_col *= mix(1.04, 0.50, smoothstep(0.0, 0.13, -d_out));
+    bool light_frame = zone_kind == 0 || zone_kind == 1 || zone_kind == 5;
+    vec3 frame_col = light_frame
+        ? mix(wall * 0.55, vec3(0.60, 0.58, 0.53), 0.60)
+        : mix(wall * 0.42, vec3(0.26, 0.24, 0.21), 0.45);
+    vec3 sill_col = mix(wall * 1.14, vec3(0.44, 0.43, 0.40), 0.30);
 
     float vis = mask;
     albedo *= 1.0 - 0.22 * sill_shadow * vis;
 
     // reliéf: rám mierne vystúpi, sklo sa vnorí (normála sa ohne do otvoru)
     if (vis > 0.01) {
+        // špaleta: normála mieri dovnútra otvoru (smerom k oknu)
+        vec2 go = rect_grad(p, wc, wh + frame_pad + reveal_pad);
+        nrm_xy -= go * reveal_mask * vis * 0.85;
         vec2 gf = rect_grad(p, wc, wh + frame_pad);
         nrm_xy += gf * frame_mask * vis * 0.38;
         vec2 gg = rect_grad(p, wc, wh);
@@ -273,11 +347,16 @@ void fragment() {
     ao *= 1.0 - 0.38 * reveal * vis * glass_total;
     ao *= 1.0 - 0.25 * glass_total * smoothstep(0.25, 0.95, q.y);
     ao *= 1.0 - 0.22 * frame_mask * vis;
+    ao *= 1.0 - 0.42 * reveal_mask * vis * smoothstep(0.0, 0.13, -d_out);
+    // POM hĺbka: čím hlbšie lúč do otvoru prenikol, tým tmavšie zákutie
+    ao *= 1.0 - 0.34 * smoothstep(0.05, 0.34, pomDepthHit) * vis;
 
+    albedo = mix(albedo, reveal_col, reveal_mask * vis);
     albedo = mix(albedo, frame_col, frame_total);
     albedo = mix(albedo, sill_col, sill_mask * vis);
     albedo = mix(albedo, glass_col, glass_total);
 
+    rough = mix(rough, 0.86, reveal_mask * vis);
     rough = mix(rough, 0.58, frame_total);
     rough = mix(rough, 0.72, sill_mask * vis);
     rough = mix(rough, 0.07 + 0.05 * var_h, glass_total);
