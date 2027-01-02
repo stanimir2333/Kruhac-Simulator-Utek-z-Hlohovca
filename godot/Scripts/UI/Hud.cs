@@ -35,9 +35,11 @@ public partial class Hud : CanvasLayer
     private ProgressBar _rpm, _temp, _stress, _fuel, _missionBar;
     private float _toastT, _peterT, _cheatT, _blink;
 
-    private static readonly Color Ink = new(0.93f, 0.94f, 0.92f);
-    private static readonly Color Orange = new(1f, 0.62f, 0.14f);
-    private static readonly Color Dim = new(0.72f, 0.75f, 0.78f);
+    // GTA IV HUD: špinavobiela, jantárová a šedá na tmavých paneloch
+    private static readonly Color Ink = new(0.92f, 0.92f, 0.90f);
+    private static readonly Color Orange = new(0.96f, 0.64f, 0.22f);
+    private static readonly Color Dim = new(0.66f, 0.66f, 0.64f);
+    private static readonly Color PanelBg = new(0.02f, 0.022f, 0.025f, 0.62f);
 
     public override void _Ready()
     {
@@ -51,7 +53,7 @@ public partial class Hud : CanvasLayer
         AddChild(_root);
 
         // ---------- misia ----------
-        _missionPanel = MkPanel(_root, new Rect2(24, 24, 500, 118), new Color(0.03f, 0.05f, 0.08f, 0.72f));
+        _missionPanel = MkPanel(_root, new Rect2(24, 24, 500, 118), PanelBg);
         _missionName = MkLabel(_missionPanel, "MISIA", 22, Orange, new Rect2(16, 8, 470, 30));
         _missionStat = MkLabel(_missionPanel, "", 17, Ink, new Rect2(16, 40, 470, 26));
         _missionBar = MkBar(_missionPanel, new Rect2(16, 78, 468, 14), Orange);
@@ -64,8 +66,8 @@ public partial class Hud : CanvasLayer
         replayPanel.Visible = false;
         _replayPanel = replayPanel;
 
-        // ---------- dashboard ----------
-        var dash = MkPanel(_root, new Rect2(24, 640, 438, 236), new Color(0.03f, 0.05f, 0.08f, 0.74f));
+        // ---------- dashboard (vpravo dole; radar je vľavo dole ako v GTA IV) ----------
+        var dash = MkPanel(_root, new Rect2(1112, 648, 438, 236), new Color(0.02f, 0.022f, 0.025f, 0.58f));
         _speed = MkLabel(dash, "0", 96, Ink, new Rect2(18, 4, 250, 112));
         MkLabel(dash, "km/h", 20, Dim, new Rect2(272, 78, 80, 30));
         _gear = MkLabel(dash, "1", 64, Orange, new Rect2(360, 10, 60, 80));
@@ -80,12 +82,12 @@ public partial class Hud : CanvasLayer
         _drift = MkLabel(dash, "DRIFT 0", 22, new Color(0.5f, 0.95f, 1f), new Rect2(205, 208, 225, 26));
 
         // ---------- rádio ----------
-        var radioPanel = MkPanel(_root, new Rect2(1160, 24, 416, 62), new Color(0.03f, 0.05f, 0.08f, 0.72f));
+        var radioPanel = MkPanel(_root, new Rect2(1160, 24, 416, 62), PanelBg);
         _radio = MkLabel(radioPanel, "RÁDIO HLOHOVEC", 18, Ink, new Rect2(14, 6, 390, 30));
         MkLabel(radioPanel, "Q / E stanica · X mute", 12, Dim, new Rect2(14, 34, 390, 20));
 
         // ---------- zbraň (pešo) ----------
-        var weaponPanel = MkPanel(_root, new Rect2(1160, 94, 416, 48), new Color(0.03f, 0.05f, 0.08f, 0.72f));
+        var weaponPanel = MkPanel(_root, new Rect2(1160, 94, 416, 48), PanelBg);
         _weapon = MkLabel(weaponPanel, "", 20, Orange, new Rect2(14, 2, 240, 26));
         _ammo = MkLabel(weaponPanel, "", 18, Ink, new Rect2(250, 2, 150, 26), HorizontalAlignment.Right);
         MkLabel(weaponPanel, "1–5 zbraň · R prebiť · klik strieľať", 11, Dim, new Rect2(14, 26, 390, 18));
@@ -103,7 +105,7 @@ public partial class Hud : CanvasLayer
         _mpInfoPanel.Visible = false;
 
         // ---------- minimapa ----------
-        Minimap = new Minimap { Position = new Vector2(1348, 648), Size = new Vector2(228, 228) };
+        Minimap = new Minimap { Position = new Vector2(24, 648), Size = new Vector2(228, 228) };
         _root.AddChild(Minimap);
 
         BigMap = new Minimap
@@ -116,13 +118,13 @@ public partial class Hud : CanvasLayer
         _root.AddChild(BigMap);
 
         // ---------- Peter / toast / cheat ----------
-        _peterPanel = MkPanel(_root, new Rect2(370, 556, 860, 112), new Color(0.09f, 0.06f, 0.02f, 0.86f));
+        _peterPanel = MkPanel(_root, new Rect2(370, 556, 860, 112), new Color(0.045f, 0.035f, 0.020f, 0.78f));
         _peterText = MkLabel(_peterPanel, "", 18, new Color(1f, 0.9f, 0.7f), new Rect2(18, 8, 824, 96));
         _peterText.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         _peterText.VerticalAlignment = VerticalAlignment.Center;
         _peterPanel.Visible = false;
 
-        _toastPanel = MkPanel(_root, new Rect2(540, 160, 520, 58), new Color(0.03f, 0.05f, 0.08f, 0.86f));
+        _toastPanel = MkPanel(_root, new Rect2(540, 160, 520, 58), new Color(0.02f, 0.022f, 0.025f, 0.80f));
         _toast = MkLabel(_toastPanel, "", 18, Ink, new Rect2(10, 4, 500, 50), HorizontalAlignment.Center);
         _toastPanel.Visible = false;
 
@@ -131,7 +133,7 @@ public partial class Hud : CanvasLayer
         _cheatPanel.Visible = false;
 
         _hint = MkLabel(_root, "W/S/A/D jazda · SPACE ručná · T turbo · H klaksón · F Peter · Q/E rádio · X mute · R restart · M mapa · F3 bloom · ESC pauza",
-            13, Dim, new Rect2(230, 876, 1140, 20), HorizontalAlignment.Center);
+            13, Dim, new Rect2(24, 880, 1060, 18), HorizontalAlignment.Center);
         _hint.Modulate = new Color(1, 1, 1, 0.75f);
 
         BuildMenu();
@@ -425,15 +427,15 @@ public partial class Hud : CanvasLayer
         var sb = new StyleBoxFlat
         {
             BgColor = bg,
-            CornerRadiusTopLeft = 10,
-            CornerRadiusTopRight = 10,
-            CornerRadiusBottomLeft = 10,
-            CornerRadiusBottomRight = 10,
+            CornerRadiusTopLeft = 2,
+            CornerRadiusTopRight = 2,
+            CornerRadiusBottomLeft = 2,
+            CornerRadiusBottomRight = 2,
             BorderWidthLeft = 1,
             BorderWidthTop = 1,
             BorderWidthRight = 1,
             BorderWidthBottom = 1,
-            BorderColor = new Color(1, 1, 1, 0.10f),
+            BorderColor = new Color(1, 1, 1, 0.07f),
         };
         p.AddThemeStyleboxOverride("panel", sb);
         parent.AddChild(p);

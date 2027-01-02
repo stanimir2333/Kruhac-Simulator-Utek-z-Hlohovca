@@ -132,10 +132,11 @@ public static class VegetationBuilder
             // mätová. Tmavšie hodnoty držia stromy v reálnej zeleni.
             Color col = variant switch
             {
-                1 => new Color(0.055f, 0.145f, 0.045f),
-                2 => new Color(0.135f, 0.165f, 0.050f),
-                3 => new Color(0.060f, 0.190f, 0.055f),
-                _ => new Color(0.075f, 0.175f, 0.050f),
+                // GTA IV: tlmené, jemne prašné zelené listy (žiadny neón)
+                1 => new Color(0.070f, 0.130f, 0.055f),
+                2 => new Color(0.145f, 0.145f, 0.060f),
+                3 => new Color(0.078f, 0.145f, 0.062f),
+                _ => new Color(0.085f, 0.145f, 0.058f),
             };
             col = col.Lightened(rng.RandfRange(-0.02f, 0.045f));
             lists[archIdx].Add((xf, col));
@@ -147,7 +148,7 @@ public static class VegetationBuilder
         void Conifer(Vector2 p)
         {
             if (!Place(p, false, 1.15f, 1.95f, out var xf, out _)) return;
-            var col = new Color(0.045f, 0.115f, 0.052f).Lightened(rng.RandfRange(-0.015f, 0.03f));
+            var col = new Color(0.055f, 0.100f, 0.055f).Lightened(rng.RandfRange(-0.015f, 0.03f));
             lists[3].Add((xf, col));
         }
 
@@ -603,7 +604,7 @@ public static class VegetationBuilder
             Roughness = 0.9f,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
             BacklightEnabled = true,
-            Backlight = new Color(0.12f, 0.22f, 0.06f),
+            Backlight = new Color(0.10f, 0.16f, 0.06f),
             TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmaps,
         };
     }

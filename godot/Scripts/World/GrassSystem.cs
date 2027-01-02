@@ -183,10 +183,11 @@ public static class GrassSystem
                 // lineárne farby zladené s albedom terénu po ACES (svetlejšie
                 // trsy predtým v noci svietili ako neón proti tmavej lúke)
                 Color col;
+                // GTA IV: menej sýte, prachomšie zelené trsy
                 if (tone < 0.55f)
-                    col = new Color(0.22f, 0.32f, 0.15f).Lerp(new Color(0.27f, 0.35f, 0.17f), tone / 0.55f);
+                    col = new Color(0.23f, 0.285f, 0.15f).Lerp(new Color(0.275f, 0.305f, 0.16f), tone / 0.55f);
                 else if (tone < 0.85f)
-                    col = new Color(0.27f, 0.35f, 0.17f).Lerp(new Color(0.33f, 0.34f, 0.18f), (tone - 0.55f) / 0.30f);
+                    col = new Color(0.275f, 0.305f, 0.16f).Lerp(new Color(0.32f, 0.31f, 0.175f), (tone - 0.55f) / 0.30f);
                 else
                     col = new Color(0.40f, 0.34f, 0.19f); // prirodzené teplé suchšie trsy
 
@@ -394,7 +395,7 @@ public static class GrassSystem
             float sc = rng.RandfRange(0.75f, 1.65f);
             var basis = new Basis(Vector3.Up, rng.Randf() * Mathf.Tau)
                 .Scaled(new Vector3(sc * rng.RandfRange(0.9f, 1.2f), sc * rng.RandfRange(0.7f, 1.15f), sc * rng.RandfRange(0.9f, 1.2f)));
-            var col = new Color(0.08f, 0.21f, 0.055f).Lightened(rng.RandfRange(-0.02f, 0.06f));
+            var col = new Color(0.09f, 0.175f, 0.06f).Lightened(rng.RandfRange(-0.02f, 0.06f));
             items.Add((new Transform3D(basis, new Vector3(bx, by - 0.12f, bz)), col));
         }
 

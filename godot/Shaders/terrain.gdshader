@@ -41,8 +41,9 @@ void fragment() {
     float bank = 1.0 - smoothstep(-0.8, 2.2, world_pos.y);
     float low = 1.0 - smoothstep(-2.0, 6.0, world_pos.y);
     float high = smoothstep(38.0, 155.0, world_pos.y);
-    vec3 tint = mix(vec3(1.0), vec3(0.84, 0.77, 0.56), low * 0.75);
-    tint *= mix(vec3(1.0), vec3(0.70, 0.82, 0.65), high);
+    vec3 tint = mix(vec3(1.0), vec3(0.82, 0.76, 0.58), low * 0.75);
+    // GTA IV: menej sýta, prachomšia zeleň na kopcoch
+    tint *= mix(vec3(1.0), vec3(0.78, 0.80, 0.70), high);
 
     // strmé svahy (hradný vrch, brehy) = hlina / skala; tesne pri vode = piesok/štrk
     float rock = smoothstep(0.18, 0.50, slope);
@@ -55,10 +56,10 @@ void fragment() {
     // Foto trávy má priemernú sRGB hodnotu ~0,32; po prevode do lineárneho
     // priestoru je z nej 0,08 a svet ide do čierna. Gamma 0,55 ju vráti na
     // reálnu albedu lúky (~0,25 lineárne) bez toho, aby vyhorela zem.
-    col = pow(max(col, vec3(0.0)), vec3(0.52));
+    col = pow(max(col, vec3(0.0)), vec3(0.47));
     // prirodzené teplé/chladné škvrny po poliach a lúkach (miernejšie, bez neónu)
-    col *= mix(vec3(0.96, 1.02, 0.93), vec3(1.04, 1.00, 0.90), macro_b);
-    col *= mix(vec3(1.0, 1.05, 0.93), vec3(1.03, 1.03, 0.95), macro_b);
+    col *= mix(vec3(0.97, 1.01, 0.94), vec3(1.04, 1.00, 0.91), macro_b);
+    col *= mix(vec3(1.0, 1.03, 0.95), vec3(1.03, 1.02, 0.96), macro_b);
     col *= 0.92 + 0.16 * macro_a;
 
     // jemné AO v dolinách a strmých puklinách

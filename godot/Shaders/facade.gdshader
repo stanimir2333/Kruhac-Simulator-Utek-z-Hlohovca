@@ -107,7 +107,7 @@ void fragment() {
     float fine = vnoise(v_world_pos.xz * 2.3 + vec2(0.0, v_world_pos.y * 1.7));
     vec3 proc_wall = wall * (0.93 + 0.09 * plaster + 0.035 * fine);
     // fototextúra je odtienená zónovým odtieňom + vertex farbou (špina, sokel)
-    vec3 photo_wall = photo_d * mix(vec3(1.0), wall, 0.75) * 1.45;
+    vec3 photo_wall = photo_d * mix(vec3(1.0), wall, 0.75) * 1.32;
     photo_wall *= 0.94 + 0.06 * plaster + 0.03 * fine;
     vec3 albedo = mix(proc_wall, photo_wall, photo_mix);
     float rough = mix(0.88 - 0.04 * plaster, clamp(photo_r, 0.10, 1.0), photo_mix);
@@ -116,6 +116,19 @@ void fragment() {
     vec2 nrm_xy = photo_n * 0.45 * photo_mix * mask;
     float ao = 1.0;
     float seam = 0.0;
+
+    // GTA IV špina: zvislé stopy dažďa, tmavší sokel a zašednuté steny
+    if (mask > 0.01) {
+        float streak = vnoise(vec2(along * 1.9 + wall_seed, world_y * 0.21 + 3.0));
+        float streak2 = vnoise(vec2(along * 5.1, world_y * 0.45));
+        float height_fade = 1.0 - smoothstep(0.0, 16.0, world_y);
+        float grime = (0.10 + 0.16 * height_fade) * smoothstep(0.42, 0.86, streak)
+                    + 0.08 * smoothstep(0.55, 0.92, streak2)
+                    + 0.14 * (1.0 - smoothstep(0.0, 2.4, world_y));
+        // špinavý odtieň: menej sýty, viac do hnedosiva
+        vec3 dirty = mix(albedo, vec3(dot(albedo, vec3(0.333))) * vec3(0.92, 0.88, 0.80), 0.55);
+        albedo = mix(albedo, dirty * 0.72, clamp(grime, 0.0, 0.55) * mask);
+    }
 
     // panelové škáry medzi modulmi (len na hlavnej fasáde)
     if (zone_kind == 1) {

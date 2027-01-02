@@ -37,6 +37,7 @@ public partial class Main : Node3D
     private bool _settingsFromPause;
     private TouchControls _touch;
     private WeatherFx _weather;
+    private PostFx _postFx;
     private BridgeLights _bridgeLights;
     private MultiplayerManager _net;
     private ShaderMaterial _terrainMat;
@@ -50,7 +51,8 @@ public partial class Main : Node3D
 
     private Vector3 _camPos;
     private bool _started, _paused, _muted, _timeFreeze, _isDay = true, _storm;
-    private float _dayTime;
+    // GTA IV nálada: štart neskôr popoludní, nízke teplé slnko a dlhé tiene
+    private float _dayTime = 0.17f;
     private int _bloomIdx = 1;
     private float _stormT;
     private readonly RandomNumberGenerator _rng = new() { Seed = 513 };
@@ -168,6 +170,10 @@ public partial class Main : Node3D
             thunder = new AudioStreamMP3 { Data = FileAccess.GetFileAsBytes("res://Audio/thunder-1.mp3") };
         _thunder.Stream = thunder;
 
+        // ---------- GTA IV filmový post-processing (pod HUD) ----------
+        _postFx = new PostFx();
+        AddChild(_postFx);
+
         // ---------- HUD ----------
         _hud = new Hud();
         AddChild(_hud);
@@ -180,7 +186,16 @@ public partial class Main : Node3D
         BootStep("HUD+kampaň");
 
         // ---------- kamera ----------
-        _camera = new Camera3D { Fov = 70, Near = 0.15f, Far = GameConfig.RenderDistance + 30f };
+        _camera = new Camera3D { Fov = 60, Near = 0.15f, Far = GameConfig.RenderDistance + 30f };
+        // jemný cinematic DOF: popredie ostré, vzdialené mesto sa mäkko rozleje
+        var camAttr = new CameraAttributesPractical
+        {
+            DofBlurFarEnabled = true,
+            DofBlurFarDistance = 130f,
+            DofBlurFarTransition = 160f,
+            DofBlurAmount = 0.05f,
+        };
+        _camera.Attributes = camAttr;
         AddChild(_camera);
         _camera.MakeCurrent();
         // kampaň: až teraz máme kameru — setup manageru + minimáp
@@ -201,7 +216,7 @@ public partial class Main : Node3D
         _hud.Minimap.ConfigureCampaign(_campaign);
         _hud.BigMap.ConfigureCampaign(_campaign);
         Vector3 fwd = new(Mathf.Sin(sh), 0, Mathf.Cos(sh));
-        _camPos = new Vector3(start.X, _player.Y, start.Y) - fwd * 9 + Vector3.Up * 3.5f;
+        _camPos = new Vector3(start.X, _player.Y, start.Y) - fwd * 7.2f + Vector3.Up * 2.7f;
         _camera.Position = _camPos;
 
         // ---------- pešo, zbrane, chodci, garáž, nastavenia, počasie, most ----------
@@ -591,6 +606,7 @@ public partial class Main : Node3D
                 vp.Msaa3D = q < 0.2f ? Viewport.Msaa.Disabled : Viewport.Msaa.Msaa2X;
             }
         }
+        _postFx?.SetQuality(q);
         SkyEnvironment.UpdateQuality(q,
             new Vector3(_player.X, _player.Y + 24f, _player.Z));
         if (_camera != null)
@@ -786,13 +802,14 @@ public partial class Main : Node3D
         if (_cutscene != null && _cutscene.Playing) return; // kameru drží cutscéna
         Vector3 carPos = new(_player.X, _player.Y, _player.Z);
         Vector3 fwd = new(Mathf.Sin(_player.Heading), 0, Mathf.Cos(_player.Heading));
-        float dist = _player.Noclip ? 13f : Mathf.Lerp(8.5f, 11.5f, Mathf.Clamp(_player.Kmh / 260f, 0, 1));
-        float height = _player.Noclip ? 6.5f : 3.6f;
+        // GTA IV chase kamera: nižšie, bližšie k autu, užší FOV
+        float dist = _player.Noclip ? 13f : Mathf.Lerp(6.6f, 9.0f, Mathf.Clamp(_player.Kmh / 260f, 0, 1));
+        float height = _player.Noclip ? 6.5f : 2.55f;
         Vector3 desired = carPos - fwd * dist + Vector3.Up * height;
         _camPos = _camPos.Lerp(desired, 1 - Mathf.Exp(-7f * dt));
         _camera.Position = _camPos;
-        _camera.LookAt(carPos + fwd * 7f + Vector3.Up * 1.4f);
-        _camera.Fov = Mathf.Lerp(68f, 84f, Mathf.Clamp(_player.Kmh / 240f, 0, 1));
+        _camera.LookAt(carPos + fwd * 5.5f + Vector3.Up * 1.15f);
+        _camera.Fov = Mathf.Lerp(58f, 74f, Mathf.Clamp(_player.Kmh / 240f, 0, 1));
     }
 
     // ---------- vstup (InputMap akcie: klávesnica + gamepad) ----------
@@ -1022,7 +1039,7 @@ public partial class Main : Node3D
     private void CycleBloom()
     {
         _bloomIdx = (_bloomIdx + 1) % 3;
-        float[] intensity = { 0f, 0.38f, 0.85f };
+        float[] intensity = { 0f, 0.62f, 1.05f };
         _env.GlowEnabled = _bloomIdx != 0;
         _env.GlowIntensity = intensity[_bloomIdx];
         _hud.Toast("Bloom: " + new[] { "VYP.", "SLABÝ", "JASNÝ" }[_bloomIdx], 1.4f);
@@ -1046,10 +1063,11 @@ public partial class Main : Node3D
         // 62° nad obzorom, ráno/večer 22°.
         float sunPitch = -(22f + 40f * Mathf.Clamp(elev, 0f, 1f));
         _sun.RotationDegrees = new Vector3(sunPitch, 138f + t * 360f, 0);
-        _sun.LightEnergy = Mathf.Max(0, elev) * 1.22f + 0.03f;
-        // teplé slnko nízko nad obzorom, biele na poludnie
+        // GTA IV: slnko je slabšie a teplejšie, svetlo je viac difúzne
+        _sun.LightEnergy = Mathf.Max(0, elev) * 1.12f + 0.03f;
+        // teplé slnko nízko nad obzorom, jemne biele na poludnie
         float warm = Mathf.Clamp(1f - elev * 2.2f, 0f, 1f);
-        _sun.LightColor = new Color(1f, 0.97f, 0.92f).Lerp(new Color(1f, 0.58f, 0.30f), warm);
+        _sun.LightColor = new Color(1f, 0.95f, 0.86f).Lerp(new Color(1f, 0.56f, 0.28f), warm);
         // mesiac svieti, keď je slnko pod obzorom
         float night = Mathf.Clamp(-elev, 0f, 1f);
         if (_moon != null)
@@ -1057,11 +1075,12 @@ public partial class Main : Node3D
             _moon.LightEnergy = night * night * 0.42f;
             _moon.RotationDegrees = new Vector3(-28f - 30f * night, 318f + t * 360f, 0);
         }
-        _env.AmbientLightEnergy = 0.30f + Mathf.Max(0, elev) * 0.58f;
+        _env.AmbientLightEnergy = 0.44f + Mathf.Max(0, elev) * 0.58f;
         _env.BackgroundEnergyMultiplier = 0.10f + Mathf.Clamp(elev + 0.2f, 0, 1) * 0.86f;
 
         // ---------- hmla: farba deň/noc + búrka (hustotu rieši SkyEnvironment) ----------
-        Color dayFog = new(0.56f, 0.68f, 0.82f), nightFog = new(0.022f, 0.036f, 0.075f);
+        // Liberty City opar: šedý, mierne dozelena, nie čistá modrá
+        Color dayFog = new(0.61f, 0.64f, 0.66f), nightFog = new(0.020f, 0.030f, 0.052f);
         Color fogCol = nightFog.Lerp(dayFog, Mathf.Clamp(elev + 0.15f, 0, 1));
         if (SkyEnvironment.Storm)
             fogCol = fogCol.Lerp(new Color(0.08f, 0.10f, 0.13f).Lerp(new Color(0.40f, 0.45f, 0.50f), Mathf.Clamp(elev + 0.2f, 0, 1)), 0.72f);
@@ -1070,14 +1089,15 @@ public partial class Main : Node3D
         // ---------- obloha: farby podľa fázy dňa (sky.gdshader) ----------
         float dayMix = Mathf.Clamp(elev + 0.1f, 0f, 1f);
         float duskBand = Mathf.Clamp(1f - Mathf.Abs(elev - 0.06f) * 4.5f, 0f, 1f);
-        Color dayTop = new(0.15f, 0.34f, 0.68f);
-        Color dayHor = new(0.64f, 0.76f, 0.89f);
-        Color sunsetHor = new(0.90f, 0.56f, 0.36f);
-        Color skyTop = new Color(0.012f, 0.022f, 0.07f).Lerp(dayTop, dayMix);
-        Color skyHor = new Color(0.045f, 0.065f, 0.13f)
+        // zatiahnutá obloha GTA IV: tlmená modrosivá, nie sýta azúrová
+        Color dayTop = new(0.34f, 0.40f, 0.48f);
+        Color dayHor = new(0.72f, 0.73f, 0.73f);
+        Color sunsetHor = new(0.84f, 0.54f, 0.36f);
+        Color skyTop = new Color(0.010f, 0.016f, 0.042f).Lerp(dayTop, dayMix);
+        Color skyHor = new Color(0.040f, 0.052f, 0.078f)
             .Lerp(dayHor, Mathf.Clamp(elev + 0.15f, 0f, 1f))
-            .Lerp(sunsetHor, duskBand * 0.65f);
-        Color groundCol = new Color(0.06f, 0.075f, 0.065f).Lerp(new Color(0.20f, 0.24f, 0.17f), dayMix);
+            .Lerp(sunsetHor, duskBand * 0.55f);
+        Color groundCol = new Color(0.055f, 0.065f, 0.055f).Lerp(new Color(0.21f, 0.22f, 0.17f), dayMix);
         Vector3 toSun = _sun.GlobalTransform.Basis.Z;
         Vector3 toMoon = _moon != null ? _moon.GlobalTransform.Basis.Z : -toSun;
 
@@ -1096,9 +1116,9 @@ public partial class Main : Node3D
             float sunsetAmt = Mathf.Clamp(1f - Mathf.Abs(elev - 0.02f) * 3.2f, 0f, 1f);
             float starAmt = Mathf.Clamp((0.02f - elev) / 0.22f, 0f, 1f);
             bool storm = SkyEnvironment.Storm;
-            Color cloudCol = new Color(0.78f, 0.83f, 0.90f)
-                .Lerp(new Color(0.86f, 0.56f, 0.40f), sunsetAmt * 0.55f)
-                .Lerp(new Color(0.07f, 0.09f, 0.14f), Mathf.Max(nightAmt * 0.85f, storm ? 0.35f : 0f));
+            Color cloudCol = new Color(0.74f, 0.75f, 0.77f)
+                .Lerp(new Color(0.84f, 0.56f, 0.40f), sunsetAmt * 0.50f)
+                .Lerp(new Color(0.06f, 0.075f, 0.11f), Mathf.Max(nightAmt * 0.85f, storm ? 0.45f : 0f));
             _skyMat.SetShaderParameter("top_color", skyTop);
             _skyMat.SetShaderParameter("horizon_color", skyHor);
             _skyMat.SetShaderParameter("ground_color", groundCol);
@@ -1110,7 +1130,7 @@ public partial class Main : Node3D
             _skyMat.SetShaderParameter("night_amount", nightAmt);
             _skyMat.SetShaderParameter("sunset_amount", sunsetAmt);
             _skyMat.SetShaderParameter("star_amount", starAmt);
-            _skyMat.SetShaderParameter("cloud_amount", storm ? 0.62f : 0.34f);
+            _skyMat.SetShaderParameter("cloud_amount", storm ? 0.85f : 0.55f);
             _skyMat.SetShaderParameter("cloud_color", cloudCol);
             _skyMat.SetShaderParameter("cloud_dark", Mathf.Clamp(nightAmt * 0.8f + (storm ? 0.38f : 0f), 0f, 1f));
             // slnečné lúče: najsilnejšie nízko nad obzorom, v búrke a v noci slabé

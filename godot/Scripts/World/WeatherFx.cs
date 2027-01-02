@@ -31,6 +31,8 @@ public partial class WeatherFx : Node3D
 
         _snow.Visible = false;
         _rain.Visible = false;
+        // GTA IV: ulice sú vždy mierne vlhké — lesklý asfalt a odrazy svetiel
+        SetRain(false);
     }
 
     private static CpuParticles3D MakeParticles(Node3D parent, string name, int amount, float life,
@@ -81,7 +83,7 @@ public partial class WeatherFx : Node3D
     {
         Raining = on;
         if (_rain != null) _rain.Visible = on;
-        float wet = on ? 1f : 0f;
+        float wet = on ? 1f : 0.42f;
         _terrainMat?.SetShaderParameter("wetness", wet);
         GrassSystem.SetWetness(wet);
         RoadBuilder.SetWetness(wet);

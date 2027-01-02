@@ -28,11 +28,12 @@ public partial class Minimap : Control
     private readonly Vector2[] _triBuf = new Vector2[3];
     private const int RouteChunk = 64;
 
-    private static readonly Color BgCol = new(0.03f, 0.05f, 0.08f, 0.82f);
-    private static readonly Color FrameCol = new(0.45f, 0.62f, 0.38f, 0.9f);
-    private static readonly Color RoadCol = new(0.30f, 0.32f, 0.34f, 0.9f);
+    // GTA IV radar: grafitový podklad, svetlé cesty, jantárová trasa
+    private static readonly Color BgCol = new(0.035f, 0.040f, 0.045f, 0.86f);
+    private static readonly Color FrameCol = new(0.70f, 0.70f, 0.66f, 0.85f);
+    private static readonly Color RoadCol = new(0.52f, 0.53f, 0.52f, 0.9f);
     private static readonly Color WaterCol = new(0.18f, 0.38f, 0.62f, 0.95f);
-    private static readonly Color RouteCol = new(1f, 0.62f, 0.12f, 0.95f);
+    private static readonly Color RouteCol = new(0.98f, 0.72f, 0.20f, 0.95f);
     private static readonly Color RoundCol = new(0.9f, 0.8f, 0.3f, 0.8f);
     private static readonly Color ZoneCol = new(1f, 0.3f, 0.3f, 0.8f);
     private static readonly Color TargetCol = new(1f, 0.72f, 0.15f, 0.95f);
@@ -41,7 +42,7 @@ public partial class Minimap : Control
     private static readonly Color PoliceRing = new(1f, 0.25f, 0.25f, 0.9f);
     private static readonly Color TrafficCol = new(0.9f, 0.9f, 0.95f, 0.9f);
     private static readonly Color PeterCol = new(1f, 0.55f, 0.1f);
-    private static readonly Color PlayerCol = new(1f, 0.85f, 0.2f);
+    private static readonly Color PlayerCol = new(0.96f, 0.96f, 0.92f);
     private static readonly Color CompassBg = new(0.05f, 0.07f, 0.1f);
 
     public void Configure(HeightField hf, OsmMap map, RoutePath route, PlayerVehicle player,

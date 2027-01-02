@@ -87,13 +87,14 @@ public partial class Passenger : Node3D
 
         Label = new Label3D
         {
-            Text = "PETER · MISIE",
-            Position = new Vector3(0, 3.1f, 0),
-            FontSize = 34,
-            PixelSize = 0.05f,
-            Modulate = new Color(1f, 0.8f, 0.25f),
-            OutlineSize = 10,
-            OutlineModulate = new Color(0.05f, 0.04f, 0.02f),
+            // GTA IV štýl: malý čistý štítok nad hlavou, nie obrovský zlatý nápis
+            Text = "PETER",
+            Position = new Vector3(0, 2.95f, 0),
+            FontSize = 22,
+            PixelSize = 0.035f,
+            Modulate = new Color(0.95f, 0.94f, 0.90f),
+            OutlineSize = 6,
+            OutlineModulate = new Color(0.02f, 0.02f, 0.02f),
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
             NoDepthTest = false,
         };
