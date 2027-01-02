@@ -36,9 +36,10 @@ public partial class PostFx : CanvasLayer
         if (Mathf.IsEqualApprox(q, _appliedQ)) return;
         _appliedQ = q;
         if (_mat == null) return;
-        _mat.SetShaderParameter("grain", Mathf.Lerp(0.0f, 0.035f, q));
-        _mat.SetShaderParameter("aberration", Mathf.Lerp(0.0f, 0.0016f, q));
-        _mat.SetShaderParameter("vignette", Mathf.Lerp(0.20f, 0.28f, q));
+        _mat.SetShaderParameter("grain", Mathf.Lerp(0.0f, 0.022f, q));
+        _mat.SetShaderParameter("aberration", Mathf.Lerp(0.0f, 0.0012f, q));
+        _mat.SetShaderParameter("vignette", Mathf.Lerp(0.22f, 0.30f, q));
+        _mat.SetShaderParameter("sharpness", Mathf.Lerp(0.0f, 0.42f, q));
     }
 
     /// <summary>Hráč vypne/zapne filmový grade (F3 cyklus je na bloom, toto je zvlášť).</summary>

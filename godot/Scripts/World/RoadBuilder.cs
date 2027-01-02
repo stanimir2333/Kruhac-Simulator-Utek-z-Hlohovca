@@ -589,8 +589,8 @@ public static class RoadBuilder
         float w = Mathf.Clamp(wetness, 0f, 1f);
         if (_asphaltMat != null)
         {
-            _asphaltMat.Roughness = Mathf.Lerp(0.95f, 0.24f, w);
-            _asphaltMat.AlbedoColor = Colors.White.Lerp(new Color(0.62f, 0.65f, 0.68f), w);
+            _asphaltMat.Roughness = Mathf.Lerp(0.88f, 0.20f, w);
+            _asphaltMat.AlbedoColor = Colors.White.Lerp(new Color(0.56f, 0.59f, 0.63f), w);
             // mokrý asfalt = tenký lesklý film na povrchu (clearcoat)
             _asphaltMat.ClearcoatEnabled = w > 0.02f;
             _asphaltMat.Clearcoat = 0.60f * w;
@@ -598,8 +598,8 @@ public static class RoadBuilder
         }
         if (_routeMat != null)
         {
-            _routeMat.Roughness = Mathf.Lerp(0.90f, 0.22f, w);
-            _routeMat.AlbedoColor = Colors.White.Lerp(new Color(0.65f, 0.67f, 0.70f), w);
+            _routeMat.Roughness = Mathf.Lerp(0.80f, 0.18f, w);
+            _routeMat.AlbedoColor = Colors.White.Lerp(new Color(0.82f, 0.84f, 0.86f), w);
             _routeMat.ClearcoatEnabled = w > 0.02f;
             _routeMat.Clearcoat = 0.65f * w;
             _routeMat.ClearcoatRoughness = 0.09f;
@@ -632,7 +632,7 @@ public static class RoadBuilder
             AlbedoTexture = AssetTextures.LoadTexture("res://Data/terrain/asphalt_diffuse.jpg") ?? AssetTextures.Asphalt(),
             NormalEnabled = nrm != null,
             NormalTexture = nrm,
-            NormalScale = 0.30f,
+            NormalScale = 0.20f,
             RoughnessTexture = rough,
             TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
             Uv1Scale = new Vector3(1, 1, 1),
@@ -651,7 +651,7 @@ public static class RoadBuilder
             AlbedoTexture = AssetTextures.RouteAsphalt(),
             NormalEnabled = nrm != null,
             NormalTexture = nrm,
-            NormalScale = 0.26f,
+            NormalScale = 0.12f,
             TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
         };
         _routeMat = m;

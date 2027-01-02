@@ -63,7 +63,7 @@ void fragment() {
 
     // vertikálne AO zladené s lúkou terénu (jemnejší prechod, bez čiernych korienkov)
     float ao = mix(0.74, 1.0, v_height);
-    vec3 col = COLOR.rgb * tex_rgb * ao;
+    vec3 col = COLOR.rgb * tex_rgb * ao * 1.20;
 
     // makro škvrny po poliach (rovnaký rytmus ako terrain.gdshader)
     float patch_v = sin(v_world_pos.x * 0.025) * cos(v_world_pos.z * 0.022);

@@ -51,14 +51,14 @@ public static class SkyEnvironment
             AmbientLightSource = Godot.Environment.AmbientSource.Sky,
             // obloha dáva chladné vyplnenie tieňov, zvyšok teplý neutrál
             // GTA IV: chladnejšie, menej nasýtené okolité svetlo
-            AmbientLightColor = new Color(0.54f, 0.61f, 0.70f),
-            AmbientLightSkyContribution = 0.62f,
-            AmbientLightEnergy = 1.18f,
+            AmbientLightColor = new Color(0.50f, 0.59f, 0.72f),
+            AmbientLightSkyContribution = 0.58f,
+            AmbientLightEnergy = 1.0f,
             ReflectedLightSource = Godot.Environment.ReflectionSource.Sky,
             // ACES: filmový kontrast a prirodzené podanie svetiel/odleskov
             TonemapMode = Godot.Environment.ToneMapper.Aces,
-            TonemapExposure = 1.12f,
-            TonemapWhite = 7.5f,
+            TonemapExposure = 1.04f,
+            TonemapWhite = 6.2f,
 
             // priestorové tienenie: dostane hĺbku do zákutí, pod stromy a pod autá
             SsaoEnabled = true,
@@ -72,16 +72,16 @@ public static class SkyEnvironment
 
             // jemné farebné ladenie pre ACES (kontrast + sýtosť bez neónu)
             AdjustmentEnabled = true,
-            AdjustmentBrightness = 1.05f,
-            AdjustmentContrast = 1.09f,
-            AdjustmentSaturation = 1.04f,
+            AdjustmentBrightness = 1.03f,
+            AdjustmentContrast = 1.12f,
+            AdjustmentSaturation = 1.08f,
 
             // silnejší glow (pouličné lampy, svetlá áut, slnko v opare)
             GlowEnabled = true,
-            GlowIntensity = 0.60f,
-            GlowStrength = 1.35f,
-            GlowBloom = 0.18f,
-            GlowHdrThreshold = 0.95f,
+            GlowIntensity = 0.72f,
+            GlowStrength = 1.45f,
+            GlowBloom = 0.14f,
+            GlowHdrThreshold = 1.0f,
 
             FogEnabled = true,
             // Depth hmla: do 12 % doľahu je čisto, na konci doľahu úplne hustá.
@@ -93,12 +93,12 @@ public static class SkyEnvironment
             FogDepthBegin = 70f,
             FogDepthEnd = 500f,
             FogDepthCurve = 1.45f,
-            FogAerialPerspective = 0.34f,
-            FogSkyAffect = 0.24f,
+            FogAerialPerspective = 0.20f,
+            FogSkyAffect = 0.14f,
 
             VolumetricFogEnabled = true,
-            VolumetricFogDensity = 0.0016f,
-            VolumetricFogAlbedo = new Color(0.76f, 0.79f, 0.82f),
+            VolumetricFogDensity = 0.0010f,
+            VolumetricFogAlbedo = new Color(0.80f, 0.83f, 0.87f),
             // vyššia anizotropia = viac dopredného rozptylu → viditeľné slnečné
             // lúče (god rays) v hmle popri budovách a stromoch
             VolumetricFogAnisotropy = 0.58f,
@@ -222,20 +222,20 @@ public static class SkyEnvironment
         _env.FogDepthBegin = distance * (_storm ? 0.06f : 0.12f);
         _env.FogDepthEnd = distance * (_storm ? 0.58f : 0.95f);
         _env.FogDepthCurve = _storm ? 1.65f : 1.35f;
-        _env.FogDensity = _storm ? 0.0045f : 2.2f / distance;
-        _env.FogAerialPerspective = _storm ? 0.56f : 0.36f;
-        _env.FogSkyAffect = _storm ? 0.42f : 0.24f;
+        _env.FogDensity = _storm ? 0.0045f : 1.6f / distance;
+        _env.FogAerialPerspective = _storm ? 0.50f : 0.20f;
+        _env.FogSkyAffect = _storm ? 0.40f : 0.14f;
 
         _env.VolumetricFogEnabled = q >= 0.45f;
-        _env.VolumetricFogDensity = (_storm ? 0.0034f : 0.0014f) * Mathf.Lerp(0.6f, 1.3f, q);
-        _env.VolumetricFogLength = Mathf.Min(180f, distance * 0.45f);
-        _env.VolumetricFogAnisotropy = _storm ? 0.30f : Mathf.Lerp(0.45f, 0.68f, q);
-        _env.VolumetricFogAlbedo = _storm ? new Color(0.60f, 0.64f, 0.68f) : new Color(0.76f, 0.79f, 0.82f);
+        _env.VolumetricFogDensity = (_storm ? 0.0028f : 0.0009f) * Mathf.Lerp(0.6f, 1.3f, q);
+        _env.VolumetricFogLength = Mathf.Min(210f, distance * 0.5f);
+        _env.VolumetricFogAnisotropy = _storm ? 0.30f : Mathf.Lerp(0.48f, 0.72f, q);
+        _env.VolumetricFogAlbedo = _storm ? new Color(0.60f, 0.64f, 0.68f) : new Color(0.80f, 0.83f, 0.87f);
         // slnečné lúče cez hmytu: v búrke slabšie, v noci (slnko pod obzorom) nulové
         if (_sun != null)
         {
-            float sunUp = Mathf.Clamp(_sun.LightEnergy / 1.12f, 0f, 1f);
-            _sun.LightVolumetricFogEnergy = (q >= 0.45f ? 1f : 0f) * sunUp * (_storm ? 0.5f : Mathf.Lerp(1.6f, 3.2f, q));
+            float sunUp = Mathf.Clamp(_sun.LightEnergy / 1.4f, 0f, 1f);
+            _sun.LightVolumetricFogEnergy = (q >= 0.45f ? 1f : 0f) * sunUp * (_storm ? 0.5f : Mathf.Lerp(1.8f, 3.6f, q));
         }
     }
 
@@ -298,9 +298,9 @@ public static class SkyEnvironment
         _env.SdfgiMaxDistance = Mathf.Min(Mathf.Lerp(140f, 280f, q), GameConfig.RenderDistance);
 
         // ---------- glow: CycleBloom prepisuje GlowIntensity, meníme len Strength/Bloom ----------
-        _env.GlowStrength = Mathf.Lerp(0.9f, 1.65f, q);
-        _env.GlowBloom = Mathf.Lerp(0.10f, 0.20f, q);
-        _env.GlowHdrThreshold = Mathf.Lerp(1.25f, 0.95f, q);
+        _env.GlowStrength = Mathf.Lerp(1.05f, 1.65f, q);
+        _env.GlowBloom = Mathf.Lerp(0.08f, 0.16f, q);
+        _env.GlowHdrThreshold = Mathf.Lerp(1.25f, 1.0f, q);
 
         // ---------- hmla a tiene smerového svetla (jednotné prepočítanie) ----------
         ApplyFog();

@@ -52,7 +52,7 @@ public partial class Main : Node3D
     private Vector3 _camPos;
     private bool _started, _paused, _muted, _timeFreeze, _isDay = true, _storm;
     // GTA IV nálada: štart neskôr popoludní, nízke teplé slnko a dlhé tiene
-    private float _dayTime = 0.17f;
+    private float _dayTime = 0.185f;
     private int _bloomIdx = 1;
     private float _stormT;
     private readonly RandomNumberGenerator _rng = new() { Seed = 513 };
@@ -1084,7 +1084,7 @@ public partial class Main : Node3D
     private void CycleBloom()
     {
         _bloomIdx = (_bloomIdx + 1) % 3;
-        float[] intensity = { 0f, 0.62f, 1.05f };
+        float[] intensity = { 0f, 0.72f, 1.15f };
         _env.GlowEnabled = _bloomIdx != 0;
         _env.GlowIntensity = intensity[_bloomIdx];
         _hud.Toast("Bloom: " + new[] { "VYP.", "SLABÝ", "JASNÝ" }[_bloomIdx], 1.4f);
@@ -1108,25 +1108,27 @@ public partial class Main : Node3D
         // 62° nad obzorom, ráno/večer 22°.
         float sunPitch = -(22f + 40f * Mathf.Clamp(elev, 0f, 1f));
         _sun.RotationDegrees = new Vector3(sunPitch, 138f + t * 360f, 0);
-        // GTA IV: slnko je slabšie a teplejšie, svetlo je viac difúzne
-        _sun.LightEnergy = Mathf.Max(0, elev) * 1.12f + 0.03f;
+        // GTA IV / zlatá hodina: nižšie slnko, teplé svetlo a dlhé tiene
+        _sun.LightEnergy = Mathf.Max(0, elev) * 1.42f + 0.02f;
         // teplé slnko nízko nad obzorom, jemne biele na poludnie
-        float warm = Mathf.Clamp(1f - elev * 2.2f, 0f, 1f);
-        _sun.LightColor = new Color(1f, 0.95f, 0.86f).Lerp(new Color(1f, 0.56f, 0.28f), warm);
+        float warm = Mathf.Clamp(1f - elev * 1.9f, 0f, 1f);
+        _sun.LightColor = new Color(1f, 0.94f, 0.83f).Lerp(new Color(1f, 0.55f, 0.26f), warm);
         // mesiac svieti, keď je slnko pod obzorom
         float night = Mathf.Clamp(-elev, 0f, 1f);
         if (_moon != null)
         {
-            _moon.LightEnergy = night * night * 0.42f;
+            _moon.LightEnergy = night * night * 0.62f;
             _moon.RotationDegrees = new Vector3(-28f - 30f * night, 318f + t * 360f, 0);
         }
-        _env.AmbientLightEnergy = 0.44f + Mathf.Max(0, elev) * 0.58f;
-        _env.BackgroundEnergyMultiplier = 0.10f + Mathf.Clamp(elev + 0.2f, 0, 1) * 0.86f;
+        _env.AmbientLightEnergy = 0.30f + Mathf.Max(0, elev) * 0.52f + night * 0.18f;
+        _env.BackgroundEnergyMultiplier = 0.12f + Mathf.Clamp(elev + 0.2f, 0, 1) * 0.95f;
+        // noc je tmavá zámerne, ale oko má vidieť obrysy — mierne pridvihneme expozíciu
+        _env.TonemapExposure = Mathf.Lerp(1.04f, 1.24f, night);
 
         // ---------- hmla: farba deň/noc + búrka (hustotu rieši SkyEnvironment) ----------
-        // Liberty City opar: šedý, mierne dozelena, nie čistá modrá
-        Color dayFog = new(0.61f, 0.64f, 0.66f), nightFog = new(0.020f, 0.030f, 0.052f);
-        Color fogCol = nightFog.Lerp(dayFog, Mathf.Clamp(elev + 0.15f, 0, 1));
+        // modrosivý opar namiesto mliečnej šedej — obraz zostáva kontrastný
+        Color dayFog = new(0.62f, 0.70f, 0.80f), nightFog = new(0.016f, 0.026f, 0.050f);
+        Color fogCol = nightFog.Lerp(dayFog, Mathf.Clamp(elev + 0.15f, 0, 1)).Lerp(new Color(0.92f, 0.62f, 0.40f), warm * 0.22f);
         if (SkyEnvironment.Storm)
             fogCol = fogCol.Lerp(new Color(0.08f, 0.10f, 0.13f).Lerp(new Color(0.40f, 0.45f, 0.50f), Mathf.Clamp(elev + 0.2f, 0, 1)), 0.72f);
         _env.FogLightColor = fogCol;
@@ -1134,15 +1136,15 @@ public partial class Main : Node3D
         // ---------- obloha: farby podľa fázy dňa (sky.gdshader) ----------
         float dayMix = Mathf.Clamp(elev + 0.1f, 0f, 1f);
         float duskBand = Mathf.Clamp(1f - Mathf.Abs(elev - 0.06f) * 4.5f, 0f, 1f);
-        // zatiahnutá obloha GTA IV: tlmená modrosivá, nie sýta azúrová
-        Color dayTop = new(0.34f, 0.40f, 0.48f);
-        Color dayHor = new(0.72f, 0.73f, 0.73f);
-        Color sunsetHor = new(0.84f, 0.54f, 0.36f);
-        Color skyTop = new Color(0.010f, 0.016f, 0.042f).Lerp(dayTop, dayMix);
-        Color skyHor = new Color(0.040f, 0.052f, 0.078f)
+        // letné nebo: sýty blankyt hore, svetlý obzor, teplý pás pri slnku
+        Color dayTop = new(0.09f, 0.24f, 0.54f);
+        Color dayHor = new(0.62f, 0.74f, 0.88f);
+        Color sunsetHor = new(0.98f, 0.56f, 0.30f);
+        Color skyTop = new Color(0.010f, 0.018f, 0.052f).Lerp(dayTop, dayMix);
+        Color skyHor = new Color(0.042f, 0.058f, 0.098f)
             .Lerp(dayHor, Mathf.Clamp(elev + 0.15f, 0f, 1f))
-            .Lerp(sunsetHor, duskBand * 0.55f);
-        Color groundCol = new Color(0.055f, 0.065f, 0.055f).Lerp(new Color(0.21f, 0.22f, 0.17f), dayMix);
+            .Lerp(sunsetHor, duskBand * 0.70f);
+        Color groundCol = new Color(0.045f, 0.055f, 0.045f).Lerp(new Color(0.15f, 0.17f, 0.11f), dayMix);
         Vector3 toSun = _sun.GlobalTransform.Basis.Z;
         Vector3 toMoon = _moon != null ? _moon.GlobalTransform.Basis.Z : -toSun;
 
@@ -1161,8 +1163,8 @@ public partial class Main : Node3D
             float sunsetAmt = Mathf.Clamp(1f - Mathf.Abs(elev - 0.02f) * 3.2f, 0f, 1f);
             float starAmt = Mathf.Clamp((0.02f - elev) / 0.22f, 0f, 1f);
             bool storm = SkyEnvironment.Storm;
-            Color cloudCol = new Color(0.74f, 0.75f, 0.77f)
-                .Lerp(new Color(0.84f, 0.56f, 0.40f), sunsetAmt * 0.50f)
+            Color cloudCol = new Color(0.92f, 0.93f, 0.96f)
+                .Lerp(new Color(0.96f, 0.64f, 0.42f), sunsetAmt * 0.55f)
                 .Lerp(new Color(0.06f, 0.075f, 0.11f), Mathf.Max(nightAmt * 0.85f, storm ? 0.45f : 0f));
             _skyMat.SetShaderParameter("top_color", skyTop);
             _skyMat.SetShaderParameter("horizon_color", skyHor);
@@ -1175,7 +1177,7 @@ public partial class Main : Node3D
             _skyMat.SetShaderParameter("night_amount", nightAmt);
             _skyMat.SetShaderParameter("sunset_amount", sunsetAmt);
             _skyMat.SetShaderParameter("star_amount", starAmt);
-            _skyMat.SetShaderParameter("cloud_amount", storm ? 0.85f : 0.55f);
+            _skyMat.SetShaderParameter("cloud_amount", storm ? 0.92f : 0.50f);
             _skyMat.SetShaderParameter("cloud_color", cloudCol);
             _skyMat.SetShaderParameter("cloud_dark", Mathf.Clamp(nightAmt * 0.8f + (storm ? 0.38f : 0f), 0f, 1f));
             // slnečné lúče: najsilnejšie nízko nad obzorom, v búrke a v noci slabé

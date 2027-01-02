@@ -9,6 +9,8 @@ uniform float uv_scale = 0.055;
 uniform float normal_strength = 0.62;
 uniform float snow_amount = 0.0;
 uniform float wetness = 0.0;
+// jemné pohyblivé tiene obláčikov (GTA IV slnečné popoludnie)
+uniform float cloud_shadow = 0.16;
 
 varying vec3 world_pos;
 varying vec3 world_normal;
@@ -41,26 +43,29 @@ void fragment() {
     float bank = 1.0 - smoothstep(-0.8, 2.2, world_pos.y);
     float low = 1.0 - smoothstep(-2.0, 6.0, world_pos.y);
     float high = smoothstep(38.0, 155.0, world_pos.y);
-    vec3 tint = mix(vec3(1.0), vec3(0.82, 0.76, 0.58), low * 0.75);
-    // GTA IV: menej sýta, prachomšia zeleň na kopcoch
-    tint *= mix(vec3(1.0), vec3(0.78, 0.80, 0.70), high);
+    vec3 tint = mix(vec3(1.0), vec3(0.86, 0.79, 0.60), low * 0.70);
+    // vzdialenejšie kopce: tmavšia, hlbšia zeleň (nie siva)
+    tint *= mix(vec3(1.0), vec3(0.74, 0.82, 0.62), high);
 
     // strmé svahy (hradný vrch, brehy) = hlina / skala; tesne pri vode = piesok/štrk
     float rock = smoothstep(0.18, 0.50, slope);
     float sand = bank * smoothstep(0.02, 0.14, slope + 0.05);
     vec3 col = mix(grass * tint, dirt * vec3(0.95, 0.90, 0.80), max(rock, sand * 0.65));
 
-    // jemný mikro detail
-    col *= 0.90 + 0.20 * texture(grass_tex, uv * 3.8).g;
+    // jemný mikro detail (dve frekvencie, aby lúka nebola plochá machľa)
+    col *= 0.88 + 0.20 * texture(grass_tex, uv * 3.8).g + 0.06 * texture(grass_tex, uv_rot * 7.3).r;
 
     // Foto trávy má priemernú sRGB hodnotu ~0,32; po prevode do lineárneho
     // priestoru je z nej 0,08 a svet ide do čierna. Gamma 0,55 ju vráti na
     // reálnu albedu lúky (~0,25 lineárne) bez toho, aby vyhorela zem.
-    col = pow(max(col, vec3(0.0)), vec3(0.47));
-    // prirodzené teplé/chladné škvrny po poliach a lúkach (miernejšie, bez neónu)
-    col *= mix(vec3(0.97, 1.01, 0.94), vec3(1.04, 1.00, 0.91), macro_b);
-    col *= mix(vec3(1.0, 1.03, 0.95), vec3(1.03, 1.02, 0.96), macro_b);
-    col *= 0.92 + 0.16 * macro_a;
+    col = pow(max(col, vec3(0.0)), vec3(0.44));
+    // prirodzené teplé/chladné škvrny po poliach a lúkach
+    col *= mix(vec3(0.95, 1.02, 0.90), vec3(1.07, 1.02, 0.88), macro_b);
+    col *= mix(vec3(0.98, 1.05, 0.94), vec3(1.05, 1.03, 0.94), macro_a);
+    col *= 0.90 + 0.20 * macro_a;
+    // mierne prehĺbenie zelenej: foto trávy je po gama úprave príliš sivá
+    float glum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    col = mix(vec3(glum), col, 1.14);
 
     // jemné AO v dolinách a strmých puklinách
     col *= mix(1.0, 0.86, smoothstep(0.28, 0.65, slope));
@@ -68,6 +73,12 @@ void fragment() {
     // snehová pokrývka: hornejšie plochy (a viac v kopcoch)
     float snow_mask = clamp(snow_amount * smoothstep(0.32, 0.76, n.y) * (0.55 + 0.45 * smoothstep(-2.0, 60.0, world_pos.y)), 0.0, 1.0);
     col = mix(col, vec3(0.92, 0.95, 0.99), snow_mask);
+
+    // pohyblivé tiene obláčikov (veľké mäkké škvrny putujúce krajinou)
+    vec2 csuv = world_pos.xz * 0.0016 + TIME * vec2(0.0045, 0.0026);
+    float cs = texture(grass_tex, csuv).g * 0.62 + texture(grass_tex, csuv * 2.7 + vec2(0.31, 0.57)).r * 0.38;
+    float cs_shade = 1.0 - cloud_shadow * smoothstep(0.42, 0.86, cs);
+    col *= mix(1.0, cs_shade, 1.0 - snow_mask);
 
     // mokrá pôda počas dažďa
     col *= mix(1.0, 0.68, wetness * (1.0 - snow_mask));

@@ -81,24 +81,120 @@ public static class AssetTextures
         return Finish(px, size, size);
     }
 
-    /// <summary>Asfalt s čiarami: stredová čiara a krajnice pre hlavnú trasu.</summary>
-    public static ImageTexture RouteAsphalt(int w = 256, int h = 512)
+    // Hladký pseudo-noise (svetová hodnota) pre asfaltové škvrny a praskliny
+    private static float HashPx(int x, int y, uint seed)
+    {
+        uint h = (uint)(x * 374761393 + y * 668265263) ^ (seed * 2246822519u);
+        h = (h ^ (h >> 13)) * 1274126177u;
+        h ^= h >> 16;
+        return (h & 0xFFFF) / 65535f;
+    }
+
+    private static float NoisePx(float x, float y, uint seed)
+    {
+        int xi = Mathf.FloorToInt(x), yi = Mathf.FloorToInt(y);
+        float fx = x - xi, fy = y - yi;
+        fx = fx * fx * (3f - 2f * fx);
+        fy = fy * fy * (3f - 2f * fy);
+        float a = HashPx(xi, yi, seed), b = HashPx(xi + 1, yi, seed);
+        float c = HashPx(xi, yi + 1, seed), d = HashPx(xi + 1, yi + 1, seed);
+        return Mathf.Lerp(Mathf.Lerp(a, b, fx), Mathf.Lerp(c, d, fx), fy);
+    }
+
+    private static float FbmPx(float x, float y, uint seed, int oct = 4)
+    {
+        float v = 0f, amp = 0.5f, norm = 0f;
+        for (int i = 0; i < oct; i++)
+        {
+            v += NoisePx(x, y, seed + (uint)i * 17u) * amp;
+            norm += amp;
+            x *= 2.03f; y *= 2.03f; amp *= 0.5f;
+        }
+        return v / norm;
+    }
+
+    /// <summary>Asfalt hlavnej trasy 513 (šírka 7 m, výška 12 m = 1024 px):
+    /// viacvrstvový šum, stopy pneumatík v jazdných pruhoch, záplaty, jemné
+    /// praskliny, opotrebované prerušované stredové čiary a krajnice.</summary>
+    public static ImageTexture RouteAsphalt(int w = 512, int h = 1024)
     {
         var px = new byte[w * h * 3];
         var rng = new FastRng(513u);
+        float mPerPx = 7f / w; // šírka vozovky 7 m
+        // stopy pneumatík: dva pruhy, v každom dve dráhy kolies
+        float[] wheelX = { 0.25f - 0.105f, 0.25f + 0.105f, 0.75f - 0.105f, 0.75f + 0.105f };
         for (int y = 0; y < h; y++)
+        {
+            float fy = y / (float)h;
             for (int x = 0; x < w; x++)
             {
-                float n = rng.Range(-0.04f, 0.04f);
-                float g = 0.235f + n;
-                float r = g, gg = g, b = g * 1.04f;
-                float cx = Mathf.Abs(x - w * 0.5f);
-                bool dash = (y % 96) < 52;
-                if (cx < 2.2f && dash) { r = 0.92f; gg = 0.92f; b = 0.86f; }       // stred
-                if (x < 3 || x > w - 4) { r = 0.85f; gg = 0.85f; b = 0.82f; }    // krajnice
+                float fx = x / (float)w;
+                // viacvrstvový asfaltový šum (veľké škvrny + zrno + jemný šum)
+                float macro = FbmPx(fx * 6f, fy * 12f, 5u, 4);
+                float grain = FbmPx(fx * 90f, fy * 180f, 9u, 3);
+                float g = 0.200f + (macro - 0.5f) * 0.075f + (grain - 0.5f) * 0.060f + rng.Range(-0.018f, 0.018f);
+                float r = g * 1.00f, gg = g * 0.995f, b = g * 1.035f;
+                // záplaty (tmavší, novší asfalt): dve oblasti zafixované v dlaždici
+                bool patch = (fy > 0.10f && fy < 0.32f && fx > 0.08f && fx < 0.44f)
+                          || (fy > 0.58f && fy < 0.82f && fx > 0.55f && fx < 0.95f);
+                if (patch)
+                {
+                    r *= 0.86f; gg *= 0.86f; b *= 0.89f;
+                }
+                // dráhy kolies: uhladené, o niečo tmavšie (opotrebený asfalt)
+                float wheel = 0f;
+                for (int k = 0; k < 4; k++)
+                {
+                    float d = Mathf.Abs(fx - wheelX[k]) * 7f;
+                    wheel = Mathf.Max(wheel, 1f - Mathf.Clamp(d / 0.46f, 0f, 1f));
+                }
+                if (wheel > 0f)
+                {
+                    r *= 1f - 0.085f * wheel; gg *= 1f - 0.085f * wheel; b *= 1f - 0.08f * wheel;
+                }
+                // praskliny: úzke tmavé línie pozdĺž hrán noise poľa
+                float c1 = FbmPx(fx * 7f, fy * 9f, 31u, 3);
+                float c2 = FbmPx(fx * 19f, fy * 27f, 37u, 3);
+                float crack = Mathf.Max(1f - Mathf.Clamp(Mathf.Abs(c1 - 0.5f) / 0.012f, 0f, 1f),
+                                       1f - Mathf.Clamp(Mathf.Abs(c2 - 0.5f) / 0.010f, 0f, 1f));
+                crack *= Mathf.Clamp((macro - 0.30f) * 2.2f, 0f, 1f);
+                if (crack > 0.01f)
+                {
+                    r *= 1f - 0.55f * crack; gg *= 1f - 0.55f * crack; b *= 1f - 0.52f * crack;
+                }
+                // okraj vozovky: špinavý prach/štrk pri obrubníku
+                float edge = Mathf.Min(fx, 1f - fx);
+                if (edge < 0.07f)
+                {
+                    float dirt = (1f - edge / 0.07f) * 0.35f;
+                    r = Mathf.Lerp(r, 0.30f, dirt * 0.5f);
+                    gg = Mathf.Lerp(gg, 0.28f, dirt * 0.5f);
+                    b = Mathf.Lerp(b, 0.24f, dirt * 0.5f);
+                }
+                // ---------- dopravné značenie ----------
+                float paint = 0f;
+                // prerušovaná stredová čiara: 2× (3 m čiara + 3 m medzera) na 12 m
+                float dashY = fy * 12f; // metre pozdĺž cesty
+                float inDash = (dashY % 6f) < 3f ? 1f : 0f;
+                float cx = Mathf.Abs(fx - 0.5f) * 7f; // metre od stredu
+                if (cx < 0.075f && inDash > 0.5f) paint = 1f - Mathf.Clamp((cx - 0.045f) / 0.03f, 0f, 1f);
+                // krajnica: súvislá čiara 0,25 m od okraja
+                float ex = Mathf.Abs(edge * 7f - 0.28f);
+                if (ex < 0.06f) paint = Mathf.Max(paint, 1f - Mathf.Clamp((ex - 0.03f) / 0.03f, 0f, 1f));
+                if (paint > 0f)
+                {
+                    // opotrebovaná farba: šum znižuje krytie, guma čiarne stiera
+                    float wear = Mathf.Clamp(0.62f + 0.50f * grain + 0.22f * (macro - 0.5f), 0f, 1f);
+                    wear *= 1f - 0.35f * wheel;
+                    float k = paint * wear;
+                    r = Mathf.Lerp(r, 0.82f, k);
+                    gg = Mathf.Lerp(gg, 0.82f, k);
+                    b = Mathf.Lerp(b, 0.76f, k);
+                }
                 int i = (y * w + x) * 3;
                 px[i] = B8(r); px[i + 1] = B8(gg); px[i + 2] = B8(b);
             }
+        }
         return Finish(px, w, h);
     }
 

@@ -31,6 +31,7 @@ public static class VegetationBuilder
     {
         public ArrayMesh Bark;
         public ArrayMesh Leaves;
+        public ArrayMesh LeafCards;   // listové karty okolo koruny (jemný obrys)
         public float CrownR;   // polomer koruny (pre padajúce listy)
         public float Height;   // výška stromu (pre padajúce listy)
     }
@@ -133,10 +134,10 @@ public static class VegetationBuilder
             Color col = variant switch
             {
                 // GTA IV: tlmené, jemne prašné zelené listy (žiadny neón)
-                1 => new Color(0.070f, 0.130f, 0.055f),
-                2 => new Color(0.145f, 0.145f, 0.060f),
-                3 => new Color(0.078f, 0.145f, 0.062f),
-                _ => new Color(0.085f, 0.145f, 0.058f),
+                1 => new Color(0.085f, 0.155f, 0.060f),
+                2 => new Color(0.170f, 0.160f, 0.065f),
+                3 => new Color(0.095f, 0.170f, 0.070f),
+                _ => new Color(0.105f, 0.175f, 0.065f),
             };
             col = col.Lightened(rng.RandfRange(-0.02f, 0.045f));
             lists[archIdx].Add((xf, col));
@@ -148,7 +149,7 @@ public static class VegetationBuilder
         void Conifer(Vector2 p)
         {
             if (!Place(p, false, 1.15f, 1.95f, out var xf, out _)) return;
-            var col = new Color(0.055f, 0.100f, 0.055f).Lightened(rng.RandfRange(-0.015f, 0.03f));
+            var col = new Color(0.062f, 0.112f, 0.060f).Lightened(rng.RandfRange(-0.015f, 0.03f));
             lists[3].Add((xf, col));
         }
 
@@ -194,6 +195,10 @@ public static class VegetationBuilder
             if (lists[a].Count == 0) continue;
             Instances(parent, $"Kmeny{a}", broadArch[a].Bark, lists[a], barkMats[a], false);
             var koruny = Instances(parent, $"Koruny{a}", broadArch[a].Leaves, lists[a], crownMat, true);
+            // listové karty okolo korún — stromy dostanú jemný, členitý obrys
+            // a listovú štruktúru namiesto hladkých zelených gúľ
+            if (broadArch[a].LeafCards != null)
+                Instances(parent, $"Listy{a}", broadArch[a].LeafCards, lists[a], leafMat, true);
             first ??= koruny;
         }
         Instances(parent, "SmrekyKmeny", coniferArch.Bark, lists[3], coniferBarkMat, false);
@@ -356,13 +361,70 @@ public static class VegetationBuilder
         bark.GenerateNormals();
         // tangenty pre normálovú mapu kôry (UV aj normály sú nastavené)
         bark.GenerateTangents();
+        // listové karty rozložené po povrchu korún (jemný obrys a listová textúra)
+        var leafCards = new SurfaceTool();
+        leafCards.Begin(Mesh.PrimitiveType.Triangles);
+        for (int c = 0; c < specs.Length; c++)
+            AddLeafCards(leafCards, specs[c], rng);
         return new Archetype
         {
             Bark = bark.Commit(),
             Leaves = crown.Commit(),
+            LeafCards = leafCards.Commit(),
             CrownR = crownR,
             Height = maxY + 0.05f,
         };
+    }
+
+    /// <summary>Listové karty na povrchu jednej koruny: 12 obojstranných
+    /// quadov (foliage.gdshader + LeafCardTexture), náhodne natočených,
+    /// s miernym previsom cez obrys koruny. Per-vertex farba nesie jemný
+    /// odtieň a AO (spodné karty tmavšie, vrchné svetlejšie).</summary>
+    private static void AddLeafCards(SurfaceTool st, CrownSpec spec, RandomNumberGenerator rng)
+    {
+        const int Cards = 12;
+        for (int k = 0; k < Cards; k++)
+        {
+            // rovnomerne po guli (len mierne nahnuté nahor)
+            float y = rng.RandfRange(-0.75f, 1.0f);
+            float phi = rng.Randf() * Mathf.Tau;
+            float rr = Mathf.Sqrt(Mathf.Max(0f, 1f - y * y));
+            var dir = new Vector3(Mathf.Cos(phi) * rr, y, Mathf.Sin(phi) * rr);
+            var p = new Vector3(
+                spec.Center.X + dir.X * spec.Radii.X * rng.RandfRange(0.92f, 1.10f),
+                spec.Center.Y + dir.Y * spec.Radii.Y * rng.RandfRange(0.92f, 1.10f),
+                spec.Center.Z + dir.Z * spec.Radii.Z * rng.RandfRange(0.92f, 1.10f));
+
+            // lokálny rám karty: normála von z koruny (mierne nahor)
+            var n = (dir + Vector3.Up * 0.30f).Normalized();
+            var helper = Mathf.Abs(n.Y) < 0.9f ? Vector3.Up : Vector3.Right;
+            var tx = n.Cross(helper).Normalized();
+            // náhodné zatočenie karty okolo normály
+            var ty = n.Cross(tx).Normalized();
+            float rot = rng.Randf() * Mathf.Tau;
+            float cr = Mathf.Cos(rot), sr = Mathf.Sin(rot);
+            var ax = (tx * cr + ty * sr).Normalized();
+            var ay = (tx * -sr + ty * cr).Normalized();
+            float half = rng.RandfRange(0.42f, 0.62f);
+            // jemné skosenie karty (rôzne tvary)
+            float skew = rng.RandfRange(-0.16f, 0.16f);
+
+            Vector3 V(float sx, float sy) => p + ax * (sx * half + sy * half * skew) + ay * (sy * half);
+            float h = Mathf.Clamp((p.Y - (spec.Center.Y - spec.Radii.Y)) / Mathf.Max(0.1f, 2f * spec.Radii.Y), 0f, 1f);
+            float shade = Mathf.Lerp(0.72f, 1.06f, h) * rng.RandfRange(0.94f, 1.04f);
+            var col = new Color(shade, shade * 1.02f, shade * 0.93f, 1f);
+
+            void Vtx(Vector3 q, Vector2 uv)
+            {
+                st.SetNormal(n);
+                st.SetColor(col);
+                st.SetUV(uv);
+                st.AddVertex(q);
+            }
+            Vector3 a = V(-1f, -1f), b = V(1f, -1f), c = V(1f, 1f), d = V(-1f, 1f);
+            Vtx(a, new Vector2(0f, 1f)); Vtx(b, new Vector2(1f, 1f)); Vtx(c, new Vector2(1f, 0f));
+            Vtx(a, new Vector2(0f, 1f)); Vtx(c, new Vector2(1f, 0f)); Vtx(d, new Vector2(0f, 0f));
+        }
     }
 
     /// <summary>Hlavný konár od kmeňa do koruny: dva mierne zalomené zúžené
@@ -431,8 +493,9 @@ public static class VegetationBuilder
     {
         var center = spec.Center;
         var radii = spec.Radii;
-        int sides = Mathf.Clamp(spec.Sides, 8, 12);
-        int rings = Mathf.Clamp(spec.Rings, 4, 6);
+        // jemnejšia silueta: viac strán aj prstencov než pôvodné low-poly
+        int sides = Mathf.Clamp(spec.Sides, 8, 12) + 2;
+        int rings = Mathf.Clamp(spec.Rings, 4, 6) + 1;
         var pts = new Vector3[rings, sides];
 
         float ph1 = rng.Randf() * Mathf.Tau;
@@ -448,7 +511,7 @@ public static class VegetationBuilder
                 float n1 = Mathf.Sin(ang * 3f + ph1 + q * 1.7f);
                 float n2 = Mathf.Sin(ang * 5f + ph2 - q * 2.3f);
                 // jemný organický šum tvaru (max ~20 % polomeru)
-                float jitter = 1f + 0.10f * n1 + 0.055f * n2 + rng.RandfRange(-0.055f, 0.055f);
+                float jitter = 1f + 0.13f * n1 + 0.075f * n2 + rng.RandfRange(-0.06f, 0.06f);
                 pts[r, j] = new Vector3(
                     center.X + Mathf.Cos(ang) * radii.X * ringR * jitter,
                     center.Y + q * radii.Y + rng.RandfRange(-0.04f, 0.04f) * radii.Y,

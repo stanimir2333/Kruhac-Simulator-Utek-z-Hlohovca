@@ -27,8 +27,10 @@ window/stretch/mode="canvas_items"
 renderer/rendering_method="forward_plus"
 textures/vram_compression/import_etc2_astc=true
 anti_aliasing/quality/msaa_3d=0
-lights_and_shadows/directional_shadow/size=2048
-lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
+lights_and_shadows/directional_shadow/size=4096
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=4
+textures/default_filters/anisotropic_filtering_level=4
+environment/volumetric_fog/volume_size=96
 environment/defaults/default_clear_color=Color(0.55, 0.68, 0.8, 1)
 
 [audio]
